@@ -175,6 +175,14 @@ export const api = {
   iocResults: () => invoke<ViewData>("ioc_results_view"),
   resultsCounts: () => invoke<Record<string, number>>("results_counts"),
   chromiumPasswords: () => invoke<ViewData>("chromium_passwords"),
+  exportSqlite: (path: string, tz: string, noisy: boolean) =>
+    invoke<{ artefacts: number; categories: number; lignes: number; bibliotheque: number }>(
+      "export_sqlite",
+      { path, tz, noisy }
+    ),
+  viewedMedia: () => invoke<ViewData>("viewed_media"),
+  mediaThumbnails: (folder: string) =>
+    invoke<{ url: string; mime: string; data: string }[]>("media_thumbnails", { folder }),
   firefoxPasswords: (masterPassword: string, dir?: string | null) =>
     invoke<ViewData>("firefox_passwords", { masterPassword, dir: dir ?? null }),
   syncAccounts: () => invoke<ViewData>("sync_accounts"),

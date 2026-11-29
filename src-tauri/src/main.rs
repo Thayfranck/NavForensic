@@ -1149,6 +1149,37 @@ fn write_table(
     }
 }
 
+/// Exporte tous les artefacts chargés dans une base SQLite unique (schéma relationnel).
+#[tauri::command]
+fn export_sqlite(
+    state: tauri::State<AppState>,
+    path: String,
+    tz: String,
+    noisy: bool,
+) -> Result<nf::SqliteStats, String> {
+    let arts = &state.arts;
+    run(move || -> Result<nf::SqliteStats, String> {
+        let a = lock(arts);
+        nf::export_sqlite(&a, Path::new(&path), &tz, &noisy_set(noisy))
+    })?
+}
+
+/// Images et vidéos consultées (URL d'historique au format média).
+#[tauri::command]
+fn viewed_media(state: tauri::State<AppState>) -> Result<ViewData, String> {
+    let arts = &state.arts;
+    run(move || {
+        let a = lock(arts);
+        ViewData { columns: cols_vec(nf::MEDIA_VIEW_COLUMNS), rows: nf::build_viewed_media(&a) }
+    })
+}
+
+/// Vignettes : médias d'un dossier de cache associés aux URL de l'historique.
+#[tauri::command]
+fn media_thumbnails(folder: String) -> Result<Vec<nf::ThumbItem>, String> {
+    run(move || nf::carve_cache_thumbs(Path::new(&folder), 3000, 2 * 1024 * 1024))
+}
+
 #[tauri::command]
 fn export_category(
     state: tauri::State<AppState>,
@@ -1437,6 +1468,9 @@ fn main() {
             ioc_results_view,
             firefox_passwords,
             chromium_passwords,
+            export_sqlite,
+            viewed_media,
+            media_thumbnails,
             results_counts,
             sync_accounts,
             extensions,

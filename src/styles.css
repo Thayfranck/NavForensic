@@ -283,3 +283,15 @@ tbody tr.selected td { background: rgba(56,189,248,.22); }
 .tltipn { color: var(--muted); }
 .tltipr { display: flex; align-items: center; gap: 5px; color: var(--muted); }
 .tltipr i { width: 9px; height: 3px; border-radius: 2px; display: inline-block; flex: none; }
+.gallery.compact { grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 6px; padding: 6px; }
+.gallery.compact .mediathumb { height: 80px; cursor: default; }
+.gallery.compact .mediathumb img, .gallery.compact .mediathumb video { max-height: 80px; }
+.gallery.compact .mediameta { font-size: 10px; }
+.mediaplaceholder { color: #bbb; font-size: 11px; }
+.mediawrap { padding: 4px 6px; }
+thead th.dragging { opacity: .45; }
+thead th.drop-before { box-shadow: inset 3px 0 0 #38bdf8; }
+thead th.drop-after { box-shadow: inset -3px 0 0 #38bdf8; }
+.colfilter th { position: sticky; top: 30px; z-index: 1; background: var(--head); padding: 2px 4px; height: 28px; cursor: default; border-bottom: 1px solid rgba(0,0,0,.35); }
+.colfilter input { width: 100%; box-sizing: border-box; font-size: 11px; padding: 2px 4px; border: 1px solid rgba(0,0,0,.3); border-radius: 3px; background: #fff; color: #111; font-weight: 400; }
+

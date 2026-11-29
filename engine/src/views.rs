@@ -1605,3 +1605,108 @@ fn read_capped(p: &Path, cap: usize) -> std::io::Result<Vec<u8>> {
     buf.truncate(n);
     Ok(buf)
 }
+
+// --- Médias consultés (images et vidéos vues dans l'historique) -------------
+
+pub const MEDIA_VIEW_COLUMNS: &[&str] = &["Date", "Navigateur", "Type", "Domaine", "URL", "Fichier"];
+
+const IMAGE_EXT: &[&str] = &["jpg", "jpeg", "png", "gif", "webp", "bmp", "svg", "avif", "tif", "tiff", "heic"];
+const VIDEO_EXT: &[&str] = &["mp4", "webm", "mov", "m4v", "avi", "mkv", "ogv", "3gp", "flv", "mpg", "mpeg", "wmv"];
+
+/// Classe une URL comme image ou vidéo d'après l'extension du chemin (sans requête).
+/// Retourne (type, nom de fichier).
+pub fn media_kind(url: &str) -> Option<(&'static str, String)> {
+    let no_frag = url.split('#').next().unwrap_or("");
+    let path = no_frag.split('?').next().unwrap_or("");
+    let last = path.rsplit('/').next().unwrap_or("");
+    let (_, ext) = last.rsplit_once('.')?;
+    let ext = ext.to_ascii_lowercase();
+    let kind = if IMAGE_EXT.contains(&ext.as_str()) {
+        "Image"
+    } else if VIDEO_EXT.contains(&ext.as_str()) {
+        "Vidéo"
+    } else {
+        return None;
+    };
+    Some((kind, last.to_string()))
+}
+
+/// Une ligne par consultation d'un média dont l'URL figure dans l'historique.
+pub fn build_viewed_media(arts: &[Artifact]) -> Vec<Row> {
+    let mut out: Vec<Row> = Vec::new();
+    for art in arts {
+        for cat in &art.categories {
+            if !cat.columns.iter().any(|c| c == "URL") {
+                continue;
+            }
+            for r in &cat.rows {
+                let url = r.get("URL").map(|c| c.as_search()).unwrap_or_default();
+                let Some((kind, fichier)) = media_kind(&url) else { continue };
+                let mut rr = Row::new();
+                rr.set("Date", row_first_time(r, &cat.columns).map(Cell::Time).unwrap_or(Cell::Null));
+                rr.set("Navigateur", Cell::text(art.browser.clone()));
+                rr.set("Type", Cell::text(kind));
+                rr.set("Domaine", Cell::text(host_of(&url)));
+                rr.set("URL", Cell::text(url));
+                rr.set("Fichier", Cell::text(fichier));
+                out.push(rr);
+            }
+        }
+    }
+    out.sort_by_key(|r| std::cmp::Reverse(r.get("Date").and_then(|c| c.time_ms()).unwrap_or(i64::MIN)));
+    out
+}
+
+#[cfg(test)]
+mod media_view_tests {
+    use super::media_kind;
+
+    #[test]
+    fn classe_images_et_videos() {
+        assert_eq!(media_kind("https://a.fr/x/photo.JPG?w=200").unwrap().0, "Image");
+        assert_eq!(media_kind("https://a.fr/clip.mp4#t=3").unwrap().0, "Vidéo");
+        assert!(media_kind("https://a.fr/page.html").is_none());
+        assert!(media_kind("https://a.fr/").is_none());
+    }
+}
+
+// --- Vignettes des médias consultés -----------------------------------------
+
+/// Média de cache associé à l'URL qui le désigne (clé de l'entrée de cache).
+#[derive(serde::Serialize)]
+pub struct ThumbItem {
+    pub url: String,
+    pub mime: String,
+    pub data: String, // base64
+}
+
+/// Associe chaque média du cache (image ou vidéo) à la première URL http(s) trouvée
+/// dans le même fichier. Les fichiers au-delà de `max_bytes` sont ignorés.
+pub fn carve_cache_thumbs(folder: &Path, max_items: usize, max_bytes: usize) -> Vec<ThumbItem> {
+    use std::collections::HashSet;
+    let mut out: Vec<ThumbItem> = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut total = 0usize;
+    let Ok(files) = walk(folder) else { return out };
+    for p in files {
+        if out.len() >= max_items || total >= MEDIA_TOTAL_CAP {
+            break;
+        }
+        let too_big = std::fs::metadata(&p).map(|m| m.len() as usize > max_bytes).unwrap_or(true);
+        if too_big {
+            continue;
+        }
+        let Ok(data) = read_capped(&p, max_bytes) else { continue };
+        let Some(mime) = sniff_media(&data) else { continue };
+        let Some(url) = crate::sessions::carve_urls(&data).into_iter().find(|u| u.starts_with("http")) else {
+            continue;
+        };
+        if !seen.insert(url.clone()) {
+            continue;
+        }
+        let b64 = b64_encode(&data);
+        total += b64.len();
+        out.push(ThumbItem { url, mime: mime.to_string(), data: b64 });
+    }
+    out
+}

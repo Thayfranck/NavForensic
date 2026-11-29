@@ -1,4 +1,4 @@
-# NavForensics 2.10.0 (Tauri + React)
+# NavForensics 2.11.0 (Tauri + React)
 
 NavForensics est une application de bureau forensique écrite en Rust (Tauri 2) + React/TypeScript. Elle lit **en lecture seule** les bases de données des navigateurs extraites via X-Ways ou d'une image E01 (Chromium, Firefox, Safari, Internet Explorer / Edge Legacy, sur bureau comme sur mobile), en tire des vues d'analyse (chronologie interactive, domaines, identité, géolocalisations, téléchargements, VPN, crypto-actifs, mots de passe Firefox, etc.), **récupère les enregistrements supprimés** par carving SQLite, et génère un rapport horodaté — **HTML ou PDF** — avec empreinte **SHA-256** pour chaque export.
 
@@ -24,8 +24,10 @@ navforensics-tauri/
 │   │   ├── parsers.rs       Chromium / Firefox / Safari + fichiers JSON/plist
 │   │   ├── sessions.rs      SNSS (carving) + sessionstore mozLz4
 │   │   ├── views.rs         chronologie, domaines, recherche, identité, téléchargements,
-│   │   │                    géolocalisations, VPN, récupérés, heatmap, points géolocalisés
+│   │   │                    géolocalisations, VPN, récupérés, heatmap, points géolocalisés,
+│   │   │                    médias consultés et vignettes du cache
 │   │   ├── taxonomy.rs      liens signalés (catégorisation automatique)
+│   │   ├── sqlite_export.rs base SQLite unique (artefacts, categories, lignes, synthèses, bibliothèque)
 │   │   ├── report.rs        export CSV / XLSX / rapport HTML
 │   │   └── pdf.rs           export du rapport en PDF (printpdf)
 │   └── tests/               tests d'intégration (bases synthétiques, ESE, carving, crypto)
@@ -44,7 +46,7 @@ Le cœur Rust est indépendant de Tauri : `cargo test -p navforensics-engine` va
 ## Principes forensiques
 
 - Lecture seule sur copie, avec les sidecars `-wal` / `-shm`.
-- SHA-256 de chaque source **et de chaque fichier exporté** (CSV, XLSX, rapport HTML, rapport PDF).
+- SHA-256 de chaque source **et de chaque fichier exporté** (CSV, XLSX, base SQLite, rapport HTML, rapport PDF).
 - Horodatages convertis par navigateur ; valeurs brutes conservées (détail).
 - **Déchiffrement limité aux identifiants Firefox** : seul le module « Mots de passe Firefox » déchiffre des secrets. Il ne s'applique qu'à la demande, sur une copie, avec le mot de passe maître fourni par l'opérateur (vide si le profil n'en a pas). Les autres secrets (cookies chiffrés, mots de passe Chromium) ne sont pas déchiffrés.
 
@@ -178,11 +180,27 @@ Extraction des adresses (Bitcoin legacy/P2SH/bech32, Ethereum/EVM, Litecoin, Tro
 ### Sources et exports
 
 - Version et date d'installation du navigateur déduites du profil ; forçage manuel du navigateur attribué à un scellé.
-- Exports : menu groupé CSV / XLSX / rapport. Rapport **HTML** ou **PDF** (en-tête de dossier, tableau des sources avec version/installation/SHA-256, sections sélectionnables — dont récupérés, crypto-actifs, IOC, comptes et extensions, pattern of life, carte — et éléments d'identité retenus). Empreinte SHA-256 calculée pour chaque fichier produit.
+- Exports : menu groupé CSV / XLSX / base SQLite / rapport. Rapport **HTML** ou **PDF** (en-tête de dossier, tableau des sources avec version/installation/SHA-256, sections sélectionnables — dont récupérés, crypto-actifs, IOC, comptes et extensions, pattern of life, carte — et éléments d'identité retenus). Empreinte SHA-256 calculée pour chaque fichier produit.
 
 > **Note sur les éléments déduits.** Le carving ne récupère qu'une fraction du supprimé (pages recyclées et en-têtes écrasés définitivement perdus — limite commune à tous les outils). Les adresses crypto sont validées par motif, non confrontées à la chaîne ; les phrases mnémoniques sont signalées par heuristique. Les éléments d'identité sont reconstitués par motif et validation. Tous ces éléments sont des indices à recouper avec les artefacts bruts.
 
 > **Note sur le déchiffrement Firefox.** Le déchiffrement suit l'algorithme NSS de référence. Il doit être vérifié sur un profil réel avant usage probatoire.
+
+### Base SQLite unique
+
+- Menu **Export › Base SQLite (tous navigateurs)** : tous les artefacts chargés dans un seul fichier SQLite.
+- Tables `artefacts`, `categories` et `lignes` (contenu brut, JSON), reliées par clés étrangères ; tables de synthèse `chronologie`, `telechargements`, `domaines`, `medias_consultes` reliées aux sources par la colonne `navigateur` ; table `bibliotheque` avec 10 requêtes prêtes à l'emploi ; table `meta`.
+- Le schéma illustré se trouve dans **Aide › SQLite**.
+
+### Médias consultés
+
+- Colonne Résultats › **Médias consultés** : images et vidéos dont l'URL figure dans l'historique (classement par extension), avec date, navigateur et domaine.
+- « Charger les vignettes » associe les médias d'un dossier de cache à leur URL d'historique ; une vignette s'affiche quand le média est présent dans le cache, sinon le type est indiqué.
+
+### Tableaux
+
+- Colonnes déplaçables par glisser-déposer de l'en-tête ; l'ordre est mémorisé par type de vue.
+- Filtre texte par colonne (ligne sous les en-têtes), cumulable avec les autres filtres.
 
 ## Avertissement d'usage
 

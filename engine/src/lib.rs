@@ -3,6 +3,8 @@
 //! Lecture seule sur copie (sidecars -wal/-shm inclus), empreinte SHA-256,
 //! conversions d'horodatage par navigateur, aucun secret dechiffre.
 
+pub mod sqlite_export;
+pub use sqlite_export::{export_sqlite, SqliteStats, BIBLIOTHEQUE};
 pub mod db;
 pub mod ese;
 pub mod model;
@@ -37,6 +39,7 @@ pub use views::{
     build_recovered, build_search_terms, build_stats, build_timeline, build_vpn, carve_cache_html,
     carve_cache_media, carve_cache_urls, search_all, search_keywords, HtmlItem, HtmlResource,
     MediaItem, DOMAIN_COLUMNS, DOWNLOADS_COLUMNS, GA_COLUMNS, GEOPOINT_COLUMNS, GEO_COLUMNS,
+    build_viewed_media, carve_cache_thumbs, media_kind, MEDIA_VIEW_COLUMNS, ThumbItem,
     HEATMAP_COLUMNS, HISTO_COLUMNS, HTML_MAX_ITEMS, IDENTITY_COLUMNS, MEDIA_MAX_BYTES,
     MEDIA_MAX_ITEMS, ONLINE_COLUMNS, RECOVERED_COLUMNS, SEARCH_COLUMNS, SEARCH_KW_COLUMNS,
     SEARCH_TERMS_COLUMNS, STATS_COLUMNS, TAG_COLUMNS, TIMELINE_COLUMNS, TIMELINE_CORE,

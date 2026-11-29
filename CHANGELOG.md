@@ -4,6 +4,28 @@ Toutes les modifications notables de NavForensics sont consignées ici.
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) ;
 le versionnement suit [SemVer](https://semver.org/lang/fr/) à partir de 2.x.
 
+## [2.11.0]
+
+### Ajouté
+- **Colonnes déplaçables** : glisser-déposer d'un en-tête pour déplacer la colonne ; l'ordre
+  est mémorisé pour chaque type de vue (localStorage) jusqu'à un nouveau déplacement.
+- **Filtres par colonne** : une case de filtre sous chaque en-tête, cumulable ; remise à zéro
+  au changement de vue.
+- **Vignettes des médias consultés** : « Charger les vignettes » associe les images et vidéos
+  d'un dossier de cache à leur URL d'historique et les affiche en grille compacte au-dessus de
+  la table. Sans vignette disponible, le type (Image ou Vidéo) est indiqué.
+- **Export SQLite unique** (menu Export › Base SQLite) : une seule base contenant tous les
+  artefacts chargés. Tables `artefacts`, `categories` et `lignes` (contenu brut, JSON),
+  reliées par clés étrangères ; tables de synthèse `chronologie`, `telechargements`,
+  `domaines`, `medias_consultes` ; table `bibliotheque` avec 10 requêtes prêtes à l'emploi ;
+  table `meta` (outil, fuseau, date d'export).
+- **Résultats › Médias consultés** : images et vidéos dont l'URL figure dans l'historique
+  (classement par extension, sans requête ni fragment), avec date, navigateur et domaine.
+- **Aide › SQLite** : schéma illustré des tables et de leurs liaisons.
+
+### Modifié
+- L'export SQLite se trouve désormais dans le menu **Export**, avec CSV, XLSX et rapport.
+
 ## [2.10.0]
 
 ### Ajouté

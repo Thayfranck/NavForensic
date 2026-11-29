@@ -427,6 +427,7 @@ type Selection =
   | { kind: "kwresults" }
   | { kind: "fxpasswords" }
   | { kind: "chrpasswords"; browser: string }
+  | { kind: "medias" }
   | { kind: "ioc" }
   | { kind: "sync" }
   | { kind: "extensions" }
@@ -666,6 +667,65 @@ const HELP_FILES =
   "L'auto-détection repose sur le CONTENU (signatures + tables SQLite) : elle reconnaît ces bases quel que soit le chemin, y compris depuis une extraction de système de fichiers mobile montée en dossier.";
 
 // guide d'utilisation affiché en tête du panneau d'aide
+function SqliteBox({ x, y, title, fields, dashed }: { x: number; y: number; title: string; fields: string[]; dashed?: boolean }) {
+  const w = 200;
+  const h = 28 + fields.length * 15 + 8;
+  return (
+    <g>
+      <rect x={x} y={y} width={w} height={h} rx={6} fill="none" stroke="currentColor" strokeWidth={1.2} strokeDasharray={dashed ? "4 3" : undefined} />
+      <text x={x + 10} y={y + 18} fontSize={13} fontWeight="bold" fill="currentColor">{title}</text>
+      <line x1={x} x2={x + w} y1={y + 24} y2={y + 24} stroke="currentColor" strokeOpacity={0.4} />
+      {fields.map((f, i) => (
+        <text key={f} x={x + 10} y={y + 40 + i * 15} fontSize={11} fill="currentColor">{f}</text>
+      ))}
+    </g>
+  );
+}
+
+function SqliteHelp() {
+  return (
+    <div>
+      <p style={{ fontSize: 12 }}>
+        L'export SQLite produit une seule base contenant tous les artefacts chargés. Les flèches indiquent les clés étrangères ;
+        les tables de synthèse se relient aux sources par la colonne <code>navigateur</code>.
+      </p>
+      <svg viewBox="0 0 760 560" width="100%" style={{ color: "inherit", maxWidth: 760 }}>
+        <defs>
+          <marker id="sqlarr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+            <path d="M0,0 L10,5 L0,10 z" fill="currentColor" />
+          </marker>
+        </defs>
+        <rect x={10} y={200} width={740} height={340} rx={10} fill="none" stroke="currentColor" strokeOpacity={0.35} strokeDasharray="6 4" />
+        <text x={24} y={218} fontSize={11} fill="currentColor" fillOpacity={0.7}>Tables de synthèse, tous navigateurs (liées par la colonne navigateur)</text>
+        <SqliteBox x={20} y={30} title="artefacts" fields={["id (PK)", "navigateur", "preuve", "chemin", "sha256", "nature"]} />
+        <SqliteBox x={280} y={30} title="categories" fields={["id (PK)", "artefact_id (FK)", "nom", "colonnes", "nb_lignes"]} />
+        <SqliteBox x={540} y={30} title="lignes" fields={["id (PK)", "categorie_id (FK)", "artefact_id (FK)", "valeurs (JSON)"]} />
+        <line x1={220} y1={90} x2={278} y2={90} stroke="currentColor" strokeWidth={1.2} markerEnd="url(#sqlarr)" />
+        <line x1={480} y1={90} x2={538} y2={90} stroke="currentColor" strokeWidth={1.2} markerEnd="url(#sqlarr)" />
+        <text x={236} y={82} fontSize={10} fill="currentColor">1 → n</text>
+        <text x={496} y={82} fontSize={10} fill="currentColor">1 → n</text>
+        <line x1={120} y1={156} x2={120} y2={200} stroke="currentColor" strokeDasharray="4 3" markerEnd="url(#sqlarr)" />
+        <SqliteBox x={20} y={230} title="chronologie" fields={["date (ms)", "navigateur", "type", "detail", "source"]} />
+        <SqliteBox x={280} y={230} title="telechargements" fields={["navigateur", "date (ms)", "fichier", "url", "taille_o"]} />
+        <SqliteBox x={540} y={230} title="domaines" fields={["domaine", "visites", "premier", "dernier"]} />
+        <SqliteBox x={20} y={400} title="medias_consultes" fields={["date (ms)", "navigateur", "type", "domaine", "url"]} />
+        <SqliteBox x={280} y={400} title="bibliotheque" fields={["id (PK)", "categorie", "titre", "description", "requete"]} />
+        <text x={540} y={420} fontSize={11} fill="currentColor">Requêtes prêtes à l'emploi :</text>
+        <text x={540} y={436} fontSize={11} fill="currentColor">lisent les tables de synthèse</text>
+        <text x={540} y={452} fontSize={11} fill="currentColor">et lignes / artefacts / categories.</text>
+      </svg>
+      <div className="field">
+        <div className="k">Lecture</div>
+        <div className="v">
+          <div>• <code>lignes.valeurs</code> contient chaque ligne d'origine au format JSON, pour interroger sans perte.</div>
+          <div>• Les dates sont stockées en millisecondes Unix : <code>datetime(date / 1000, 'unixepoch')</code>.</div>
+          <div>• Les 10 requêtes de la table <code>bibliotheque</code> s'exécutent telles quelles dans DB Browser for SQLite.</div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 const HELP_GUIDE: { t: string; items: string[] }[] = [
   {
     t: "1. Charger les artefacts",
@@ -730,6 +790,24 @@ const HELP_GUIDE: { t: string; items: string[] }[] = [
     items: [
       "Lecture seule : les sources ne sont jamais modifiées. Les fichiers -wal et -shm sont copiés avec leur base.",
       "Empreintes SHA-256 pour les sources et les exports. Horodatages convertis depuis le référentiel de chaque navigateur.",
+    ],
+  },
+  {
+    t: "8. Base SQLite et médias consultés",
+    items: [
+      "Menu ⬇ Export › Base SQLite (tous navigateurs) : une seule base contenant tous les artefacts chargés. Les tables artefacts, categories et lignes sont reliées par clés étrangères ; l'onglet Aide › SQLite montre le schéma.",
+      "La table bibliotheque contient 10 requêtes prêtes à l'emploi, exécutables dans DB Browser for SQLite.",
+      "Résultats › Médias consultés : images et vidéos dont l'URL figure dans l'historique, classées par date.",
+      "« Charger les vignettes » associe les médias d'un dossier de cache à leur URL d'historique et affiche une vignette quand elle existe. Sans vignette, le type (Image ou Vidéo) est indiqué.",
+    ],
+  },
+  {
+    t: "9. Organiser les tableaux",
+    items: [
+      "Déplacer une colonne : maintenez le bouton gauche sur son en-tête et glissez-la à la position voulue ; un trait bleu indique l'emplacement de dépôt.",
+      "L'ordre des colonnes est mémorisé pour chaque type de vue et reste en place jusqu'à un nouveau déplacement.",
+      "Filtrer par colonne : tapez dans la case « filtrer… » sous l'en-tête. Les filtres se cumulent et sont remis à zéro au changement de vue.",
+      "Un clic sur l'en-tête trie toujours la colonne ; le déplacement n'ouvre pas le tri.",
     ],
   },
 ];
@@ -846,6 +924,28 @@ function browserBadge(name: string): { bg: string; ch: string } {
 }
 // identité d'une ligne pour le marquage : signature réelle portée par la ligne
 // (vue « Éléments marqués ») sinon signature calculée depuis ses valeurs
+// ordre des colonnes mémorisé par jeu de colonnes (persiste entre les sessions)
+function readColOrder(sig: string, n: number): number[] | null {
+  try {
+    const all = JSON.parse(localStorage.getItem("nf_colorder") || "{}") as Record<string, number[]>;
+    const p = all[sig];
+    if (!Array.isArray(p) || p.length !== n) return null;
+    const seen = new Set(p);
+    return seen.size === n && p.every((i) => Number.isInteger(i) && i >= 0 && i < n) ? p : null;
+  } catch {
+    return null;
+  }
+}
+function writeColOrder(sig: string, perm: number[]) {
+  try {
+    const all = JSON.parse(localStorage.getItem("nf_colorder") || "{}") as Record<string, number[]>;
+    all[sig] = perm;
+    localStorage.setItem("nf_colorder", JSON.stringify(all));
+  } catch {
+    /* stockage indisponible : l'ordre reste pour la session */
+  }
+}
+
 function sigOf(r: Row, columns: string[]): string {
   const s = r.values["_sig"];
   if (s && s.t === "text") return s.v;
@@ -894,6 +994,7 @@ export function App() {
   const [showExport, setShowExport] = useState<boolean>(false);
   const [media, setMedia] = useState<MediaItem[]>([]);
   const [zoomMedia, setZoomMedia] = useState<MediaItem | null>(null);
+  const [thumbs, setThumbs] = useState<Record<string, { mime: string; data: string }>>({});
   const [htmls, setHtmls] = useState<HtmlItem[]>([]);
   const [htmlView, setHtmlView] = useState<HtmlItem | null>(null);
   const [gsearch, setGsearch] = useState<string>("");
@@ -911,6 +1012,12 @@ export function App() {
   const [showFxPrompt, setShowFxPrompt] = useState<boolean>(false);
   const [fxPromptVal, setFxPromptVal] = useState<string>("");
   const [sortCol, setSortCol] = useState<string | null>(null);
+  const [colPerm, setColPerm] = useState<{ sig: string; perm: number[] }>({ sig: "", perm: [] });
+  const [colFilters, setColFilters] = useState<Record<string, string>>({});
+  const [dragInfo, setDragInfo] = useState<{ from: number; at: number } | null>(null);
+  const thRefs = useRef<(HTMLTableCellElement | null)[]>([]);
+  const dragRef = useRef<{ from: number; startX: number; active: boolean; to: number } | null>(null);
+  const dragDoneRef = useRef(false);
   const [sortAsc, setSortAsc] = useState<boolean>(true);
   const [detail, setDetail] = useState<Row | null>(null);
   const [tagLabel, setTagLabel] = useState<string>(TAG_PRESETS[0].name);
@@ -918,6 +1025,7 @@ export function App() {
   const [tagNote, setTagNote] = useState<string>("");
   const [showCase, setShowCase] = useState<boolean>(false);
   const [showHelp, setShowHelp] = useState<boolean>(false);
+  const [helpTab, setHelpTab] = useState<"guide" | "sqlite">("guide");
   const [showSources, setShowSources] = useState<boolean>(false);
   const [browserDraft, setBrowserDraft] = useState<Record<number, string>>({});
   const [appVersion, setAppVersion] = useState<string>("");
@@ -996,6 +1104,7 @@ export function App() {
       return;
     }
     setSortCol(null);
+    setColFilters({});
     try {
       if (sel.kind === "cat") {
         const c = await api.category(sel.ai, sel.ci);
@@ -1097,6 +1206,13 @@ export function App() {
           sha: "—",
           columns: v.columns,
           rows,
+        });
+      } else if (sel.kind === "medias") {
+        const v = await api.viewedMedia();
+        setView({
+          title: `Médias consultés (${v.rows.length})`,
+          sha: "—",
+          ...v,
         });
       } else if (sel.kind === "ioc") {
         const v = await api.iocResults();
@@ -1266,6 +1382,25 @@ export function App() {
       await reportError(e);
     }
   };
+  const loadThumbs = async () => {
+    try {
+      const dir = await open({
+        directory: true,
+        title: "Dossier de cache / profil (vignettes des médias consultés)",
+      });
+      if (!dir || Array.isArray(dir)) return;
+      const items = await api.mediaThumbnails(dir);
+      const map: Record<string, { mime: string; data: string }> = {};
+      for (const it of items) map[it.url] = { mime: it.mime, data: it.data };
+      setThumbs(map);
+      if (items.length === 0)
+        await message("Aucune image ou vidéo associée à une URL dans ce dossier.", {
+          title: "NavForensics",
+        });
+    } catch (e) {
+      await reportError(e);
+    }
+  };
   const saveMediaItem = async (m: MediaItem) => {
     try {
       const ext = m.mime.split("/")[1] || "bin";
@@ -1313,6 +1448,12 @@ export function App() {
   const displayed = useMemo<Row[]>(() => {
     if (!view) return [];
     let rows = view.rows;
+    const colF = Object.entries(colFilters).filter(([, v]) => v.trim());
+    if (colF.length) {
+      rows = rows.filter((r) =>
+        colF.every(([c, v]) => fmtCell(r.values[c], tz).toLowerCase().includes(v.trim().toLowerCase()))
+      );
+    }
     const f = filter.trim().toLowerCase();
     if (f) {
       rows = rows.filter((r) =>
@@ -1351,7 +1492,72 @@ export function App() {
       });
     }
     return rows;
-  }, [view, filter, tz, sortCol, sortAsc, dateFrom, dateTo, sel, timeSel]);
+  }, [view, filter, tz, sortCol, sortAsc, dateFrom, dateTo, sel, timeSel, colFilters]);
+
+  // ordre d'affichage des colonnes : permutation des indices de view.columns
+  const viewSig = useMemo(() => (view ? view.columns.join("\u0001") : ""), [view]);
+  const order = useMemo<number[]>(() => {
+    if (!view) return [];
+    if (colPerm.sig === viewSig && colPerm.perm.length === view.columns.length) return colPerm.perm;
+    return view.columns.map((_, i) => i);
+  }, [view, viewSig, colPerm]);
+  useEffect(() => {
+    if (!view) return;
+    const saved = readColOrder(viewSig, view.columns.length);
+    setColPerm({ sig: viewSig, perm: saved ?? view.columns.map((_, i) => i) });
+  }, [viewSig]); // eslint-disable-line react-hooks/exhaustive-deps
+  const orderRef = useRef<number[]>([]);
+  const sigRef = useRef<string>("");
+  orderRef.current = order;
+  sigRef.current = viewSig;
+
+  // glisser-déposer des en-têtes (bouton gauche maintenu)
+  useEffect(() => {
+    const onMove = (e: MouseEvent) => {
+      const d = dragRef.current;
+      if (!d) return;
+      if (!d.active) {
+        if (Math.abs(e.clientX - d.startX) <= 5) return;
+        d.active = true;
+        document.body.style.userSelect = "none";
+      }
+      const n = orderRef.current.length;
+      let j = n;
+      for (let k = 0; k < n; k++) {
+        const el = thRefs.current[k];
+        if (!el) continue;
+        const r = el.getBoundingClientRect();
+        if (e.clientX < r.left + r.width / 2) {
+          j = k;
+          break;
+        }
+      }
+      d.to = j;
+      setDragInfo({ from: d.from, at: j });
+    };
+    const onUp = () => {
+      const d = dragRef.current;
+      dragRef.current = null;
+      setDragInfo(null);
+      document.body.style.userSelect = "";
+      if (!d || !d.active) return;
+      dragDoneRef.current = true;
+      setTimeout(() => (dragDoneRef.current = false), 0);
+      const to = d.to > d.from ? d.to - 1 : d.to;
+      if (to === d.from) return;
+      const next = orderRef.current.slice();
+      const [moved] = next.splice(d.from, 1);
+      next.splice(to, 0, moved);
+      setColPerm({ sig: sigRef.current, perm: next });
+      writeColOrder(sigRef.current, next);
+    };
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+    return () => {
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+    };
+  }, []);
 
   // largeurs « naturelles » (selon le nom de colonne)
   const defaultWidths = useMemo<number[]>(() => {
@@ -1503,9 +1709,10 @@ export function App() {
   useEffect(() => {
     if (scrollRef.current) scrollRef.current.scrollTop = 0;
     rowVirt.scrollToOffset(0);
-  }, [filter, sel, sortCol, sortAsc, dateFrom, dateTo, rowVirt]);
+  }, [filter, sel, sortCol, sortAsc, dateFrom, dateTo, colFilters, rowVirt]);
 
   const toggleSort = (c: string) => {
+    if (dragDoneRef.current) return;
     if (sortCol === c) setSortAsc((v) => !v);
     else {
       setSortCol(c);
@@ -1546,6 +1753,26 @@ export function App() {
       await reportError(e);
     }
   };
+  const exportSqlite = async () => {
+    try {
+      const path = await save({
+        defaultPath: "navforensics-export.sqlite",
+        filters: [{ name: "SQLite", extensions: ["sqlite", "db"] }],
+      });
+      if (!path) return;
+      const st = await api.exportSqlite(path, tz, noisy);
+      const h = await api.sha256Of(path).catch(() => "");
+      await message(
+        `Base SQLite générée : ${path}\n\n${st.artefacts} artefact(s), ${st.categories} catégorie(s), ` +
+          `${st.lignes} ligne(s), ${st.bibliotheque} requête(s) dans la bibliothèque.` +
+          (h ? `\n\nSHA-256 : ${h}` : ""),
+        { title: "NavForensics" }
+      );
+    } catch (e) {
+      await message(String(e), { title: "Export SQLite impossible" });
+    }
+  };
+
   const exportReport = async (format: "html" | "pdf" = "html") => {
     try {
       const ext = format === "pdf" ? "pdf" : "html";
@@ -1835,6 +2062,17 @@ export function App() {
               <div className="dropsep" />
               <div
                 className="dropitem"
+                title="Une seule base SQLite : tous les navigateurs, schéma relationnel et bibliothèque de requêtes"
+                onClick={() => {
+                  setShowExport(false);
+                  exportSqlite();
+                }}
+              >
+                🗄️ Base SQLite (tous navigateurs)
+              </div>
+              <div className="dropsep" />
+              <div
+                className="dropitem"
                 onClick={() => {
                   setShowExport(false);
                   setShowReportOpts(true);
@@ -2079,6 +2317,13 @@ export function App() {
                 );
               })()}
               <div
+                className={"node top" + (sel?.kind === "medias" ? " sel" : "")}
+                onClick={() => setSel({ kind: "medias" })}
+                title="Images et vidéos dont l'URL figure dans l'historique des navigateurs"
+              >
+                🎞️ Médias consultés
+              </div>
+              <div
                 className={"node top" + (sel?.kind === "ioc" ? " sel" : "")}
                 onClick={() => setSel({ kind: "ioc" })}
                 title="Correspondances de la liste de surveillance (IOC) chargée"
@@ -2273,41 +2518,112 @@ export function App() {
                 ))}
               </div>
             )}
+            {view && sel?.kind === "medias" && (
+              <div className="mediawrap">
+                <div className="navhdr">
+                  <button className="btn" onClick={loadThumbs}>🖼 Charger les vignettes (dossier de cache)</button>
+                  <span className="count"> {Object.keys(thumbs).length} vignette(s) disponible(s) · {view.rows.length} média(s)</span>
+                </div>
+                <div className="gallery compact">
+                  {view.rows.slice(0, 300).map((r, i) => {
+                    const url = cellText(r.values["URL"]);
+                    const th = thumbs[url];
+                    const kind = cellText(r.values["Type"]);
+                    return (
+                      <div className="mediacard" key={i} title={url}>
+                        <div className="mediathumb">
+                          {th ? (
+                            th.mime.startsWith("image/") ? (
+                              <img src={`data:${th.mime};base64,${th.data}`} loading="lazy" alt="" />
+                            ) : (
+                              <video src={`data:${th.mime};base64,${th.data}`} muted />
+                            )
+                          ) : (
+                            <span className="mediaplaceholder">{kind}</span>
+                          )}
+                        </div>
+                        <div className="mediameta">
+                          <span className="medianame">{cellText(r.values["Fichier"])}</span>
+                          <span className="mediasub">
+                            {cellText(r.values["Domaine"])} · {fmtCell(r.values["Date"], tz)}
+                          </span>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+                {view.rows.length > 300 && (
+                  <div className="navhdr">300 premières vignettes affichées sur {view.rows.length}. La table ci-dessous contient toutes les entrées.</div>
+                )}
+              </div>
+            )}
             {view && sel?.kind !== "media" && sel?.kind !== "html" && (
               <table style={{ width: totalWidth, tableLayout: "fixed" }}>
                 <colgroup>
-                  {view.columns.map((c, i) => (
-                    <col key={c} style={{ width: widths[i] }} />
+                  {order.map((oi) => (
+                    <col key={view.columns[oi]} style={{ width: widths[oi] }} />
                   ))}
                 </colgroup>
                 <thead>
                   <tr>
-                    {view.columns.map((c, idx) => (
-                      <th
-                        key={c}
-                        onClick={() => toggleSort(c)}
-                        style={{ position: "relative" }}
-                      >
-                        {c}
-                        {sortCol === c ? (sortAsc ? " ▴" : " ▾") : ""}
-                        <span
-                          className="col-resizer"
-                          onMouseDown={(e) => onResizeStart(e, idx)}
-                          onDoubleClick={(e) => onResizeReset(e, idx)}
-                          onClick={(e) => e.stopPropagation()}
-                          title="Glisser pour redimensionner · double-clic pour réinitialiser"
-                          style={{
-                            position: "absolute",
-                            top: 0,
-                            right: 0,
-                            width: 7,
-                            height: "100%",
-                            cursor: "col-resize",
-                            userSelect: "none",
+                    {order.map((oi, idx) => {
+                      const c = view.columns[oi];
+                      const cls = [
+                        dragInfo?.from === idx ? "dragging" : "",
+                        dragInfo?.at === idx ? "drop-before" : "",
+                        dragInfo && dragInfo.at === order.length && idx === order.length - 1 ? "drop-after" : "",
+                      ].join(" ").trim();
+                      return (
+                        <th
+                          key={c}
+                          ref={(el) => {
+                            thRefs.current[idx] = el;
                           }}
-                        />
-                      </th>
-                    ))}
+                          className={cls}
+                          onMouseDown={(e) => {
+                            if (e.button === 0)
+                              dragRef.current = { from: idx, startX: e.clientX, active: false, to: idx };
+                          }}
+                          onClick={() => toggleSort(c)}
+                          style={{ position: "relative" }}
+                          title="Glisser pour déplacer la colonne"
+                        >
+                          {c}
+                          {sortCol === c ? (sortAsc ? " ▴" : " ▾") : ""}
+                          <span
+                            className="col-resizer"
+                            onMouseDown={(e) => onResizeStart(e, oi)}
+                            onDoubleClick={(e) => onResizeReset(e, oi)}
+                            onClick={(e) => e.stopPropagation()}
+                            title="Glisser pour redimensionner · double-clic pour réinitialiser"
+                            style={{
+                              position: "absolute",
+                              top: 0,
+                              right: 0,
+                              width: 7,
+                              height: "100%",
+                              cursor: "col-resize",
+                              userSelect: "none",
+                            }}
+                          />
+                        </th>
+                      );
+                    })}
+                  </tr>
+                  <tr className="colfilter">
+                    {order.map((oi) => {
+                      const c = view.columns[oi];
+                      return (
+                        <th key={c} onMouseDown={(e) => e.stopPropagation()} onClick={(e) => e.stopPropagation()}>
+                          <input
+                            type="text"
+                            placeholder="filtrer…"
+                            value={colFilters[c] ?? ""}
+                            onChange={(e) => setColFilters((f) => ({ ...f, [c]: e.target.value }))}
+                          />
+                        </th>
+                      );
+                    })}
                   </tr>
                 </thead>
                 <tbody>
@@ -2329,7 +2645,9 @@ export function App() {
                         onDoubleClick={() => setDetail(r)}
                         onContextMenu={(e) => openCtx(e, r)}
                       >
-                        {view.columns.map((c, ci) => (
+                        {order.map((oi, ci) => {
+                          const c = view.columns[oi];
+                          return (
                           <td
                             key={c}
                             title={fmtCell(r.values[c], tz)}
@@ -2354,7 +2672,8 @@ export function App() {
                             ) : null}
                             {cellContent(fmtCell(r.values[c], tz))}
                           </td>
-                        ))}
+                          );
+                        })}
                       </tr>
                     );
                   })}
@@ -2508,17 +2827,28 @@ export function App() {
               <div className="v">SCHMITT Franck</div>
             </div>
             <hr />
-            <div className="k">Guide d'utilisation</div>
-            {HELP_GUIDE.map((g) => (
-              <div className="field" key={g.t}>
-                <div className="k">{g.t}</div>
-                <div className="v">
-                  {g.items.map((it, i) => (
-                    <div key={i}>• {it}</div>
-                  ))}
+            <div className="tagbtns">
+              <button className="btn" onClick={() => setHelpTab("guide")}>
+                {helpTab === "guide" ? "✓ " : ""}Guide d'utilisation
+              </button>
+              <button className="btn" onClick={() => setHelpTab("sqlite")}>
+                {helpTab === "sqlite" ? "✓ " : ""}SQLite
+              </button>
+            </div>
+            {helpTab === "sqlite" ? (
+              <SqliteHelp />
+            ) : (
+              HELP_GUIDE.map((g) => (
+                <div className="field" key={g.t}>
+                  <div className="k">{g.t}</div>
+                  <div className="v">
+                    {g.items.map((it, i) => (
+                      <div key={i}>• {it}</div>
+                    ))}
+                  </div>
                 </div>
-              </div>
-            ))}
+              ))
+            )}
             <hr />
             <div className="field">
               <div className="k">Principe forensique</div>
