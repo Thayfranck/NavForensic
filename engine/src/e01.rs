@@ -11,6 +11,7 @@
 //! l'arborescence des profils (Users/AppData/…) est parcourue de façon
 //! défensive — un fichier absent est ignoré sans erreur.
 
+use crate::deepscan::{FsEntry, VolumeFs};
 use crate::model::Artifact;
 use ewf::EwfReader;
 use ntfs_core::fs::NtfsFs;
@@ -28,7 +29,7 @@ const MAX_FILE: usize = 2 * 1024 * 1024 * 1024;
 type R<T> = Result<T, String>;
 
 /// Source de données brute : une image E01 (EWF) ou une image disque brute.
-enum Image {
+pub(crate) enum Image {
     /// Le lecteur est ouvert une seule fois : `EwfReader::open` analyse toute
     /// la table des chunks, trop coûteux à refaire pour chaque secteur lu.
     Ewf(PathBuf, Box<EwfReader>),
@@ -36,7 +37,7 @@ enum Image {
 }
 
 impl Image {
-    fn open(path: &Path) -> R<Image> {
+    pub(crate) fn open(path: &Path) -> R<Image> {
         let ext = path
             .extension()
             .map(|e| e.to_string_lossy().to_ascii_lowercase())
@@ -254,8 +255,8 @@ fn safe_name(name: &str) -> Option<String> {
     (!s.is_empty()).then(|| s.to_string())
 }
 
-/// Enfants d'un répertoire : (nom, est_répertoire). Noms Win32 dédoublonnés.
-fn list_dir(fs: &NtfsFs<OffsetReaderAny>, path: &str) -> Vec<(String, bool)> {
+/// Enfants d'un répertoire : (nom, est_répertoire, taille). Noms Win32 dédoublonnés.
+fn list_dir_sized(fs: &NtfsFs<OffsetReaderAny>, path: &str) -> Vec<(String, bool, u64)> {
     let rec = match fs.resolve_path(path) {
         Ok(n) => n,
         Err(_) => return vec![],
@@ -268,7 +269,7 @@ fn list_dir(fs: &NtfsFs<OffsetReaderAny>, path: &str) -> Vec<(String, bool)> {
         Ok(e) => e,
         Err(_) => return vec![],
     };
-    let mut map: std::collections::BTreeMap<String, (String, bool)> =
+    let mut map: std::collections::BTreeMap<String, (String, bool, u64)> =
         std::collections::BTreeMap::new();
     for e in entries {
         if let Some(fnm) = e.file_name {
@@ -282,13 +283,18 @@ fn list_dir(fs: &NtfsFs<OffsetReaderAny>, path: &str) -> Vec<(String, bool)> {
             map.entry(key)
                 .and_modify(|v| {
                     if name.len() > v.0.len() {
-                        *v = (name.clone(), is_dir);
+                        *v = (name.clone(), is_dir, fnm.real_size);
                     }
                 })
-                .or_insert((name.clone(), is_dir));
+                .or_insert((name.clone(), is_dir, fnm.real_size));
         }
     }
     map.into_values().collect()
+}
+
+/// Enfants d'un répertoire : (nom, est_répertoire). Noms Win32 dédoublonnés.
+fn list_dir(fs: &NtfsFs<OffsetReaderAny>, path: &str) -> Vec<(String, bool)> {
+    list_dir_sized(fs, path).into_iter().map(|(n, d, _)| (n, d)).collect()
 }
 
 /// Copie un fichier NTFS vers `dest` s'il existe. Renvoie true si copié.
@@ -717,6 +723,135 @@ fn extract_android(ext: &Ext4, out: &Path, extracted: &mut Vec<PathBuf>) {
             break;
         }
     }
+}
+
+// --- Parcours générique (analyse approfondie) -----------------------------
+
+fn split_parent(rel: &str) -> (&str, &str) {
+    rel.rsplit_once('/').unwrap_or(("", rel))
+}
+
+struct NtfsVol {
+    fs: NtfsFs<OffsetReaderAny>,
+    /// Dernier dossier listé : `read` retrouve la taille sans relister.
+    last: (String, Vec<(String, bool, u64)>),
+}
+
+impl NtfsVol {
+    fn listing(&mut self, dir: &str) -> &[(String, bool, u64)] {
+        if self.last.0 != dir || self.last.1.is_empty() {
+            self.last = (dir.to_string(), list_dir_sized(&self.fs, dir));
+        }
+        &self.last.1
+    }
+}
+
+impl VolumeFs for NtfsVol {
+    fn list(&mut self, rel: &str) -> Vec<FsEntry> {
+        self.listing(rel)
+            .iter()
+            .map(|(name, is_dir, size)| FsEntry { name: name.clone(), is_dir: *is_dir, size: *size })
+            .collect()
+    }
+    fn read(&mut self, rel: &str, cap: u64) -> Option<Vec<u8>> {
+        let (dir, name) = split_parent(rel);
+        let size = self.listing(dir).iter().find(|e| e.0.eq_ignore_ascii_case(name))?.2;
+        if size > cap {
+            return None;
+        }
+        self.fs.read_file_capped(rel, cap as usize).ok()
+    }
+}
+
+struct ExtVol(Ext4);
+
+impl VolumeFs for ExtVol {
+    fn list(&mut self, rel: &str) -> Vec<FsEntry> {
+        let Ok(rd) = self.0.read_dir(format!("/{rel}").as_str()) else { return vec![] };
+        rd.flatten()
+            .filter_map(|e| {
+                let name = e.file_name().as_str().ok()?.to_string();
+                if name == "." || name == ".." {
+                    return None;
+                }
+                let m = e.metadata().ok()?;
+                Some(FsEntry { name, is_dir: m.is_dir(), size: m.len() })
+            })
+            .collect()
+    }
+    fn read(&mut self, rel: &str, cap: u64) -> Option<Vec<u8>> {
+        let p = format!("/{rel}");
+        let m = self.0.metadata(p.as_str()).ok()?;
+        if m.is_dir() || m.len() > cap {
+            return None;
+        }
+        self.0.read(p.as_str()).ok()
+    }
+}
+
+struct FatVol(FatFs<OffsetReaderAny>);
+
+impl FatVol {
+    /// Résout `rel` depuis la racine (FatFs travaille sur des poignées d'entrée).
+    fn resolve(&mut self, rel: &str) -> Option<FatEntry> {
+        let mut cur = self.0.root().ok()?;
+        let mut found = None;
+        for part in rel.split('/').filter(|p| !p.is_empty()) {
+            let e = cur.iter().find(|e| e.name.eq_ignore_ascii_case(part))?.clone();
+            if e.is_dir {
+                cur = self.0.list(&e).ok()?;
+            }
+            found = Some(e);
+        }
+        found
+    }
+}
+
+impl VolumeFs for FatVol {
+    fn list(&mut self, rel: &str) -> Vec<FsEntry> {
+        let entries = if rel.is_empty() {
+            self.0.root().ok()
+        } else {
+            self.resolve(rel).filter(|e| e.is_dir).and_then(|e| self.0.list(&e).ok())
+        };
+        entries
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|e| e.name != "." && e.name != "..")
+            .map(|e| FsEntry { name: e.name, is_dir: e.is_dir, size: e.size })
+            .collect()
+    }
+    fn read(&mut self, rel: &str, cap: u64) -> Option<Vec<u8>> {
+        let e = self.resolve(rel).filter(|e| !e.is_dir && e.size <= cap)?;
+        self.0.read(&e, cap).ok()
+    }
+}
+
+/// Volumes lisibles de l'image, étiquetés « NTFS 1/2 », « ext4 1/1 », « FAT 1/1 ».
+#[allow(dead_code)] // utilisé par l'analyse approfondie (tâche suivante)
+pub(crate) fn volumes(img: &Image) -> Vec<(String, Box<dyn VolumeFs + '_>)> {
+    let mut out: Vec<(String, Box<dyn VolumeFs + '_>)> = vec![];
+    let wide = |len: u64| if len == 0 { u64::MAX / 2 } else { len };
+    let parts = partitions_where(img, is_ntfs);
+    for (i, (base, len)) in parts.iter().copied().enumerate() {
+        if let Ok(fs) = open_ntfs(img, base, wide(len)) {
+            out.push((format!("NTFS {}/{}", i + 1, parts.len()), Box::new(NtfsVol { fs, last: Default::default() })));
+        }
+    }
+    let parts = partitions_where(img, is_ext4);
+    for (i, (base, len)) in parts.iter().copied().enumerate() {
+        if let Ok(fs) = open_ext4(img, base, wide(len)) {
+            out.push((format!("ext4 {}/{}", i + 1, parts.len()), Box::new(ExtVol(fs))));
+        }
+    }
+    let parts = partitions_where(img, is_fat);
+    for (i, (base, len)) in parts.iter().copied().enumerate() {
+        let fs = open_window(img, base, wide(len)).and_then(FatFs::open);
+        if let Ok(fs) = fs {
+            out.push((format!("FAT {}/{}", i + 1, parts.len()), Box::new(FatVol(fs))));
+        }
+    }
+    out
 }
 
 /// Extrait les fichiers de profil de navigateur d'une image E01 (ou brute)

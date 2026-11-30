@@ -6,6 +6,7 @@
 pub mod sqlite_export;
 pub use sqlite_export::{export_sqlite, SqliteStats, BIBLIOTHEQUE};
 pub mod db;
+pub mod deepscan;
 pub mod ese;
 pub mod model;
 pub mod carve;
