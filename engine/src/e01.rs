@@ -246,7 +246,7 @@ fn is_f2fs(img: &Image, base: u64) -> bool {
 /// Nom lu dans l'image (donnée non fiable) → composant de chemin de sortie sûr :
 /// séparateurs et caractères interdits sous Windows remplacés, `.`/`..` refusés
 /// (sinon un nom forgé comme `..\\..\\x` écrirait hors du dossier d'extraction).
-fn safe_name(name: &str) -> Option<String> {
+pub(crate) fn safe_name(name: &str) -> Option<String> {
     let s: String = name
         .chars()
         .map(|c| if c.is_control() || r#"/\:*?"<>|"#.contains(c) { '_' } else { c })
