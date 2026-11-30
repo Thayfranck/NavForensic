@@ -14,6 +14,7 @@ hex = "0.4"
 plist = "1"
 lz4_flex = "0.11"
 flate2 = "1"
+zip = { version = "2", default-features = false, features = ["deflate"] }
 ese-core = "0.2"
 ewf = "0.4"
 ntfs-core = "0.10"
