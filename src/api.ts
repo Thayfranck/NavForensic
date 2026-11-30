@@ -86,6 +86,14 @@ export interface CaseInfo {
   notes: string;
 }
 
+export interface SourceSpec {
+  scelle: string;
+  kind: "fichiers" | "dossier" | "e01" | "cache" | "auto";
+  paths: string[];
+  deep: boolean;
+  added_ms: number;
+}
+
 export interface ReportOptions {
   only_tagged: boolean;
   include_tags: boolean;
@@ -203,6 +211,11 @@ export const api = {
   geopoints: () => invoke<ViewData>("geopoints"),
   heatmap: (tz: string) => invoke<ViewData>("heatmap", { tz }),
   loadE01: (path: string) => invoke<LoadSummary>("load_e01", { path }),
+  addSource: (spec: SourceSpec) => invoke<LoadSummary>("add_source", { spec }),
+  listSources: () => invoke<SourceSpec[]>("list_sources"),
+  saveCase: (path: string, caseInfo: CaseInfo) => invoke<void>("save_case", { path, case: caseInfo }),
+  openCase: (path: string) =>
+    invoke<{ case: CaseInfo; summary: LoadSummary; warnings: string[] }>("open_case", { path }),
   openUrl: (url: string) => openUrl(url),
   sha256Of: (path: string) => invoke<string>("sha256_of", { path }),
   setTag: (entry: TagEntry) => invoke<void>("set_tag", { entry }),
