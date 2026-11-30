@@ -7,7 +7,7 @@ use nf::CaseInfo;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::panic::{catch_unwind, AssertUnwindSafe};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 
 /// Marquage/annotation d'investigation d'une entree (persistant via save/load).
@@ -299,6 +299,19 @@ fn main_files(files: Vec<std::path::PathBuf>) -> Vec<String> {
         .collect()
 }
 
+/// Bases de `extra` dont le contenu (SHA-256) n'est ni dans `existing` ni déjà retenu :
+/// l'analyse approfondie recopie Tor depuis les emplacements déjà extraits.
+fn dedupe_by_hash(existing: &[PathBuf], extra: Vec<PathBuf>) -> Vec<PathBuf> {
+    // Seuls les fichiers de même nom sont hachés : évite de relire toutes les bases extraites.
+    let names: std::collections::HashSet<_> = extra.iter().filter_map(|p| p.file_name()).collect();
+    let mut seen: std::collections::HashSet<String> = existing
+        .iter()
+        .filter(|p| p.file_name().is_some_and(|n| names.contains(n)))
+        .filter_map(|p| nf::sha256_file(p).ok())
+        .collect();
+    extra.into_iter().filter(|p| nf::sha256_file(p).map_or(true, |h| seen.insert(h))).collect()
+}
+
 /// Charge une source (sans l'enregistrer). Chaque chemin est traité à part :
 /// une image ou un dossier en échec n'empêche pas les suivants.
 fn add_source_impl(arts: &Arts, spec: &SourceSpec, emit: &dyn Fn(&str, u32, u32)) -> (LoadSummary, usize) {
@@ -351,7 +364,8 @@ fn add_source_impl(arts: &Arts, spec: &SourceSpec, emit: &dyn Fn(&str, u32, u32)
                     });
                     match scan {
                         Ok(scan) => {
-                            paths.extend(main_files(scan.extracted.clone()));
+                            let have: Vec<PathBuf> = paths.iter().map(PathBuf::from).collect();
+                            paths.extend(main_files(dedupe_by_hash(&have, scan.extracted.clone())));
                             deep_art = Some(nf::deepscan::deep_scan_artifact(&scan, &deep_label(&name), p));
                         }
                         Err(e) => sum.errors.push(format!("{name} : {e}")),
@@ -362,7 +376,7 @@ fn add_source_impl(arts: &Arts, spec: &SourceSpec, emit: &dyn Fn(&str, u32, u32)
             }
             "dossier" => {
                 emit(&format!("Dossier {}/{n} : {name}", i + 1), 0, 0);
-                let mut files = nf::scan_folder(p);
+                let files = nf::scan_folder(p);
                 let mut deep_art = None;
                 if spec.deep {
                     match unique_tmp("deep", i) {
@@ -370,7 +384,7 @@ fn add_source_impl(arts: &Arts, spec: &SourceSpec, emit: &dyn Fn(&str, u32, u32)
                             let scan = nf::deepscan::deep_scan_fs(&mut nf::deepscan::LocalDir(p.into()), &out, &|m| {
                                 emit(&format!("Analyse approfondie — {m}"), 0, 0)
                             });
-                            files.extend(main_files(scan.extracted.clone()));
+                            // scan_folder a déjà trouvé toutes les bases du dossier : seul l'artefact est ajouté.
                             deep_art = Some(nf::deepscan::deep_scan_artifact(&scan, &deep_label(&name), p));
                         }
                         Err(e) => sum.errors.push(format!("{name} : {e}")),
@@ -1856,6 +1870,23 @@ mod tests {
     fn prefixe_vide_pour_commandes_historiques() {
         assert_eq!(evidence_prefix(""), None);
         assert_eq!(evidence_prefix("S1"), Some("S1"));
+    }
+
+    #[test]
+    fn doublons_par_empreinte() {
+        let d = unique_tmp("test_dedupe", 0).unwrap();
+        let w = |n: &str, c: &str| {
+            let p = d.join(n);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(&p, c).unwrap();
+            p
+        };
+        let a = w("a/places.sqlite", "x");
+        let same = w("b/places.sqlite", "x");
+        let other = w("c/places.sqlite", "y");
+        let twice = w("d/places.sqlite", "y");
+        assert_eq!(dedupe_by_hash(&[a], vec![same, other.clone(), twice]), vec![other]);
+        let _ = std::fs::remove_dir_all(d);
     }
 
     #[test]
