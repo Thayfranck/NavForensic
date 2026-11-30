@@ -44,3 +44,39 @@ fn tor_dissimule_trouve_et_extrait() {
     let pl = files.iter().find(|f| f.ends_with("places.sqlite")).expect("places.sqlite");
     assert_eq!(nf::load_artifact(pl.to_str().unwrap(), None).unwrap().browser, "Tor Browser");
 }
+
+fn docx(text: &str) -> Vec<u8> {
+    use std::io::Write;
+    let mut z = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    z.start_file("word/document.xml", zip::write::SimpleFileOptions::default()).unwrap();
+    write!(z, "<w:document><w:body><w:p><w:r><w:t>{text}</w:t></w:r></w:p></w:body></w:document>").unwrap();
+    z.finish().unwrap().into_inner()
+}
+
+#[test]
+fn analyse_complete_dossier() {
+    let a = nf::onion::v3_from_pubkey(&[7u8; 32]);
+    let a = a.strip_suffix(".onion").unwrap_or(&a).to_string();
+    let t = tempfile::tempdir().unwrap();
+    let src = t.path().join("src");
+    let out = t.path().join("out");
+    put(&src, "Users/u/Documents/compta/2019/prefs.js", b"user_pref(\"extensions.torlauncher.prompt_at_startup\", false);\n");
+    put(&src, "Users/u/Documents/note.docx", &docx(&format!("{a}[.]onion")));
+    put(&src, "Windows/x.txt", format!("{a}.onion").as_bytes());
+
+    let scan = nf::deepscan::deep_scan_fs(&mut LocalDir(src), &out, &|_| {});
+    assert_eq!(scan.tor.len(), 1);
+    let hits: Vec<_> = scan.onions.iter().filter(|(_, h)| h.address == format!("{a}.onion")).collect();
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].1.form, "Obfusque");
+    assert!(hits[0].0.starts_with("Users/u/Documents/note.docx"));
+    assert!(scan.onions.iter().all(|(f, _)| !f.starts_with("Windows")));
+
+    let art = nf::deepscan::deep_scan_artifact(&scan, "ev", "src");
+    assert_eq!((art.browser.as_str(), art.kind.as_str(), art.sha256.as_str()), ("Analyse approfondie", "Volume complet", "—"));
+    assert_eq!(art.categories[0].name, "Emplacements Tor");
+    assert_eq!(art.categories[0].columns, ["Chemin", "Signature", "Dissimule"]);
+    assert_eq!(art.categories[1].name, "Liens .onion (documents)");
+    assert_eq!(art.categories[1].columns, ["Adresse", "Forme", "v3 valide", "Fichier", "Contexte"]);
+    assert!(art.notes[0].contains("fichiers parcourus"));
+}

@@ -9,6 +9,11 @@ const EXCLUDED_DIRS: &[&str] = &[
     "windows", "program files", "program files (x86)", "programdata/microsoft",
     "system volume information", "proc", "sys", "system",
 ];
+const EXCLUDED_EXTS: &[&str] = &[
+    "exe", "dll", "sys", "mui", "cat", "msi", "cab", "jpg", "jpeg", "png", "gif", "bmp", "ico", "webp", "heic", "tif",
+    "tiff", "mp3", "mp4", "m4a", "avi", "mkv", "mov", "wmv", "wav", "flac", "ogg", "iso", "vmdk", "vhd", "vhdx", "pf",
+    "etl", "evtx",
+];
 const EXCLUDED_FILES: &[&str] = &["pagefile.sys", "hiberfil.sys", "swapfile.sys"];
 
 pub struct FsEntry {
@@ -126,6 +131,13 @@ impl TorScanner {
     }
 
     pub fn visit(&mut self, fs: &mut dyn VolumeFs, rel: &str, entry: &FsEntry) {
+        let cap = if entry.name == "prefs.js" { 4 << 20 } else { 1 << 20 };
+        let data = if entry.size == 0 || entry.size > cap { None } else { fs.read(rel, entry.size) };
+        self.visit_data(fs, rel, entry, data.as_deref());
+    }
+
+    /// Comme `visit`, mais avec les octets déjà lus (`None` : seuls les noms sont testés).
+    pub fn visit_data(&mut self, fs: &mut dyn VolumeFs, rel: &str, entry: &FsEntry, data: Option<&[u8]>) {
         static TREE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
         static EXE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
         let tree = TREE.get_or_init(|| {
@@ -146,10 +158,10 @@ impl TorScanner {
         }
         let is_prefs = name == "prefs.js";
         // shortcut: VolumeFs n'a pas de lecture partielle, tout fichier <= 1 Mio est lu en entier ; à revoir si le parcours est lent.
-        if entry.size == 0 || entry.size > if is_prefs { 4 << 20 } else { 1 << 20 } {
+        let Some(data) = data else { return };
+        if data.is_empty() || data.len() > if is_prefs { 4 << 20 } else { 1 << 20 } {
             return;
         }
-        let Some(data) = fs.read(rel, entry.size) else { return };
         let mut found = false;
         if is_prefs && crate::is_tor_prefs(&String::from_utf8_lossy(&data)) {
             found |= self.hit(dir, "Profil Tor Browser (prefs.js)");
@@ -200,6 +212,115 @@ pub fn scan_tor(fs: &mut dyn VolumeFs, out: &Path, progress: &dyn Fn(&str)) -> (
     let mut sc = TorScanner::new(out);
     walk(fs, &mut |f, rel, e| sc.visit(f, rel, e), progress);
     sc.finish()
+}
+
+pub struct DeepScan {
+    pub tor: Vec<TorHit>,
+    /// (chemin[!sous-partie], adresse trouvée)
+    pub onions: Vec<(String, crate::onion::OnionHit)>,
+    pub extracted: Vec<PathBuf>,
+    pub files_seen: u64,
+    pub skipped_large: u64,
+}
+
+fn ext_excluded(name: &str) -> bool {
+    name.rsplit_once('.').is_some_and(|(_, e)| EXCLUDED_EXTS.contains(&e.to_ascii_lowercase().as_str()))
+}
+
+/// Un seul parcours : signatures Tor et adresses .onion, chaque fichier lu une seule fois.
+pub fn deep_scan_fs(fs: &mut dyn VolumeFs, out: &Path, progress: &dyn Fn(&str)) -> DeepScan {
+    let mut sc = TorScanner::new(out);
+    let (mut onions, mut seen) = (vec![], HashSet::new());
+    let (mut files_seen, mut skipped_large) = (0u64, 0u64);
+    walk(
+        fs,
+        &mut |f, rel, e| {
+            files_seen += 1;
+            if e.size > DEEP_MAX_BYTES {
+                skipped_large += 1;
+                sc.visit_data(f, rel, e, None);
+                return;
+            }
+            // Les extensions exclues ne sont lues que si elles peuvent encore porter une signature (torrc*).
+            let skip = ext_excluded(&e.name) && !e.name.to_ascii_lowercase().starts_with("torrc");
+            let data = if skip { None } else { f.read(rel, DEEP_MAX_BYTES) };
+            sc.visit_data(f, rel, e, data.as_deref());
+            let Some(data) = data else { return };
+            if skip {
+                return;
+            }
+            for (sub, text) in crate::doctext::texts(&e.name, &data) {
+                let file = if sub.is_empty() { rel.to_string() } else { format!("{rel}!{sub}") };
+                for h in crate::onion::find_onions(&text) {
+                    if seen.insert((file.clone(), h.address.clone(), h.form)) {
+                        onions.push((file.clone(), h));
+                    }
+                }
+            }
+        },
+        progress,
+    );
+    let (tor, extracted) = sc.finish();
+    DeepScan { tor, onions, extracted, files_seen, skipped_large }
+}
+
+pub fn deep_scan_image(image_path: &str, out: &Path, progress: &dyn Fn(&str)) -> Result<DeepScan, String> {
+    let img = crate::e01::Image::open(Path::new(image_path))?;
+    let mut all = DeepScan { tor: vec![], onions: vec![], extracted: vec![], files_seen: 0, skipped_large: 0 };
+    for (label, mut fs) in crate::e01::volumes(&img) {
+        let dest = out.join(crate::e01::safe_name(&label).unwrap_or_else(|| "volume".into()));
+        let s = deep_scan_fs(&mut *fs, &dest, &|m| progress(&format!("{label} — {m}")));
+        all.tor.extend(s.tor.into_iter().map(|mut h| {
+            h.dir = format!("{label}:{}", h.dir);
+            h
+        }));
+        all.onions.extend(s.onions.into_iter().map(|(f, h)| (format!("{label}:{f}"), h)));
+        all.extracted.extend(s.extracted);
+        all.files_seen += s.files_seen;
+        all.skipped_large += s.skipped_large;
+    }
+    Ok(all)
+}
+
+pub fn deep_scan_artifact(scan: &DeepScan, evidence: &str, source_path: &str) -> crate::model::Artifact {
+    use crate::model::{Cell, Category, Row};
+    let text = |r: &mut Row, k: &str, v: &str| r.set(k, Cell::Text(v.to_string()));
+    let tor_rows = scan
+        .tor
+        .iter()
+        .map(|h| {
+            let mut r = Row::new();
+            text(&mut r, "Chemin", &h.dir);
+            text(&mut r, "Signature", h.signature);
+            text(&mut r, "Dissimule", if h.hidden { "Oui" } else { "Non" });
+            r
+        })
+        .collect();
+    let onion_rows = scan
+        .onions
+        .iter()
+        .map(|(file, h)| {
+            let mut r = Row::new();
+            text(&mut r, "Adresse", &h.address);
+            text(&mut r, "Forme", h.form);
+            text(&mut r, "v3 valide", match h.v3_valid { Some(true) => "Oui", Some(false) => "Non", None => "—" });
+            text(&mut r, "Fichier", file);
+            text(&mut r, "Contexte", &h.context);
+            r
+        })
+        .collect();
+    crate::model::Artifact {
+        evidence: evidence.into(),
+        path: source_path.into(),
+        sha256: "—".into(),
+        browser: "Analyse approfondie".into(),
+        kind: "Volume complet".into(),
+        categories: vec![
+            Category::new("Emplacements Tor", &["Chemin", "Signature", "Dissimule"], tor_rows),
+            Category::new("Liens .onion (documents)", &["Adresse", "Forme", "v3 valide", "Fichier", "Contexte"], onion_rows),
+        ],
+        notes: vec![format!("{} fichiers parcourus, {} ignorés (> 32 Mio).", scan.files_seen, scan.skipped_large)],
+    }
 }
 
 #[cfg(test)]

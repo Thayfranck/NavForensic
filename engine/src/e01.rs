@@ -839,7 +839,6 @@ impl VolumeFs for FatVol {
 }
 
 /// Volumes lisibles de l'image, étiquetés « NTFS 1/2 », « ext4 1/1 », « FAT 1/1 ».
-#[allow(dead_code)] // utilisé par l'analyse approfondie (tâche suivante)
 pub(crate) fn volumes(img: &Image) -> Vec<(String, Box<dyn VolumeFs + '_>)> {
     let mut out: Vec<(String, Box<dyn VolumeFs + '_>)> = vec![];
     let wide = |len: u64| if len == 0 { u64::MAX / 2 } else { len };
