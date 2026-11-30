@@ -80,3 +80,15 @@ fn analyse_complete_dossier() {
     assert_eq!(art.categories[1].columns, ["Adresse", "Forme", "v3 valide", "Fichier", "Contexte"]);
     assert!(art.notes[0].contains("fichiers parcourus"));
 }
+
+#[test]
+fn tor_dans_zone_exclue_trouve_sans_recherche_onion() {
+    let a = nf::onion::v3_from_pubkey(&[9u8; 32]);
+    let t = tempfile::tempdir().unwrap();
+    let src = t.path().join("src");
+    put(&src, "Windows/Temp/x/prefs.js", b"user_pref(\"extensions.torlauncher.prompt_at_startup\", false);\n");
+    put(&src, "Windows/x.txt", a.as_bytes());
+    let scan = nf::deepscan::deep_scan_fs(&mut LocalDir(src), &t.path().join("out"), &|_| {});
+    assert!(scan.tor.iter().any(|h| h.dir == "Windows/Temp/x" && h.signature == "Profil Tor Browser (prefs.js)"));
+    assert!(scan.onions.is_empty());
+}

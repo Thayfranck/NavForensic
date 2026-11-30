@@ -255,12 +255,12 @@ pub(crate) fn safe_name(name: &str) -> Option<String> {
     (!s.is_empty()).then(|| s.to_string())
 }
 
-/// Enfants d'un répertoire : (nom, est_répertoire, taille). Noms Win32 dédoublonnés.
+/// Enfants d'un répertoire : (nom, est_répertoire, taille, n° d'enregistrement MFT). Noms Win32 dédoublonnés.
 fn list_dir_sized(
     fs: &NtfsFs<OffsetReaderAny>,
     path: &str,
     keep: fn(&str, &str) -> bool,
-) -> Vec<(String, bool, u64)> {
+) -> Vec<(String, bool, u64, u64)> {
     let rec = match fs.resolve_path(path) {
         Ok(n) => n,
         Err(_) => return vec![],
@@ -273,7 +273,7 @@ fn list_dir_sized(
         Ok(e) => e,
         Err(_) => return vec![],
     };
-    let mut map: std::collections::BTreeMap<String, (String, bool, u64)> =
+    let mut map: std::collections::BTreeMap<String, (String, bool, u64, u64)> =
         std::collections::BTreeMap::new();
     for e in entries {
         if let Some(fnm) = e.file_name {
@@ -282,15 +282,16 @@ fn list_dir_sized(
                 continue;
             }
             let is_dir = fnm.flags & FILE_ATTR_DIR != 0;
+            let rec = e.file_reference.record_number;
             let key = name.to_ascii_lowercase();
             // Garde le nom le plus long (Win32 plutôt que 8.3).
             map.entry(key)
                 .and_modify(|v| {
                     if name.len() > v.0.len() {
-                        *v = (name.clone(), is_dir, fnm.real_size);
+                        *v = (name.clone(), is_dir, fnm.real_size, rec);
                     }
                 })
-                .or_insert((name.clone(), is_dir, fnm.real_size));
+                .or_insert((name.clone(), is_dir, fnm.real_size, rec));
         }
     }
     map.into_values().collect()
@@ -298,7 +299,7 @@ fn list_dir_sized(
 
 /// Enfants d'un répertoire : (nom, est_répertoire). Noms Win32 dédoublonnés.
 fn list_dir(fs: &NtfsFs<OffsetReaderAny>, path: &str) -> Vec<(String, bool)> {
-    list_dir_sized(fs, path, |_, n| !n.starts_with('$')).into_iter().map(|(n, d, _)| (n, d)).collect()
+    list_dir_sized(fs, path, |_, n| !n.starts_with('$')).into_iter().map(|(n, d, ..)| (n, d)).collect()
 }
 
 /// Copie un fichier NTFS vers `dest` s'il existe. Renvoie true si copié.
@@ -743,11 +744,11 @@ fn keep_ntfs_name(dir: &str, name: &str) -> bool {
 struct NtfsVol {
     fs: NtfsFs<OffsetReaderAny>,
     /// Dernier dossier listé : `read` retrouve la taille sans relister.
-    last: (String, Vec<(String, bool, u64)>),
+    last: (String, Vec<(String, bool, u64, u64)>),
 }
 
 impl NtfsVol {
-    fn listing(&mut self, dir: &str) -> &[(String, bool, u64)] {
+    fn listing(&mut self, dir: &str) -> &[(String, bool, u64, u64)] {
         if self.last.0 != dir || self.last.1.is_empty() {
             self.last = (dir.to_string(), list_dir_sized(&self.fs, dir, keep_ntfs_name));
         }
@@ -759,7 +760,7 @@ impl VolumeFs for NtfsVol {
     fn list(&mut self, rel: &str) -> Vec<FsEntry> {
         self.listing(rel)
             .iter()
-            .map(|(name, is_dir, size)| FsEntry { name: name.clone(), is_dir: *is_dir, size: *size })
+            .map(|(name, is_dir, size, rec)| FsEntry { name: name.clone(), is_dir: *is_dir, size: *size, id: Some(*rec) })
             .collect()
     }
     fn read(&mut self, rel: &str, cap: u64) -> Option<Vec<u8>> {
@@ -786,7 +787,8 @@ impl VolumeFs for ExtVol {
                     return None;
                 }
                 let m = e.metadata().ok()?;
-                Some(FsEntry { name, is_dir: m.is_dir(), size: m.len() })
+                // shortcut: ext4-view n'expose pas le n° d'inode ; cycles bornés par la profondeur et MAX_ENTRIES.
+                Some(FsEntry { name, is_dir: m.is_dir(), size: m.len(), id: None })
             })
             .collect()
     }
@@ -829,7 +831,7 @@ impl VolumeFs for FatVol {
             .unwrap_or_default()
             .into_iter()
             .filter(|e| e.name != "." && e.name != "..")
-            .map(|e| FsEntry { name: e.name, is_dir: e.is_dir, size: e.size })
+            .map(|e| FsEntry { name: e.name, is_dir: e.is_dir, size: e.size, id: Some(e.first as u64) })
             .collect()
     }
     fn read(&mut self, rel: &str, cap: u64) -> Option<Vec<u8>> {

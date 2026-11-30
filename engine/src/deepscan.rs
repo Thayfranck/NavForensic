@@ -5,6 +5,8 @@ use std::path::{Path, PathBuf};
 
 pub const DEEP_MAX_BYTES: u64 = 32 * 1024 * 1024;
 const MAX_DEPTH: usize = 64;
+/// Garde-fou contre un volume corrompu : au-delà, le parcours s'arrête.
+const MAX_ENTRIES: u64 = 20_000_000;
 const EXCLUDED_DIRS: &[&str] = &[
     "windows", "program files", "program files (x86)", "programdata/microsoft",
     "system volume information", "proc", "sys", "system",
@@ -20,6 +22,8 @@ pub struct FsEntry {
     pub name: String,
     pub is_dir: bool,
     pub size: u64,
+    /// Identifiant du répertoire sur le volume (cluster FAT, enregistrement MFT) ; `None` si inconnu.
+    pub id: Option<u64>,
 }
 
 pub trait VolumeFs {
@@ -38,7 +42,7 @@ impl VolumeFs for LocalDir {
         rd.flatten()
             .filter_map(|e| {
                 let m = e.metadata().ok()?;
-                Some(FsEntry { name: e.file_name().to_string_lossy().into_owned(), is_dir: m.is_dir(), size: m.len() })
+                Some(FsEntry { name: e.file_name().to_string_lossy().into_owned(), is_dir: m.is_dir(), size: m.len(), id: None })
             })
             .collect()
     }
@@ -60,39 +64,61 @@ pub fn is_excluded(rel: &str) -> bool {
         || EXCLUDED_DIRS.iter().any(|d| low == *d || low.strip_prefix(d).is_some_and(|r| r.starts_with('/')))
 }
 
-pub fn walk(
-    fs: &mut dyn VolumeFs,
-    visit: &mut dyn FnMut(&mut dyn VolumeFs, &str, &FsEntry),
-    progress: &dyn Fn(&str),
-) {
-    let mut n = 0usize;
-    walk_dir(fs, "", 0, &mut n, visit, progress);
+/// Visiteur de `walk` : (volume, chemin relatif, entrée, zone exclue).
+/// En zone exclue (`Windows`, `Program Files`…), seuls les noms et les fichiers de configuration Tor comptent.
+pub type Visit<'a> = dyn FnMut(&mut dyn VolumeFs, &str, &FsEntry, bool) + 'a;
+
+struct WalkState {
+    n: u64,
+    entries: u64,
+    seen_dirs: HashSet<u64>,
+    stopped: bool,
+}
+
+pub fn walk(fs: &mut dyn VolumeFs, visit: &mut Visit, progress: &dyn Fn(&str)) {
+    let mut st = WalkState { n: 0, entries: 0, seen_dirs: HashSet::new(), stopped: false };
+    walk_dir(fs, "", 0, false, &mut st, visit, progress);
 }
 
 fn walk_dir(
     fs: &mut dyn VolumeFs,
     dir: &str,
     depth: usize,
-    n: &mut usize,
-    visit: &mut dyn FnMut(&mut dyn VolumeFs, &str, &FsEntry),
+    excluded: bool,
+    st: &mut WalkState,
+    visit: &mut Visit,
     progress: &dyn Fn(&str),
 ) {
     if depth >= MAX_DEPTH {
         return;
     }
     for e in fs.list(dir) {
+        if st.stopped {
+            return;
+        }
+        st.entries += 1;
+        if st.entries > MAX_ENTRIES {
+            st.stopped = true;
+            progress(&format!("{MAX_ENTRIES} entrées atteintes — parcours interrompu (volume anormal ?)"));
+            return;
+        }
         let rel = if dir.is_empty() { e.name.clone() } else { format!("{dir}/{}", e.name) };
-        if is_excluded(&rel) {
+        if !e.is_dir && EXCLUDED_FILES.contains(&e.name.to_ascii_lowercase().as_str()) {
             continue;
         }
+        let excl = excluded || is_excluded(&rel);
         if e.is_dir {
-            walk_dir(fs, &rel, depth + 1, n, visit, progress);
-        } else {
-            *n += 1;
-            if *n % 500 == 0 {
-                progress(&format!("{n} fichiers parcourus — {dir}"));
+            // Une entrée corrompue qui pointe vers un ancêtre ferait reparcourir le volume.
+            if e.id.is_some_and(|id| !st.seen_dirs.insert(id)) {
+                continue;
             }
-            visit(fs, &rel, &e);
+            walk_dir(fs, &rel, depth + 1, excl, st, visit, progress);
+        } else {
+            st.n += 1;
+            if st.n % 500 == 0 {
+                progress(&format!("{} fichiers parcourus — {dir}", st.n));
+            }
+            visit(fs, &rel, &e, excl);
         }
     }
 }
@@ -130,9 +156,12 @@ impl TorScanner {
         true
     }
 
-    pub fn visit(&mut self, fs: &mut dyn VolumeFs, rel: &str, entry: &FsEntry) {
+    /// En zone exclue, seuls `prefs.js`, `torrc*` et les fichiers sans extension (`state`) sont lus.
+    pub fn visit(&mut self, fs: &mut dyn VolumeFs, rel: &str, entry: &FsEntry, excluded: bool) {
+        let name = entry.name.to_ascii_lowercase();
+        let wanted = !excluded || name == "prefs.js" || name.starts_with("torrc") || !name.contains('.');
         let cap = if entry.name == "prefs.js" { 4 << 20 } else { 1 << 20 };
-        let data = if entry.size == 0 || entry.size > cap { None } else { fs.read(rel, entry.size) };
+        let data = if !wanted || entry.size == 0 || entry.size > cap { None } else { fs.read(rel, entry.size) };
         self.visit_data(fs, rel, entry, data.as_deref());
     }
 
@@ -210,7 +239,7 @@ impl TorScanner {
 
 pub fn scan_tor(fs: &mut dyn VolumeFs, out: &Path, progress: &dyn Fn(&str)) -> (Vec<TorHit>, Vec<PathBuf>) {
     let mut sc = TorScanner::new(out);
-    walk(fs, &mut |f, rel, e| sc.visit(f, rel, e), progress);
+    walk(fs, &mut |f, rel, e, excl| sc.visit(f, rel, e, excl), progress);
     sc.finish()
 }
 
@@ -234,8 +263,13 @@ pub fn deep_scan_fs(fs: &mut dyn VolumeFs, out: &Path, progress: &dyn Fn(&str)) 
     let (mut files_seen, mut skipped_large) = (0u64, 0u64);
     walk(
         fs,
-        &mut |f, rel, e| {
+        &mut |f, rel, e, excluded| {
             files_seen += 1;
+            if excluded {
+                // Zone système : détection Tor seulement, aucune recherche .onion.
+                sc.visit(f, rel, e, true);
+                return;
+            }
             if e.size > DEEP_MAX_BYTES {
                 skipped_large += 1;
                 sc.visit_data(f, rel, e, None);
@@ -339,10 +373,38 @@ mod tests {
         touch(t.path(), "a/b/c.txt", b"x");
         touch(t.path(), "Windows/x.txt", b"x");
         touch(t.path(), "Users/u/Desktop/d.docx", b"x");
+        touch(t.path(), "pagefile.sys", b"x");
         let mut seen = vec![];
-        walk(&mut LocalDir(t.path().into()), &mut |_, rel, _| seen.push(rel.to_string()), &|_| {});
+        walk(&mut LocalDir(t.path().into()), &mut |_, rel, _, ex| seen.push((rel.to_string(), ex)), &|_| {});
         seen.sort();
-        assert_eq!(seen, ["Users/u/Desktop/d.docx", "a/b/c.txt"]);
+        let s = |r: &str, ex| (r.to_string(), ex);
+        assert_eq!(seen, [s("Users/u/Desktop/d.docx", false), s("Windows/x.txt", true), s("a/b/c.txt", false)]);
+    }
+
+    /// Volume factice : "a/b" contient "loop", répertoire de même identifiant que "a".
+    struct Cycle;
+    impl VolumeFs for Cycle {
+        fn list(&mut self, rel: &str) -> Vec<FsEntry> {
+            let d = |n: &str, id| FsEntry { name: n.into(), is_dir: true, size: 0, id: Some(id) };
+            let f = |n: &str| FsEntry { name: n.into(), is_dir: false, size: 1, id: None };
+            match rel.rsplit('/').next().unwrap() {
+                "" => vec![d("a", 1), f("r.txt")],
+                "a" | "loop" => vec![d("b", 2), f("x.txt")],
+                "b" => vec![d("loop", 1), f("y.txt")],
+                _ => vec![],
+            }
+        }
+        fn read(&mut self, _: &str, _: u64) -> Option<Vec<u8>> {
+            None
+        }
+    }
+
+    #[test]
+    fn walk_termine_sur_cycle_de_repertoires() {
+        let mut seen = vec![];
+        walk(&mut Cycle, &mut |_, rel, _, _| seen.push(rel.to_string()), &|_| {});
+        seen.sort();
+        assert_eq!(seen, ["a/b/y.txt", "a/x.txt", "r.txt"]);
     }
 
     #[test]
