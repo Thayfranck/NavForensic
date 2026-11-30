@@ -256,7 +256,11 @@ fn safe_name(name: &str) -> Option<String> {
 }
 
 /// Enfants d'un répertoire : (nom, est_répertoire, taille). Noms Win32 dédoublonnés.
-fn list_dir_sized(fs: &NtfsFs<OffsetReaderAny>, path: &str) -> Vec<(String, bool, u64)> {
+fn list_dir_sized(
+    fs: &NtfsFs<OffsetReaderAny>,
+    path: &str,
+    keep: fn(&str, &str) -> bool,
+) -> Vec<(String, bool, u64)> {
     let rec = match fs.resolve_path(path) {
         Ok(n) => n,
         Err(_) => return vec![],
@@ -274,7 +278,7 @@ fn list_dir_sized(fs: &NtfsFs<OffsetReaderAny>, path: &str) -> Vec<(String, bool
     for e in entries {
         if let Some(fnm) = e.file_name {
             let name = fnm.name;
-            if name == "." || name.starts_with('$') {
+            if name == "." || !keep(path, &name) {
                 continue;
             }
             let is_dir = fnm.flags & FILE_ATTR_DIR != 0;
@@ -294,7 +298,7 @@ fn list_dir_sized(fs: &NtfsFs<OffsetReaderAny>, path: &str) -> Vec<(String, bool
 
 /// Enfants d'un répertoire : (nom, est_répertoire). Noms Win32 dédoublonnés.
 fn list_dir(fs: &NtfsFs<OffsetReaderAny>, path: &str) -> Vec<(String, bool)> {
-    list_dir_sized(fs, path).into_iter().map(|(n, d, _)| (n, d)).collect()
+    list_dir_sized(fs, path, |_, n| !n.starts_with('$')).into_iter().map(|(n, d, _)| (n, d)).collect()
 }
 
 /// Copie un fichier NTFS vers `dest` s'il existe. Renvoie true si copié.
@@ -731,6 +735,11 @@ fn split_parent(rel: &str) -> (&str, &str) {
     rel.rsplit_once('/').unwrap_or(("", rel))
 }
 
+/// Les métafichiers `$MFT`, `$Extend`… n'existent qu'à la racine ; `$Recycle.Bin` y reste visible.
+fn keep_ntfs_name(dir: &str, name: &str) -> bool {
+    !(dir.is_empty() && name.starts_with('$')) || name.eq_ignore_ascii_case("$Recycle.Bin")
+}
+
 struct NtfsVol {
     fs: NtfsFs<OffsetReaderAny>,
     /// Dernier dossier listé : `read` retrouve la taille sans relister.
@@ -740,7 +749,7 @@ struct NtfsVol {
 impl NtfsVol {
     fn listing(&mut self, dir: &str) -> &[(String, bool, u64)] {
         if self.last.0 != dir || self.last.1.is_empty() {
-            self.last = (dir.to_string(), list_dir_sized(&self.fs, dir));
+            self.last = (dir.to_string(), list_dir_sized(&self.fs, dir, keep_ntfs_name));
         }
         &self.last.1
     }
@@ -759,7 +768,9 @@ impl VolumeFs for NtfsVol {
         if size > cap {
             return None;
         }
-        self.fs.read_file_capped(rel, cap as usize).ok()
+        // cap + 1 : une taille d'index obsolète ne doit pas tronquer en silence.
+        let data = self.fs.read_file_capped(rel, (cap as usize).saturating_add(1)).ok()?;
+        (data.len() as u64 <= cap).then_some(data)
     }
 }
 
@@ -959,7 +970,7 @@ pub fn load_e01(image_path: &str) -> R<Vec<Artifact>> {
 
 #[cfg(test)]
 mod tests {
-    use super::{extract_browser_files_with, is_tor_dir, safe_name};
+    use super::{extract_browser_files_with, is_tor_dir, keep_ntfs_name, safe_name};
 
     #[test]
     fn progression_signale_ouverture_meme_en_erreur() {
@@ -972,6 +983,13 @@ mod tests {
         });
         assert!(r.is_err());
         assert_eq!(msgs.borrow().first().map(String::as_str), Some("Ouverture de l'image…"));
+    }
+
+    #[test]
+    fn keep_ntfs_name_garde_la_corbeille() {
+        assert!(!keep_ntfs_name("", "$MFT"));
+        assert!(keep_ntfs_name("", "$Recycle.Bin"));
+        assert!(keep_ntfs_name("$Recycle.Bin/S-1-5", "$R1.txt"));
     }
 
     #[test]
