@@ -1310,7 +1310,11 @@ export function App() {
     return () => clearInterval(id);
   }, [progress !== null]);
   // Modale de progression : se ferme (finally) avant tout resume ou message d'erreur.
+  // Les raccourcis clavier restent actifs sous la modale : un seul chargement à la fois.
+  const busy = useRef(false);
   async function withProgress<T>(title: string, job: () => Promise<T>): Promise<T> {
+    if (busy.current) throw new Error("Un chargement est déjà en cours.");
+    busy.current = true;
     setProgress({ title, message: "", done: 0, total: 0, start: Date.now() });
     let un: (() => void) | undefined;
     try {
@@ -1321,6 +1325,7 @@ export function App() {
     } finally {
       un?.();
       setProgress(null);
+      busy.current = false;
     }
   }
 
