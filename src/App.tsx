@@ -454,6 +454,7 @@ const BROWSER_PRESETS = [
   "Vivaldi",
   "Chromium",
   "Firefox",
+  "Tor Browser",
   "Safari",
   "Internet Explorer / Edge Legacy",
 ];
@@ -582,6 +583,11 @@ const HELP_LOCATIONS: { b: string; win: string; other: string }[] = [
     b: "Firefox",
     win: "%APPDATA%\\Mozilla\\Firefox\\Profiles\\<id>.default-release",
     other: "macOS : ~/Library/Application Support/Firefox/Profiles · Linux : ~/.mozilla/firefox",
+  },
+  {
+    b: "Tor Browser",
+    win: "<installation>\\Tor Browser\\Browser\\TorBrowser\\Data\\Browser\\profile.default (+ Data\\Tor\\state, torrc)",
+    other: "Linux : tor-browser/Browser/TorBrowser/Data/… · macOS : ~/Library/Application Support/TorBrowser-Data",
   },
   {
     b: "Safari",

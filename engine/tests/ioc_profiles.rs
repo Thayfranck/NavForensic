@@ -94,3 +94,33 @@ fn sync_accounts_and_extensions() {
 
     std::fs::remove_dir_all(&dir).ok();
 }
+
+#[test]
+fn extensions_tor_browser() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("extensions.json"),
+        r#"{"addons":[{"id":"uBlock0@raymondhill.net","version":"1.5","location":"app-profile","defaultLocale":{"name":"uBlock Origin"}}]}"#,
+    )
+    .unwrap();
+    let db = dir.path().join("places.sqlite");
+    std::fs::write(&db, b"placeholder").unwrap();
+    let arts = vec![art_with(db.to_str().unwrap(), "Tor Browser", vec![])];
+    assert!(!nf::build_extensions(&arts).is_empty());
+}
+
+#[test]
+fn tor_renomme_reconnu_par_prefs() {
+    let base = tempfile::tempdir().unwrap();
+    let dir = base.path().join("compta").join("2019");
+    std::fs::create_dir_all(&dir).unwrap();
+    let db = dir.join("places.sqlite");
+    let c = rusqlite::Connection::open(&db).unwrap();
+    c.execute_batch("CREATE TABLE moz_places(id INTEGER PRIMARY KEY, url TEXT, title TEXT, visit_count INTEGER, last_visit_date INTEGER); CREATE TABLE moz_historyvisits(id INTEGER PRIMARY KEY, place_id INTEGER, visit_date INTEGER, visit_type INTEGER, from_visit INTEGER);").unwrap();
+    drop(c);
+    let load = || nf::load_artifact(db.to_str().unwrap(), None).unwrap().browser;
+    std::fs::write(dir.join("prefs.js"), "user_pref(\"browser.startup.homepage\", \"x\");\n").unwrap();
+    assert_eq!(load(), "Firefox");
+    std::fs::write(dir.join("prefs.js"), "user_pref(\"extensions.torlauncher.prompt_at_startup\", false);\n").unwrap();
+    assert_eq!(load(), "Tor Browser");
+}

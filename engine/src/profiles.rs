@@ -55,7 +55,7 @@ pub fn build_sync_accounts(arts: &[Artifact]) -> Vec<Row> {
                     chromium_accounts(&v, &browser, &p.to_string_lossy(), &mut out, &mut seen);
                 }
             }
-        } else if browser == "Firefox" {
+        } else if crate::is_firefox_family(&browser) {
             firefox_accounts(&dir, &mut out, &mut seen);
         }
     }
@@ -421,7 +421,7 @@ pub fn build_extensions(arts: &[Artifact]) -> Vec<Row> {
     for (dir, browser) in profile_dirs(arts) {
         if is_chromium(&browser) {
             chromium_extensions(&dir, &browser, &mut out, &mut seen);
-        } else if browser == "Firefox" {
+        } else if crate::is_firefox_family(&browser) {
             firefox_extensions(&dir, &mut out, &mut seen);
         }
     }
