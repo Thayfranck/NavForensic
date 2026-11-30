@@ -23,14 +23,21 @@ pub struct CaseFile {
     pub case: CaseInfo,
     pub sources: Vec<SourceSpec>,
     pub tags: serde_json::Value,
-    /// evidence -> sha256
+    /// "evidence #n" -> sha256
     pub hashes: BTreeMap<String, String>,
 }
 
+/// Clé "evidence #n" (n = rang 1.. parmi les bases de même libellé, dans l'ordre de chargement) :
+/// plusieurs profils portent le même libellé (« Default / History »).
 pub fn hashes_of(arts: &[Artifact]) -> BTreeMap<String, String> {
+    let mut count: BTreeMap<&str, usize> = BTreeMap::new();
     arts.iter()
         .filter(|a| a.sha256 != "—")
-        .map(|a| (a.evidence.clone(), a.sha256.clone()))
+        .map(|a| {
+            let n = count.entry(&a.evidence).or_default();
+            *n += 1;
+            (format!("{} #{n}", a.evidence), a.sha256.clone())
+        })
         .collect()
 }
 
@@ -88,7 +95,7 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let p = d.path().join("c.nfcase");
         let mut hashes = BTreeMap::new();
-        hashes.insert("S1/a".to_string(), "h1".to_string());
+        hashes.insert("S1/a #1".to_string(), "h1".to_string());
         let f = CaseFile {
             format: 1,
             app_version: "2.13.0".into(),
@@ -115,17 +122,26 @@ mod tests {
     #[test]
     fn comparer_empreintes_signale_absente_et_modifiee() {
         let mut saved = BTreeMap::new();
-        saved.insert("S1/a".to_string(), "h1".to_string());
-        saved.insert("S1/b".to_string(), "h2".to_string());
+        saved.insert("S1/a #1".to_string(), "h1".to_string());
+        saved.insert("S1/b #1".to_string(), "h2".to_string());
         let now = [art("S1/a", "h1x")];
         let r = compare_hashes(&saved, &now, &["D:/img.E01".to_string()]);
         assert_eq!(
             r,
             vec![
-                "Base absente au rechargement : S1/b".to_string(),
-                "Empreinte différente : S1/a".to_string(),
+                "Base absente au rechargement : S1/b #1".to_string(),
+                "Empreinte différente : S1/a #1".to_string(),
                 "Source introuvable : D:/img.E01".to_string(),
             ]
         );
+    }
+
+    #[test]
+    fn libelles_identiques_gardes_separement() {
+        let ev = "Default / History";
+        let saved = hashes_of(&[art(ev, "h1"), art("x", "—"), art(ev, "h2")]);
+        assert_eq!(saved.len(), 2);
+        let r = compare_hashes(&saved, &[art(ev, "h1"), art(ev, "h2x")], &[]);
+        assert_eq!(r, vec![format!("Empreinte différente : {ev} #2")]);
     }
 }
