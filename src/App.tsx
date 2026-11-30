@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { open, save, message, ask } from "@tauri-apps/plugin-dialog";
+import { listen } from "@tauri-apps/api/event";
 import {
   api,
   cellSortKey,
@@ -1292,6 +1293,29 @@ export function App() {
     loadView();
   }, [loadView]);
 
+  type Progress = { title: string; message: string; done: number; total: number; start: number };
+  const [progress, setProgress] = useState<Progress | null>(null);
+  const [tick, setTick] = useState(0);
+  useEffect(() => {
+    if (!progress) return;
+    const id = setInterval(() => setTick((t) => t + 1), 1000);
+    return () => clearInterval(id);
+  }, [progress !== null]);
+  // Modale de progression : se ferme (finally) avant tout resume ou message d'erreur.
+  async function withProgress<T>(title: string, job: () => Promise<T>): Promise<T> {
+    setProgress({ title, message: "", done: 0, total: 0, start: Date.now() });
+    let un: (() => void) | undefined;
+    try {
+      un = await listen<{ message: string; done: number; total: number }>("load-progress", (ev) =>
+        setProgress((p) => (p ? { ...p, ...ev.payload } : p)),
+      );
+      return await job();
+    } finally {
+      un?.();
+      setProgress(null);
+    }
+  }
+
   // pre-remplit le marqueur/la note a l'ouverture du detail d'une ligne
   useEffect(() => {
     if (detail && view) {
@@ -1339,7 +1363,8 @@ export function App() {
       });
       if (!picked) return;
       const path = Array.isArray(picked) ? picked[0] : picked;
-      await summary(await api.loadE01(path));
+      const res = await withProgress("Chargement de l'image…", () => api.loadE01(path));
+      await summary(res);
       await refreshOverview();
     } catch (e) {
       await reportError(e);
@@ -2872,6 +2897,30 @@ export function App() {
           </div>
         </div>
       )}
+
+      {progress && (() => {
+        const sec = Math.max(0, Math.floor((Date.now() - progress.start) / 1000));
+        const mm = String(Math.floor(sec / 60)).padStart(2, "0");
+        const ss = String(sec % 60).padStart(2, "0");
+        return (
+          <div className="overlay busy" role="dialog" aria-live="polite" data-tick={tick}>
+            <div className="modal busy-modal">
+              <h3>{progress.title}</h3>
+              <div className="spinner" />
+              <div className="busy-msg">{progress.message}</div>
+              {progress.total > 0 ? (
+                <progress value={progress.done} max={progress.total} />
+              ) : (
+                <progress />
+              )}
+              <div className="k">Temps écoulé : {mm}:{ss}</div>
+              <div className="k">
+                Une grosse image peut prendre plusieurs minutes ; le compteur prouve que le traitement continue.
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {showCase && (
         <div className="overlay" onClick={() => setShowCase(false)}>
