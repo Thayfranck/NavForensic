@@ -12,6 +12,7 @@ pub mod ese;
 pub mod model;
 pub mod onion;
 pub mod carve;
+pub mod case;
 pub mod chromium_login;
 pub mod crypto;
 pub mod e01;

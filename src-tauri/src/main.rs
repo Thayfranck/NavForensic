@@ -2,6 +2,7 @@
 
 use navforensics_engine as nf;
 use nf::model::{Artifact, Category, Cell, Row};
+use nf::case::SourceSpec;
 use nf::CaseInfo;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -39,6 +40,8 @@ const WORKER_STACK: usize = 64 * 1024 * 1024;
 struct AppState {
     arts: Mutex<Vec<Artifact>>,
     tags: Mutex<Vec<TagEntry>>,
+    // Registre des sources (scellés) du cas courant, rejoué par open_case.
+    sources: Mutex<Vec<SourceSpec>>,
     // Accumulateur de tous les résultats de recherche par mots-clés de la
     // session (conservés d'une recherche à l'autre), pour la vue Résultats.
     kw_results: Mutex<Vec<nf::model::Row>>,
@@ -217,10 +220,6 @@ fn emitter(app: &tauri::AppHandle) -> impl Fn(&str, u32, u32) + '_ {
     }
 }
 
-fn load_into(arts: &mut Vec<Artifact>, paths: Vec<String>) -> LoadSummary {
-    load_into_with(arts, paths, None, &|_, _, _| {})
-}
-
 /// `scelle` prefixe l'evidence ("scelle / label") ; `on(i, n, fichier)` est appele avant chaque analyse.
 fn load_into_with(
     arts: &mut Vec<Artifact>,
@@ -256,91 +255,258 @@ fn load_into_with(
     LoadSummary { loaded, errors }
 }
 
+fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
+}
+
+fn file_name_of(p: &str) -> String {
+    Path::new(p).file_name().and_then(|x| x.to_str()).unwrap_or(p).to_string()
+}
+
+fn new_spec(scelle: String, kind: &str, paths: Vec<String>) -> SourceSpec {
+    SourceSpec { scelle, kind: kind.into(), paths, deep: false, added_ms: now_ms() }
+}
+
+/// Nom de scellé par défaut : premier fichier (« +n » s'il y en a d'autres).
+fn default_scelle(paths: &[String]) -> String {
+    let first = paths.first().map(|p| file_name_of(p)).unwrap_or_default();
+    if paths.len() > 1 { format!("{first} +{}", paths.len() - 1) } else { first }
+}
+
+fn unique_tmp(tag: &str, i: usize) -> Result<std::path::PathBuf, String> {
+    let d = std::env::temp_dir().join(format!("navforensics_{tag}_{}_{i}", now_ms()));
+    std::fs::create_dir_all(&d).map_err(|e| e.to_string())?;
+    Ok(d)
+}
+
+/// Bases à charger : les sidecars -wal/-shm restent sur disque à côté et sont
+/// repris automatiquement à la lecture.
+fn main_files(files: Vec<std::path::PathBuf>) -> Vec<String> {
+    files
+        .into_iter()
+        .filter(|f| {
+            let n = f.file_name().map(|x| x.to_string_lossy().to_string()).unwrap_or_default();
+            !n.ends_with("-wal") && !n.ends_with("-shm")
+        })
+        .map(|f| f.to_string_lossy().to_string())
+        .collect()
+}
+
+/// Charge une source (sans l'enregistrer). Chaque chemin est traité à part :
+/// une image ou un dossier en échec n'empêche pas les suivants.
+fn add_source_impl(arts: &Arts, spec: &SourceSpec, emit: &dyn Fn(&str, u32, u32)) -> LoadSummary {
+    let scelle = spec.scelle.as_str();
+    let mut new: Vec<Artifact> = Vec::new();
+    let mut sum = LoadSummary { loaded: 0, errors: vec![] };
+    let load = |new: &mut Vec<Artifact>, files: Vec<String>, s: &mut LoadSummary| {
+        let r = load_into_with(new, files, Some(scelle), &|i, n, f| {
+            emit(&format!("Analyse {i}/{n} : {f}"), i as u32, n as u32)
+        });
+        s.loaded += r.loaded;
+        s.errors.extend(r.errors);
+    };
+    let n = spec.paths.len();
+    for (i, p) in spec.paths.iter().enumerate() {
+        let name = file_name_of(p);
+        match spec.kind.as_str() {
+            "cache" => {
+                let mut art = nf::carve_cache_urls(Path::new(p), None);
+                if art.categories.is_empty() {
+                    sum.errors.push("Aucune URL extraite".into());
+                } else {
+                    art.evidence = format!("{scelle} / {}", art.evidence);
+                    new.push(art);
+                    sum.loaded += 1;
+                }
+            }
+            "e01" => {
+                emit(&format!("Image {}/{n} : {name}", i + 1), 0, 0);
+                let res = (|| -> Result<(Vec<String>, Option<Artifact>), String> {
+                    let tmp = unique_tmp("e01", i)?;
+                    let files = nf::e01::extract_browser_files_with(p, &tmp, &|m| emit(m, 0, 0))?;
+                    let mut paths = main_files(files);
+                    let mut deep_art = None;
+                    if spec.deep {
+                        let out = unique_tmp("deep", i)?;
+                        let scan = nf::deepscan::deep_scan_image(p, &out, &|m| {
+                            emit(&format!("Analyse approfondie — {m}"), 0, 0)
+                        })?;
+                        paths.extend(main_files(scan.extracted.clone()));
+                        deep_art = Some(nf::deepscan::deep_scan_artifact(&scan, &format!("{scelle} / {name}"), p));
+                    }
+                    Ok((paths, deep_art))
+                })();
+                match res {
+                    Ok((paths, deep_art)) => {
+                        load(&mut new, paths, &mut sum);
+                        new.extend(deep_art);
+                    }
+                    Err(e) => sum.errors.push(format!("{name} : {e}")),
+                }
+            }
+            "dossier" => {
+                emit(&format!("Dossier {}/{n} : {name}", i + 1), 0, 0);
+                let mut files = nf::scan_folder(p);
+                let mut deep_art = None;
+                if spec.deep {
+                    match unique_tmp("deep", i) {
+                        Ok(out) => {
+                            let scan = nf::deepscan::deep_scan_fs(&mut nf::deepscan::LocalDir(p.into()), &out, &|m| {
+                                emit(&format!("Analyse approfondie — {m}"), 0, 0)
+                            });
+                            files.extend(main_files(scan.extracted.clone()));
+                            deep_art = Some(nf::deepscan::deep_scan_artifact(&scan, &format!("{scelle} / {name}"), p));
+                        }
+                        Err(e) => sum.errors.push(format!("{name} : {e}")),
+                    }
+                }
+                load(&mut new, files, &mut sum);
+                new.extend(deep_art);
+            }
+            // "fichiers" et "auto" : le chemin est une base
+            _ => load(&mut new, vec![p.clone()], &mut sum),
+        }
+    }
+    lock(arts).extend(new);
+    sum
+}
+
+/// Charge puis enregistre la source dans le registre du cas.
+fn add_and_register(state: &AppState, spec: SourceSpec, emit: &dyn Fn(&str, u32, u32)) -> LoadSummary {
+    let sum = add_source_impl(&state.arts, &spec, emit);
+    if sum.loaded > 0 {
+        lock_sources(&state.sources).push(spec);
+    }
+    sum
+}
+
+fn lock_sources(m: &Mutex<Vec<SourceSpec>>) -> MutexGuard<'_, Vec<SourceSpec>> {
+    m.lock().unwrap_or_else(|p| p.into_inner())
+}
+
 #[tauri::command]
 fn add_paths(state: tauri::State<AppState>, paths: Vec<String>) -> Result<LoadSummary, String> {
-    let arts = &state.arts;
+    let st = state.inner();
     run(move || {
-        let mut a = lock(arts);
-        load_into(&mut a, paths)
+        let spec = new_spec(default_scelle(&paths), "fichiers", paths);
+        add_and_register(st, spec, &|_, _, _| {})
     })
 }
 
 // Asynchrone : une commande synchrone tourne sur le thread principal et gele la WebView.
 #[tauri::command]
 async fn load_e01(app: tauri::AppHandle, path: String) -> Result<LoadSummary, String> {
+    let spec = new_spec(file_name_of(&path), "e01", vec![path]);
+    add_source(app, spec).await
+}
+
+/// Ajoute une source nommée (scellé) : plusieurs images E01, analyse approfondie optionnelle.
+#[tauri::command]
+async fn add_source(app: tauri::AppHandle, spec: SourceSpec) -> Result<LoadSummary, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        run(move || -> Result<LoadSummary, String> {
+        run(move || {
             let emit = emitter(&app);
-            let ts = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|d| d.as_millis())
-                .unwrap_or(0);
-            let tmp = std::env::temp_dir().join(format!("navforensics_e01_{ts}"));
-            std::fs::create_dir_all(&tmp).map_err(|e| e.to_string())?;
-            let files = nf::e01::extract_browser_files_with(&path, &tmp, &|m| emit(m, 0, 0))?;
-            // Les bases SQLite sont chargées ; les sidecars -wal/-shm restent sur
-            // disque à côté et sont repris automatiquement à la lecture.
-            let paths: Vec<String> = files
-                .into_iter()
-                .filter(|f| {
-                    let n = f.file_name().map(|x| x.to_string_lossy().to_string()).unwrap_or_default();
-                    !n.ends_with("-wal") && !n.ends_with("-shm")
-                })
-                .map(|f| f.to_string_lossy().to_string())
-                .collect();
             let state = tauri::Manager::state::<AppState>(&app);
-            let mut a = lock(&state.arts);
-            Ok(load_into_with(&mut a, paths, None, &|i, n, f| {
-                emit(&format!("Analyse {i}/{n} : {f}"), i as u32, n as u32)
-            }))
-        })?
+            add_and_register(state.inner(), spec, &emit)
+        })
     })
     .await
     .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
+fn list_sources(state: tauri::State<AppState>) -> Result<Vec<SourceSpec>, String> {
+    Ok(lock_sources(&state.sources).clone())
+}
+
+#[tauri::command]
 fn add_folder(state: tauri::State<AppState>, folder: String) -> Result<LoadSummary, String> {
-    let arts = &state.arts;
+    let st = state.inner();
     run(move || {
-        let found = nf::scan_folder(&folder);
-        let mut a = lock(arts);
-        load_into(&mut a, found)
+        let spec = new_spec(file_name_of(&folder), "dossier", vec![folder]);
+        add_and_register(st, spec, &|_, _, _| {})
     })
 }
 
 #[tauri::command]
 fn add_cache(state: tauri::State<AppState>, folder: String) -> Result<LoadSummary, String> {
-    let arts = &state.arts;
+    let st = state.inner();
     run(move || {
-        let art = nf::carve_cache_urls(Path::new(&folder), None);
-        let ok = !art.categories.is_empty();
-        lock(arts).push(art);
-        LoadSummary {
-            loaded: if ok { 1 } else { 0 },
-            errors: if ok {
-                vec![]
-            } else {
-                vec!["Aucune URL extraite".into()]
-            },
-        }
+        let spec = new_spec(file_name_of(&folder), "cache", vec![folder]);
+        add_and_register(st, spec, &|_, _, _| {})
     })
+}
+
+fn clear_state(s: &AppState) {
+    lock(&s.arts).clear();
+    lock_kw(&s.kw_results).clear();
+    lock_terms(&s.kw_terms).clear();
+    lock_kw(&s.ioc_results).clear();
+    lock_kw(&s.fx_results).clear();
+    lock_sources(&s.sources).clear();
 }
 
 #[tauri::command]
 fn clear(state: tauri::State<AppState>) -> Result<(), String> {
-    let arts = &state.arts;
-    let kwres = &state.kw_results;
-    let kwterms = &state.kw_terms;
-    let iocres = &state.ioc_results;
-    let fxres = &state.fx_results;
-    run(move || {
-        lock(arts).clear();
-        lock_kw(kwres).clear();
-        lock_terms(kwterms).clear();
-        lock_kw(iocres).clear();
-        lock_kw(fxres).clear();
+    let st = state.inner();
+    run(move || clear_state(st))
+}
+
+#[tauri::command]
+fn save_case(state: tauri::State<AppState>, path: String, case: CaseInfo) -> Result<(), String> {
+    let file = nf::case::CaseFile {
+        format: 1,
+        app_version: env!("CARGO_PKG_VERSION").to_string(),
+        case,
+        sources: lock_sources(&state.sources).clone(),
+        tags: serde_json::to_value(&*lock_tags(&state.tags)).map_err(|e| e.to_string())?,
+        hashes: nf::case::hashes_of(&lock(&state.arts)),
+    };
+    nf::case::save_case(Path::new(&path), &file)
+}
+
+#[derive(Serialize)]
+struct OpenedCase {
+    case: CaseInfo,
+    summary: LoadSummary,
+    warnings: Vec<String>,
+}
+
+#[tauri::command]
+async fn open_case(app: tauri::AppHandle, path: String) -> Result<OpenedCase, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        run(move || -> Result<OpenedCase, String> {
+            let file = nf::case::read_case(Path::new(&path))?;
+            let emit = emitter(&app);
+            let state = tauri::Manager::state::<AppState>(&app);
+            let st = state.inner();
+            clear_state(st);
+            let mut summary = LoadSummary { loaded: 0, errors: vec![] };
+            let mut missing: Vec<String> = Vec::new();
+            for spec in &file.sources {
+                let (present, gone): (Vec<String>, Vec<String>) =
+                    spec.paths.iter().cloned().partition(|p| Path::new(p).exists());
+                missing.extend(gone);
+                if present.is_empty() {
+                    continue;
+                }
+                let s = add_source_impl(&st.arts, &SourceSpec { paths: present, ..spec.clone() }, &emit);
+                summary.loaded += s.loaded;
+                summary.errors.extend(s.errors);
+            }
+            // le registre garde toutes les sources, même celles sautées
+            *lock_sources(&st.sources) = file.sources.clone();
+            let tags: Vec<TagEntry> = serde_json::from_value(file.tags.clone()).unwrap_or_default();
+            *lock_tags(&st.tags) = tags;
+            let warnings = nf::case::compare_hashes(&file.hashes, &lock(&st.arts), &missing);
+            Ok(OpenedCase { case: file.case, summary, warnings })
+        })?
     })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// Force/corrige le navigateur d'un scellé chargé (index dans la liste).
@@ -1213,7 +1379,7 @@ fn autodetect_paths() -> Vec<String> {
 
 #[tauri::command]
 fn autodetect(state: tauri::State<AppState>) -> Result<LoadSummary, String> {
-    let arts = &state.arts;
+    let st = state.inner();
     run(move || {
         let paths = autodetect_paths();
         if paths.is_empty() {
@@ -1226,8 +1392,7 @@ fn autodetect(state: tauri::State<AppState>) -> Result<LoadSummary, String> {
                 ],
             };
         }
-        let mut a = lock(arts);
-        load_into(&mut a, paths)
+        add_and_register(st, new_spec("Poste local".into(), "auto", paths), &|_, _, _| {})
     })
 }
 
@@ -1587,6 +1752,7 @@ fn main() {
         .manage(AppState {
             arts: Mutex::new(Vec::new()),
             tags: Mutex::new(Vec::new()),
+            sources: Mutex::new(Vec::new()),
             kw_results: Mutex::new(Vec::new()),
             kw_terms: Mutex::new(Vec::new()),
             ioc_results: Mutex::new(Vec::new()),
@@ -1596,6 +1762,10 @@ fn main() {
             add_paths,
             add_folder,
             add_cache,
+            add_source,
+            list_sources,
+            save_case,
+            open_case,
             clear,
             overview,
             set_browser,

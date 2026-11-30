@@ -11,9 +11,9 @@ use crate::views::{
     TIMELINE_COLUMNS, VPN_COLUMNS,
 };
 use chrono::{Local, TimeZone, Utc};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Debug, Deserialize, Default)]
+#[derive(Clone, Debug, Serialize, Deserialize, Default)]
 pub struct CaseInfo {
     pub numero: String,
     pub examinateur: String,
