@@ -7,6 +7,7 @@
 //! Deux schémas de stockage de la clé maîtresse sont pris en charge :
 //!   - 3DES-CBC (pbeWithSha1AndTripleDES-CBC), Firefox ancien ;
 //!   - AES-256-CBC via PBES2/PBKDF2-HMAC-SHA256, Firefox ≥ 75.
+//!
 //! Les entrées de `logins.json` sont toujours chiffrées en 3DES-CBC avec la
 //! clé maîtresse. Le mot de passe maître de l'utilisateur est pris en charge
 //! (chaîne vide par défaut).
@@ -145,7 +146,7 @@ fn derive_3des(global_salt: &[u8], master_pw: &[u8], entry_salt: &[u8]) -> ([u8;
 }
 
 fn cbc_3des_decrypt(key: &[u8], iv: &[u8], ct: &[u8]) -> Result<Vec<u8>, String> {
-    if ct.is_empty() || ct.len() % 8 != 0 {
+    if ct.is_empty() || !ct.len().is_multiple_of(8) {
         return Err("3DES : longueur de bloc invalide".into());
     }
     Dec3::new_from_slices(key, iv)
@@ -155,7 +156,7 @@ fn cbc_3des_decrypt(key: &[u8], iv: &[u8], ct: &[u8]) -> Result<Vec<u8>, String>
 }
 
 fn cbc_aes256_decrypt(key: &[u8], iv: &[u8], ct: &[u8]) -> Result<Vec<u8>, String> {
-    if ct.is_empty() || ct.len() % 16 != 0 {
+    if ct.is_empty() || !ct.len().is_multiple_of(16) {
         return Err("AES : longueur de bloc invalide".into());
     }
     DecAes::new_from_slices(key, iv)
@@ -454,7 +455,7 @@ mod tests {
     fn der_long_form_length() {
         // OCTETSTRING de 200 octets (forme longue de longueur : 0x81 0xC8).
         let mut der = vec![0x04, 0x81, 0xC8];
-        der.extend(std::iter::repeat(0xAB).take(200));
+        der.extend(std::iter::repeat_n(0xAB, 200));
         let (tlv, rest) = read_tlv(&der).unwrap();
         assert_eq!(tlv.content.len(), 200);
         assert!(rest.is_empty());
@@ -501,7 +502,7 @@ mod tests {
         let iv = [3u8; 16];
         // Texte clair « secret » + rembourrage PKCS#7 sur un bloc de 16.
         let mut pt = b"secret".to_vec();
-        pt.extend(std::iter::repeat(10u8).take(10));
+        pt.extend(std::iter::repeat_n(10u8, 10));
         let ct = EncAes::new_from_slices(&key, &iv)
             .unwrap()
             .encrypt_padded_vec_mut::<NoPadding>(&pt);

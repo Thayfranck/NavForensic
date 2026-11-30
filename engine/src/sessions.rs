@@ -15,7 +15,7 @@ fn clean_token(u: &str) -> String {
     let mut out = String::new();
     for ch in u.chars() {
         let o = ch as u32;
-        if o < 0x21 || o > 0x7e || "\"'<>\\".contains(ch) {
+        if !(0x21..=0x7e).contains(&o) || "\"'<>\\".contains(ch) {
             break;
         }
         out.push(ch);

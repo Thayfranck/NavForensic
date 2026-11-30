@@ -12,8 +12,10 @@ pub mod carve;
 pub mod chromium_login;
 pub mod crypto;
 pub mod e01;
+pub mod fat;
 pub mod firefox_login;
 pub mod ioc;
+pub mod leveldb;
 pub mod parsers;
 pub mod profiles;
 pub mod pdf;
@@ -32,9 +34,13 @@ pub use crypto::{build_crypto, CRYPTO_COLUMNS};
 pub use firefox_login::{decrypt_profile, FxLogin};
 pub use chromium_login::{read_logins as read_chromium_logins, ChrLogin};
 pub use ioc::{build_ioc_matches, parse_iocs, Ioc, IOC_COLUMNS};
-pub use profiles::{build_extensions, build_sync_accounts, EXT_COLUMNS, SYNC_COLUMNS};
+pub use profiles::{
+    build_cast_devices, build_extensions, build_sync_accounts, build_sync_devices, CAST_COLUMNS,
+    EXT_COLUMNS, SYNC_COLUMNS, SYNC_DEVICE_COLUMNS,
+};
 pub use views::{
-    b64_decode, build_domain_summary, build_downloads, build_ga_cookies, build_geolocation,
+    b64_decode, build_darkweb, build_domain_summary, build_top_domains, DARKWEB_COLUMNS,
+    TOP_DOMAIN_COLUMNS, build_downloads, build_ga_cookies, build_geolocation,
     build_geopoints, build_heatmap, build_histogram, build_identity, build_online_services,
     build_recovered, build_search_terms, build_stats, build_timeline, build_vpn, carve_cache_html,
     carve_cache_media, carve_cache_urls, search_all, search_keywords, HtmlItem, HtmlResource,

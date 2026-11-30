@@ -5,7 +5,6 @@
 //! (construire avec `mkfs.ext4 -d <dossier> image.img`).
 
 use navforensics_engine::e01::extract_browser_files;
-use std::path::PathBuf;
 
 #[test]
 fn extrait_profils_android_depuis_ext4() {
@@ -13,7 +12,7 @@ fn extrait_profils_android_depuis_ext4() {
         eprintln!("NF_EXT4_IMG absent : test ignoré");
         return;
     };
-    let out = PathBuf::from(std::env::temp_dir()).join("nf_ext4_test");
+    let out = std::env::temp_dir().join("nf_ext4_test");
     let _ = std::fs::remove_dir_all(&out);
     std::fs::create_dir_all(&out).unwrap();
 

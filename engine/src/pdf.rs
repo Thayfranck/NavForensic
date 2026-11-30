@@ -295,6 +295,10 @@ pub fn build_pdf_report(
                 tz,
             );
         }
+        for sec in crate::report::result_sections(arts, options) {
+            let cols: Vec<&str> = sec.columns.iter().map(|x| x.as_str()).collect();
+            section(&mut pdf, &sec.title, &cols, &sec.rows, tz);
+        }
         if options.include_extensions {
             section(
                 &mut pdf,

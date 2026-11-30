@@ -45,6 +45,19 @@ pub struct ReportOptions {
     pub include_crypto: bool,
     pub include_ioc: bool,
     pub include_sync: bool,
+    pub include_social: bool,
+    pub include_cloud: bool,
+    pub include_top_domains: bool,
+    pub include_darkweb: bool,
+    pub include_syncdevices: bool,
+    pub include_cast: bool,
+    pub include_medias: bool,
+    pub include_passwords: bool,
+    pub include_kwresults: bool,
+    /// Sections calculées par l'application (mots de passe déchiffrés,
+    /// recherches par mots-clés) : non transmises par l'interface.
+    #[serde(skip)]
+    pub extra_sections: Vec<Section>,
     pub include_extensions: bool,
     pub include_heatmap: bool,
     pub include_map: bool,
@@ -72,11 +85,92 @@ impl Default for ReportOptions {
             include_crypto: true,
             include_ioc: true,
             include_sync: true,
+            include_social: true,
+            include_cloud: true,
+            include_top_domains: true,
+            include_darkweb: true,
+            include_syncdevices: true,
+            include_cast: true,
+            include_medias: true,
+            include_passwords: true,
+            include_kwresults: true,
+            extra_sections: Vec::new(),
             include_extensions: true,
             include_heatmap: true,
             include_map: true,
         }
     }
+}
+
+/// Section tabulaire de la colonne Résultats, commune aux rapports HTML et PDF.
+#[derive(Clone, Debug, Default)]
+pub struct Section {
+    pub id: String,
+    pub title: String,
+    pub columns: Vec<String>,
+    pub rows: Vec<Row>,
+    pub note: String,
+}
+
+impl Section {
+    pub fn new(id: &str, title: &str, columns: &[&str], rows: Vec<Row>, note: &str) -> Section {
+        Section {
+            id: id.into(),
+            title: title.into(),
+            columns: columns.iter().map(|c| c.to_string()).collect(),
+            rows,
+            note: note.into(),
+        }
+    }
+}
+
+/// Nombre maximal de domaines du top repris dans les rapports.
+pub const TOP_DOMAINS_REPORT: usize = 100;
+
+/// Sections « Résultats » cochées, calculées depuis les artefacts, suivies des
+/// sections fournies par l'application (`extra_sections`). Vides exclues.
+pub fn result_sections(arts: &[Artifact], o: &ReportOptions) -> Vec<Section> {
+    use crate::views::{build_darkweb, build_top_domains, build_viewed_media, DARKWEB_COLUMNS,
+        MEDIA_VIEW_COLUMNS, TOP_DOMAIN_COLUMNS};
+    let online = |types: &[&str]| -> Vec<Row> {
+        build_online_services(arts)
+            .into_iter()
+            .filter(|r| types.contains(&r.get("Type").map(|c| c.as_search()).unwrap_or_default().as_str()))
+            .collect()
+    };
+    let mut v = Vec::new();
+    if o.include_top_domains {
+        let mut top = build_top_domains(arts);
+        top.truncate(TOP_DOMAINS_REPORT);
+        v.push(Section::new("topdom", "Top des domaines visites (tous navigateurs)", TOP_DOMAIN_COLUMNS, top,
+            "Classement par nombre de visites cumulees, detail par navigateur."));
+    }
+    if o.include_social {
+        v.push(Section::new("social", "Reseaux sociaux / messageries", ONLINE_COLUMNS,
+            online(&["Reseau social", "Messagerie"]), ""));
+    }
+    if o.include_cloud {
+        v.push(Section::new("cloud", "Stockage cloud", ONLINE_COLUMNS, online(&["Stockage cloud"]), ""));
+    }
+    if o.include_darkweb {
+        v.push(Section::new("darkweb", "Dark web (.onion / .i2p)", DARKWEB_COLUMNS, build_darkweb(arts),
+            "Adresses relevees dans toutes les donnees ; Tor Browser est identifie par le chemin du profil. Dates = premiere et derniere date des enregistrements contenant l'adresse."));
+    }
+    if o.include_syncdevices {
+        v.push(Section::new("syncdev", "Appareils synchronises (Sync Data)", crate::SYNC_DEVICE_COLUMNS,
+            crate::build_sync_devices(arts), ""));
+    }
+    if o.include_cast {
+        v.push(Section::new("cast", "Appareils Cast decouverts (Media Router)", crate::CAST_COLUMNS,
+            crate::build_cast_devices(arts),
+            "Appareils de diffusion memorises par l'extension Chrome Media Router (Local Storage). Les IP sans modele proviennent d'une extraction textuelle : a recouper."));
+    }
+    if o.include_medias {
+        v.push(Section::new("medias", "Medias consultes", MEDIA_VIEW_COLUMNS, build_viewed_media(arts), ""));
+    }
+    v.extend(o.extra_sections.iter().cloned());
+    v.retain(|s| !s.rows.is_empty());
+    v
 }
 
 pub fn fmt_cell(cell: Option<&Cell>, tz: &str) -> String {
@@ -245,7 +339,7 @@ fn html_table(out: &mut String, columns: &[&str], rows: &[Row], tz: &str) {
     for r in rows {
         out.push_str("<tr>");
         for c in columns {
-            out.push_str(&format!("<td>{}</td>", esc(&fmt_cell(r.get(*c), tz))));
+            out.push_str(&format!("<td>{}</td>", esc(&fmt_cell(r.get(c), tz))));
         }
         out.push_str("</tr>");
     }
@@ -264,7 +358,7 @@ fn html_tags_table(out: &mut String, columns: &[&str], rows: &[Row], tz: &str) {
         let color = r.get("_couleur").map(|c| c.as_search()).unwrap_or_default();
         out.push_str("<tr>");
         for c in columns {
-            let val = esc(&fmt_cell(r.get(*c), tz));
+            let val = esc(&fmt_cell(r.get(c), tz));
             if *c == "Marqueur" && !color.is_empty() {
                 out.push_str(&format!(
                     "<td><span style='display:inline-block;width:10px;height:10px;border-radius:2px;background:{};margin-right:6px;vertical-align:middle'></span>{}</td>",
@@ -575,6 +669,22 @@ pub fn build_html_report(
             }
         }
 
+        // --- Sections de la colonne Resultats (cochees) ---
+        for sec in result_sections(arts, options) {
+            toc.push((1, sec.id.clone(), sec.title.clone()));
+            c.push_str(&format!(
+                "<h2 id='{}'>{} <span class='count'>({} entrees)</span></h2>",
+                esc(&sec.id),
+                esc(&sec.title),
+                sec.rows.len()
+            ));
+            if !sec.note.is_empty() {
+                c.push_str(&format!("<div class='note'>{}</div>", esc(&sec.note)));
+            }
+            let cols: Vec<&str> = sec.columns.iter().map(|x| x.as_str()).collect();
+            html_table(&mut c, &cols, &sec.rows, tz);
+        }
+
         // --- Extensions installees ---
         if options.include_extensions {
             let ext = crate::build_extensions(arts);
@@ -651,7 +761,7 @@ pub fn build_html_report(
         if options.include_details {
             let mut browsers: Vec<&str> = Vec::new();
             for a in arts {
-                if !browsers.iter().any(|b| *b == a.browser.as_str()) {
+                if !browsers.contains(&a.browser.as_str()) {
                     browsers.push(a.browser.as_str());
                 }
             }

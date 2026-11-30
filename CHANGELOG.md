@@ -4,6 +4,41 @@ Toutes les modifications notables de NavForensics sont consignées ici.
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) ;
 le versionnement suit [SemVer](https://semver.org/lang/fr/) à partir de 2.x.
 
+## [2.12.0]
+
+### Ajouté
+- **Résultats › Top des domaines** : domaines classés par nombre de visites cumulées sur
+  tous les navigateurs, détail par navigateur, première et dernière visite.
+- **Résultats › Dark web (.onion)** : adresses `.onion` (v2/v3) et `.i2p` trouvées dans
+  toutes les données, navigateur utilisé (Tor Browser reconnu par le chemin du profil),
+  occurrences, dates de première et dernière utilisation.
+- **Résultats › Réseaux sociaux / messageries** et **Stockage cloud**, avec leur nombre.
+- **Résultats › Appareils synchronisés** : appareils du compte de synchronisation Chromium
+  (`Sync Data/LevelDB` ; `SyncData.sqlite3` des anciens Chrome) : nom, type, fabricant,
+  modèle, version, dernière mise à jour.
+- **Résultats › Appareils Cast découverts** : appareils de diffusion mémorisés par
+  l'extension Chrome Media Router (Local Storage LevelDB, `.localstorage` des anciens
+  Chrome, `chrome.storage`) : nom, modèle, adresse IP, réseau.
+- Lecteur **LevelDB** intégré (journaux `.log`, tables `.ldb`/`.sst` compressées Snappy),
+  sans dépendance externe.
+- **Rapport HTML et PDF** : une case à cocher par catégorie de la colonne Résultats.
+  Nouvelles sections : top des domaines (100 premiers), réseaux sociaux, stockage cloud,
+  dark web, appareils synchronisés, appareils Cast, médias consultés, **mots de passe**
+  (Firefox déchiffrés, métadonnées Chromium) et recherches par mots-clés.
+- **Clic droit › Copier la ligne / les lignes** : en-têtes et valeurs séparées par des
+  tabulations vers le presse-papiers, sur une ligne ou une sélection Ctrl+clic.
+- **Images E01** : lecture des volumes FAT12/16/32 et exFAT (clés USB, cartes SD,
+  navigateurs portables). Les dossiers LevelDB et SQLite ci-dessus sont extraits des
+  volumes NTFS, ext4 (Android) et FAT/exFAT.
+- Nombre d'occurrences entre parenthèses sur toutes les entrées de Résultats (dont Médias
+  consultés).
+
+### Limites
+- Appareils Cast : le Media Router récent (natif, sans extension) ne conserve pas les
+  appareils sur disque ; l'artefact concerne surtout les Chrome jusqu'à 2019 environ.
+  Analyse à valider sur un profil contenant des appareils Cast.
+- Galerie média et pages HTML du cache : non reprises dans le rapport.
+
 ## [2.11.0]
 
 ### Ajouté

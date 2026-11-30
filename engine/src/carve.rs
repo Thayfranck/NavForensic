@@ -71,8 +71,7 @@ pub fn carve_sqlite(path: &Path) -> Vec<Category> {
 fn read_capped(path: &Path) -> std::io::Result<Vec<u8>> {
     let meta = std::fs::metadata(path)?;
     if meta.len() > MAX_FILE {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::Other,
+        return Err(std::io::Error::other(
             "fichier trop volumineux pour le carving",
         ));
     }

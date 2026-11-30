@@ -70,7 +70,7 @@ fn append_suffix(path: &Path, suffix: &str) -> std::path::PathBuf {
 
 /// Lit une table dont certaines colonnes peuvent manquer : renvoie, pour chaque
 /// nom demande, l'expression SQL a utiliser (le nom si present, sinon NULL).
-pub fn pick<'a>(cols: &HashSet<String>, name: &'a str) -> String {
+pub fn pick(cols: &HashSet<String>, name: &str) -> String {
     if cols.contains(name) {
         format!("\"{}\"", name)
     } else {

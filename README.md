@@ -1,4 +1,4 @@
-# NavForensics 2.11.0 (Tauri + React)
+# NavForensics 2.12.0 (Tauri + React)
 
 NavForensics est une application de bureau forensique écrite en Rust (Tauri 2) + React/TypeScript. Elle lit **en lecture seule** les bases de données des navigateurs extraites via X-Ways ou d'une image E01 (Chromium, Firefox, Safari, Internet Explorer / Edge Legacy, sur bureau comme sur mobile), en tire des vues d'analyse (chronologie interactive, domaines, identité, géolocalisations, téléchargements, VPN, crypto-actifs, mots de passe Firefox, etc.), **récupère les enregistrements supprimés** par carving SQLite, et génère un rapport horodaté — **HTML ou PDF** — avec empreinte **SHA-256** pour chaque export.
 
@@ -20,7 +20,8 @@ navforensics-tauri/
 │   │   ├── crypto.rs        crypto-actifs (adresses, plateformes, phrases mnémoniques)
 │   │   ├── firefox_login.rs déchiffrement des identifiants Firefox (NSS : key4.db, logins.json)
 │   │   ├── ioc.rs           liste de surveillance (IOC) et correspondances
-│   │   ├── profiles.rs      comptes synchronisés et extensions installées
+│   │   ├── profiles.rs      comptes et appareils synchronisés, appareils Cast, extensions
+│   │   ├── leveldb.rs       lecteur LevelDB minimal (journaux .log, tables .ldb Snappy)
 │   │   ├── parsers.rs       Chromium / Firefox / Safari + fichiers JSON/plist
 │   │   ├── sessions.rs      SNSS (carving) + sessionstore mozLz4
 │   │   ├── views.rs         chronologie, domaines, recherche, identité, téléchargements,
@@ -132,7 +133,9 @@ cargo test -p navforensics-engine
 
 Extraction directe des artefacts de navigateurs depuis une image forensique E01 (EWF, crate `ewf`) ou brute (`.dd`/`.001`/`.raw`) : partitions MBR/GPT, volume NTFS en lecture seule (crate `ntfs-core`), parcours des profils sous `Users/<user>/AppData` (Chromium et variantes Yandex/Opera, Firefox, IE/Edge Legacy).
 
-Limites : une image E01 est lue pour ses volumes NTFS (Windows) et ext4 (Android, données applicatives). Les volumes **APFS** (iOS, macOS) et **F2FS** (Android récent) sont détectés mais ne sont pas lus : pour ces artefacts, extraire le système de fichiers (Cellebrite FFS, GrayKey, checkm8…) puis l'ouvrir avec « Dossier ». Le panneau d'aide liste les chemins à extraire.
+Sont aussi extraits, pour chaque profil Chromium et sur tous ces systèmes de fichiers : `Sync Data/LevelDB`, `Local Storage/leveldb`, le `chrome.storage` de l'extension Media Router et leurs équivalents SQLite des anciens Chrome (`SyncData.sqlite3`, `*.localstorage`).
+
+Limites : une image E01 est lue pour ses volumes NTFS (Windows), ext4 (Android, données applicatives) et FAT12/16/32/exFAT (clés USB, cartes SD : tout dossier contenant un profil de navigateur est extrait, y compris les navigateurs portables). Les volumes **APFS** (iOS, macOS) et **F2FS** (Android récent) sont détectés mais ne sont pas lus : pour ces artefacts, extraire le système de fichiers (Cellebrite FFS, GrayKey, checkm8…) puis l'ouvrir avec « Dossier ». Le panneau d'aide liste les chemins à extraire.
 
 ### Chemins de profils (aide intégrée)
 
@@ -152,8 +155,13 @@ Chaque entrée affiche son nombre d'éléments entre parenthèses.
 
 - **Éléments d'identité** : reconstitués depuis l'autofill et les formulaires, avec validation (Luhn pour les cartes, NIR, IBAN, plaque, téléphone). Ils sont regroupés en catégories dépliantes — moyens de paiement, téléphones, emails, adresses, identité civile, sécurité sociale, véhicules, autres — et chaque catégorie se déplie sur ses types, avec leur nombre.
 - **Recherches / mots-clés** : n'affiche que les **éléments marqués** issus de la recherche par mots-clés et de la recherche globale. Le libellé indique le nombre d'éléments tagués et le nombre trouvés. Marquer un résultat en retient l'intégralité (mot-clé, liste, colonne, valeur trouvée) ; le rapport comporte une section listant les mots-clés à réponse positive marqués.
-- **Mots de passe Firefox** : identifiants déchiffrés (URL, identifiant, mot de passe, source), marquables et exportables.
+- **Mots de passe Firefox** : identifiants déchiffrés (URL, identifiant, mot de passe, source), marquables, exportables et repris dans le rapport (case « Mots de passe »).
 - **Liste de surveillance (IOC)** : import d'une liste d'indicateurs (domaines, URLs, emails, adresses crypto, numéros, mots-clés ; un par ligne, type déduit ou imposé par `valeur | type`), recherche automatique dans toutes les sources, vue « Correspondances IOC » et section dédiée dans le rapport.
+- **Top des domaines** : domaines classés par nombre de visites cumulées sur tous les navigateurs, avec le détail par navigateur et les dates de première et dernière visite.
+- **Dark web (.onion)** : adresses `.onion` (v2 et v3) et `.i2p` relevées dans toutes les données (historique, favoris, cookies, sessions…), avec le navigateur utilisé (Tor Browser reconnu par le chemin du profil), le nombre d'occurrences et les dates de première et dernière utilisation.
+- **Réseaux sociaux / messageries** et **Stockage cloud** : accès aux services correspondants (Facebook, Instagram, X, TikTok, WhatsApp Web, Telegram… ; Dropbox, Google Drive, OneDrive, iCloud, MEGA, WeTransfer…).
+- **Appareils synchronisés** : appareils déclarés sur le compte de synchronisation Chromium (`Sync Data/LevelDB`, ou `Sync Data/SyncData.sqlite3` des anciens Chrome) : nom, type, fabricant, modèle, version, date de dernière mise à jour.
+- **Appareils Cast découverts** : appareils de diffusion (Chromecast, TV…) mémorisés par l'extension Chrome Media Router (`pkedcjkdefgpdelpbcmbmeomcjbeemfm`) dans son Local Storage (LevelDB, ou `.localstorage` SQLite des anciens Chrome) et son `chrome.storage` : nom, modèle, adresse IP, réseau. Les clés `mr.temp.*` / `mr.persistent.*` (JSON) sont analysées ; les IP isolées sont signalées à recouper.
 - **Comptes synchronisés & extensions** : compte de synchronisation lié au profil (Chromium `account_info`, Firefox Sync) et extensions installées avec leurs permissions (`Extensions/` + manifestes, `extensions.json` Firefox).
 - **Téléchargements**, **Géolocalisations** (services de cartographie + adresses), **VPN détectés**, **Récupérés (supprimés)**, **Crypto-actifs**, **Points géolocalisés** (coordonnées extraites des URLs de cartographie, avec carte Leaflet/OpenStreetMap intégrée ; les liens OSM s'ouvrent dans le navigateur).
 - **Éléments marqués** : récapitulatif de tous les marquages, avec chemin complet de la source et date du fichier.
@@ -180,7 +188,7 @@ Extraction des adresses (Bitcoin legacy/P2SH/bech32, Ethereum/EVM, Litecoin, Tro
 ### Sources et exports
 
 - Version et date d'installation du navigateur déduites du profil ; forçage manuel du navigateur attribué à un scellé.
-- Exports : menu groupé CSV / XLSX / base SQLite / rapport. Rapport **HTML** ou **PDF** (en-tête de dossier, tableau des sources avec version/installation/SHA-256, sections sélectionnables — dont récupérés, crypto-actifs, IOC, comptes et extensions, pattern of life, carte — et éléments d'identité retenus). Empreinte SHA-256 calculée pour chaque fichier produit.
+- Exports : menu groupé CSV / XLSX / base SQLite / rapport. Rapport **HTML** ou **PDF** (en-tête de dossier, tableau des sources avec version/installation/SHA-256, et une case à cocher par catégorie de la colonne Résultats : identité, téléchargements, top des domaines (100 premiers), réseaux sociaux, stockage cloud, dark web, géolocalisations, VPN, récupérés, crypto-actifs, mots de passe (Firefox déchiffrés, métadonnées Chromium), recherches par mots-clés, médias consultés, IOC, comptes et appareils synchronisés, appareils Cast, extensions, pattern of life, carte — et éléments d'identité retenus). Empreinte SHA-256 calculée pour chaque fichier produit.
 
 > **Note sur les éléments déduits.** Le carving ne récupère qu'une fraction du supprimé (pages recyclées et en-têtes écrasés définitivement perdus — limite commune à tous les outils). Les adresses crypto sont validées par motif, non confrontées à la chaîne ; les phrases mnémoniques sont signalées par heuristique. Les éléments d'identité sont reconstitués par motif et validation. Tous ces éléments sont des indices à recouper avec les artefacts bruts.
 
@@ -201,6 +209,7 @@ Extraction des adresses (Bitcoin legacy/P2SH/bech32, Ethereum/EVM, Litecoin, Tro
 
 - Colonnes déplaçables par glisser-déposer de l'en-tête ; l'ordre est mémorisé par type de vue.
 - Filtre texte par colonne (ligne sous les en-têtes), cumulable avec les autres filtres.
+- Clic droit sur une ligne, ou sur une sélection (Ctrl+clic) : **Copier la ligne / les lignes** place en-têtes et valeurs, séparées par des tabulations, dans le presse-papiers (collage direct dans Excel ou un rapport).
 
 ## Avertissement d'usage
 

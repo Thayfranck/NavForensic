@@ -416,7 +416,7 @@ type Selection =
   | { kind: "stats" }
   | { kind: "ga" }
   | { kind: "histogram" }
-  | { kind: "online" }
+  | { kind: "online"; types?: string[]; label?: string }
   | { kind: "keywords" }
   | { kind: "identity"; group?: string; type?: string }
   | { kind: "downloads" }
@@ -430,6 +430,10 @@ type Selection =
   | { kind: "medias" }
   | { kind: "ioc" }
   | { kind: "sync" }
+  | { kind: "syncdevices" }
+  | { kind: "cast" }
+  | { kind: "topdomains" }
+  | { kind: "darkweb" }
   | { kind: "extensions" }
   | { kind: "geopoints" }
   | { kind: "heatmap" }
@@ -474,6 +478,15 @@ const DEFAULT_REPORT_OPTS: ReportOptions = {
   include_crypto: true,
   include_ioc: true,
   include_sync: true,
+  include_social: true,
+  include_cloud: true,
+  include_top_domains: true,
+  include_darkweb: true,
+  include_syncdevices: true,
+  include_cast: true,
+  include_medias: true,
+  include_passwords: true,
+  include_kwresults: true,
   include_extensions: true,
   include_heatmap: true,
   include_map: true,
@@ -733,14 +746,14 @@ const HELP_GUIDE: { t: string; items: string[] }[] = [
       "Auto-détection : profils des navigateurs installés sur ce poste (fermez-les d'abord).",
       "Dossier : scan récursif d'un dossier de profils extraits (X-Ways, Cellebrite…).",
       "Fichiers : une ou plusieurs bases précises.",
-      "Image E01 ou brute : lecture des volumes NTFS (Windows) et ext4 (Android). APFS (iOS, macOS) et F2FS (Android récent) ne sont pas lus.",
+      "Image E01 ou brute : lecture des volumes NTFS (Windows), ext4 (Android) et FAT/exFAT (clés USB, cartes SD). APFS (iOS, macOS) et F2FS (Android récent) ne sont pas lus.",
     ],
   },
   {
     t: "2. Naviguer",
     items: [
       "Colonne gauche : un bloc par navigateur, avec ses sous-onglets (historique, favoris, cookies, téléchargements…). Chaque entrée affiche son nombre entre parenthèses.",
-      "Colonne Résultats : éléments d'identité (par catégories dépliantes : paiement, téléphones, emails, adresses, identité civile, sécurité sociale, véhicules), téléchargements, géolocalisations, VPN, éléments récupérés, crypto-actifs, synchronisation, extensions, IOC, mots de passe Firefox, recherches / mots-clés, éléments marqués.",
+      "Colonne Résultats : éléments d'identité (par catégories dépliantes : paiement, téléphones, emails, adresses, identité civile, sécurité sociale, véhicules), téléchargements, géolocalisations, VPN, éléments récupérés, crypto-actifs, top des domaines, dark web (.onion), réseaux sociaux, stockage cloud, synchronisation, appareils synchronisés, appareils Cast (Media Router), extensions, IOC, mots de passe Firefox, recherches / mots-clés, éléments marqués.",
       "Les colonnes d'affichage s'adaptent automatiquement au contenu.",
     ],
   },
@@ -758,6 +771,7 @@ const HELP_GUIDE: { t: string; items: string[] }[] = [
     t: "4. Marquer et rechercher",
     items: [
       "Marquer : attribuez un marqueur, une couleur et une note à une ligne. Les éléments marqués sont regroupés dans Résultats › Éléments marqués.",
+      "Clic droit sur une ligne (ou une sélection Ctrl+clic) : « Copier la ligne / les lignes » place en-têtes et valeurs (séparées par tabulations) dans le presse-papiers, collables dans Excel ou un rapport.",
       "Recherche globale : cherche un terme dans tous les artefacts chargés.",
       "Résultats › Recherches / mots-clés : n'affiche que les éléments marqués issus des recherches, avec le nombre de tagués et de trouvés.",
     ],
@@ -1151,7 +1165,13 @@ export function App() {
         setView(null); // galerie / pages HTML rendues séparément
       } else if (sel.kind === "online") {
         const v = await api.onlineServices();
-        setView({ title: "Services en ligne (cloud / webmail / réseaux)", sha: "—", ...v });
+        const ty = sel.types;
+        if (ty) {
+          const rows = v.rows.filter((r) => ty.includes(cellText(r.values["Type"])));
+          setView({ title: sel.label ?? "Services en ligne", sha: "—", columns: v.columns, rows });
+        } else {
+          setView({ title: "Services en ligne (cloud / webmail / réseaux)", sha: "—", ...v });
+        }
       } else if (sel.kind === "identity") {
         const v = await api.identity();
         let rows = v.rows;
@@ -1220,6 +1240,18 @@ export function App() {
       } else if (sel.kind === "sync") {
         const v = await api.syncAccounts();
         setView({ title: "Comptes synchronisés", sha: "—", ...v });
+      } else if (sel.kind === "syncdevices") {
+        const v = await api.syncDevices();
+        setView({ title: "Appareils synchronisés (Sync Data)", sha: "—", ...v });
+      } else if (sel.kind === "topdomains") {
+        const v = await api.topDomains();
+        setView({ title: "Top des domaines visités (tous navigateurs)", sha: "—", ...v });
+      } else if (sel.kind === "darkweb") {
+        const v = await api.darkweb();
+        setView({ title: "Dark web — adresses .onion / .i2p", sha: "—", ...v });
+      } else if (sel.kind === "cast") {
+        const v = await api.castDevices();
+        setView({ title: "Appareils Cast découverts (Media Router)", sha: "—", ...v });
       } else if (sel.kind === "extensions") {
         const v = await api.extensions();
         setView({ title: "Extensions installées", sha: "—", ...v });
@@ -1624,7 +1656,7 @@ export function App() {
     return [lo, hi];
   }, [allEvents]);
   // Vues sans timeline (visualisation propre ou sans date par ligne).
-  const TL_EXCLUDE = ["heatmap", "geopoints", "media", "domains", "stats", "histogram", "sync", "extensions"];
+  const TL_EXCLUDE = ["heatmap", "geopoints", "media", "domains", "stats", "histogram", "sync", "extensions", "cast"];
   const showTimeline = !!timeExtent && !TL_EXCLUDE.includes(sel?.kind ?? "");
   // Réinitialise zoom et sélection en changeant de vue.
   useEffect(() => {
@@ -1804,6 +1836,18 @@ export function App() {
     const urls = rows.map(rowUrl).filter(Boolean);
     try {
       await navigator.clipboard.writeText(urls.join("\n"));
+    } catch {
+      /* clipboard indisponible */
+    }
+    setCtxMenu(null);
+  };
+  // Copie des lignes (en-têtes + valeurs séparées par des tabulations).
+  const copyRows = async (rows: Row[]) => {
+    if (!view) return;
+    const cols = view.columns;
+    const lines = [cols.join("\t"), ...rows.map((r) => cols.map((c) => fmtCell(r.values[c], tz).replace(/[\t\r\n]+/g, " ")).join("\t"))];
+    try {
+      await navigator.clipboard.writeText(lines.join("\r\n"));
     } catch {
       /* clipboard indisponible */
     }
@@ -2029,7 +2073,7 @@ export function App() {
       <div className="toolbar">
         <button className="btn" onClick={addFiles}>➕ Fichiers</button>
         <button className="btn" onClick={addFolder}>📁 Dossier</button>
-        <button className="btn" onClick={loadE01} title="Extraire les artefacts des navigateurs depuis une image E01 / brute (NTFS)">💽 Image E01</button>
+        <button className="btn" onClick={loadE01} title="Extraire les artefacts des navigateurs depuis une image E01 / brute (NTFS, ext4, FAT/exFAT)">💽 Image E01</button>
         <button className="btn" onClick={autodetectRun} title="Détecter et charger les profils des navigateurs de cette machine">🔎 Auto-détection</button>
         <button className="btn" onClick={addCache}>🧩 Cache</button>
         <button className="btn" onClick={loadMedia} title="Images, vidéos et pages HTML en cache">🖼 Cache média/HTML</button>
@@ -2155,7 +2199,7 @@ export function App() {
                 onClick={() => setSel({ kind: "ga" })}
               >🍪 Cookies Google Analytics</div>
               <div
-                className={"node top" + (sel?.kind === "online" ? " sel" : "")}
+                className={"node top" + (sel?.kind === "online" && !sel.types ? " sel" : "")}
                 onClick={() => setSel({ kind: "online" })}
               >🌐 Services en ligne</div>
               <div
@@ -2243,6 +2287,28 @@ export function App() {
                 onClick={() => setSel({ kind: "downloads" })}
               >⬇️ Téléchargements ({resCounts.downloads ?? 0})</div>
               <div
+                className={"node top" + (sel?.kind === "topdomains" ? " sel" : "")}
+                onClick={() => setSel({ kind: "topdomains" })}
+                title="Domaines classés par nombre de visites, cumulées sur tous les navigateurs"
+              >🏆 Top des domaines ({resCounts.topdomains ?? 0})</div>
+              <div
+                className={"node top" + (sel?.kind === "darkweb" ? " sel" : "")}
+                onClick={() => setSel({ kind: "darkweb" })}
+                title="Adresses .onion / .i2p trouvées, navigateur utilisé et dates"
+              >🧅 Dark web (.onion) ({resCounts.darkweb ?? 0})</div>
+              {(
+                [
+                  ["social", "👥 Réseaux sociaux / messageries", ["Reseau social", "Messagerie"]],
+                  ["cloud", "☁️ Stockage cloud", ["Stockage cloud"]],
+                ] as [string, string, string[]][]
+              ).map(([k, label, types]) => (
+                <div
+                  key={k}
+                  className={"node top" + (sel?.kind === "online" && sel.label === label ? " sel" : "")}
+                  onClick={() => setSel({ kind: "online", types, label })}
+                >{label} ({resCounts[k] ?? 0})</div>
+              ))}
+              <div
                 className={"node top" + (sel?.kind === "geolocation" ? " sel" : "")}
                 onClick={() => setSel({ kind: "geolocation" })}
               >📍 Géolocalisations ({resCounts.geolocation ?? 0})</div>
@@ -2321,7 +2387,7 @@ export function App() {
                 onClick={() => setSel({ kind: "medias" })}
                 title="Images et vidéos dont l'URL figure dans l'historique des navigateurs"
               >
-                🎞️ Médias consultés
+                🎞️ Médias consultés ({resCounts.medias ?? 0})
               </div>
               <div
                 className={"node top" + (sel?.kind === "ioc" ? " sel" : "")}
@@ -2333,6 +2399,16 @@ export function App() {
                 onClick={() => setSel({ kind: "sync" })}
                 title="Comptes de synchronisation liés aux profils"
               >🔄 Comptes synchronisés ({resCounts.sync ?? 0})</div>
+              <div
+                className={"node top" + (sel?.kind === "syncdevices" ? " sel" : "")}
+                onClick={() => setSel({ kind: "syncdevices" })}
+                title="Appareils déclarés sur le compte de synchronisation Chromium (Sync Data)"
+              >💻 Appareils synchronisés ({resCounts.syncdevices ?? 0})</div>
+              <div
+                className={"node top" + (sel?.kind === "cast" ? " sel" : "")}
+                onClick={() => setSel({ kind: "cast" })}
+                title="Appareils de diffusion découverts par l'extension Chrome Media Router (IP, modèle, réseau)"
+              >📺 Appareils Cast découverts ({resCounts.cast ?? 0})</div>
               <div
                 className={"node top" + (sel?.kind === "extensions" ? " sel" : "")}
                 onClick={() => setSel({ kind: "extensions" })}
@@ -3042,6 +3118,12 @@ export function App() {
             </div>
             <div
               className="ctxitem"
+              onClick={() => copyRows(selected.size > 0 ? selectedRows() : [ctxMenu.row])}
+            >
+              📄 Copier {selected.size > 1 ? `les ${selected.size} lignes` : "la ligne"}
+            </div>
+            <div
+              className="ctxitem"
               onClick={() => {
                 setDetail(ctxMenu.row);
                 setCtxMenu(null);
@@ -3131,6 +3213,15 @@ export function App() {
                 ["include_crypto", "Crypto-actifs"],
                 ["include_ioc", "Correspondances IOC"],
                 ["include_sync", "Comptes synchronisés"],
+                ["include_syncdevices", "Appareils synchronisés"],
+                ["include_cast", "Appareils Cast (Media Router)"],
+                ["include_top_domains", "Top des domaines visités"],
+                ["include_social", "Réseaux sociaux / messageries"],
+                ["include_cloud", "Stockage cloud"],
+                ["include_darkweb", "Dark web (.onion / .i2p)"],
+                ["include_medias", "Médias consultés"],
+                ["include_passwords", "Mots de passe (Firefox déchiffrés, Chromium)"],
+                ["include_kwresults", "Recherches par mots-clés"],
                 ["include_extensions", "Extensions"],
                 ["include_map", "Carte des géolocalisations"],
                 ["include_heatmap", "Pattern of life (heatmap)"],

@@ -19,10 +19,10 @@ fn realistic_places_does_not_panic() {
         let lvd: Option<i64> = match i % 5 { 0 => None, 1 => Some(0), _ => Some(1_700_000_000_000_000 + i * 1_000_000) };
         c.execute(
             "INSERT INTO moz_places(id,url,title,visit_count,last_visit_date,frecency) VALUES(?1,?2,?3,?4,?5,?6)",
-            rusqlite::params![i, format!("https://site{}.example/path/{}", i % 50, i), title, (i % 30) as i64, lvd, 100 + i],
+            rusqlite::params![i, format!("https://site{}.example/path/{}", i % 50, i), title, i % 30, lvd, 100 + i],
         ).unwrap();
         let vd: Option<i64> = if i % 11 == 0 { None } else { Some(1_700_000_000_000_000 + i * 1_000_000) };
-        let vt: Option<i64> = if i % 13 == 0 { None } else { Some((i % 9 + 1) as i64) };
+        let vt: Option<i64> = if i % 13 == 0 { None } else { Some(i % 9 + 1) };
         c.execute(
             "INSERT INTO moz_historyvisits(id,from_visit,place_id,visit_date,visit_type,session) VALUES(?1,?2,?3,?4,?5,0)",
             rusqlite::params![i, if i == 0 { 0 } else { i - 1 }, i, vd, vt],
@@ -40,8 +40,8 @@ fn realistic_places_does_not_panic() {
 
     // vues transversales
     let core: std::collections::BTreeSet<String> = nf::TIMELINE_CORE.iter().map(|s| s.to_string()).collect();
-    let tl = nf::build_timeline(&[art.clone()], &core);
-    let dom = nf::build_domain_summary(&[art.clone()], &core);
+    let tl = nf::build_timeline(std::slice::from_ref(&art), &core);
+    let dom = nf::build_domain_summary(std::slice::from_ref(&art), &core);
     println!("timeline: {}, domaines: {}", tl.len(), dom.len());
     assert!(!tl.is_empty());
 }

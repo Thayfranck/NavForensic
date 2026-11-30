@@ -143,7 +143,7 @@ fn host_of(url: &str) -> String {
     let s = url.trim();
     let after = s.split("://").nth(1).unwrap_or(s);
     let host = after.split(['/', '?', '#']).next().unwrap_or("");
-    let host = host.split('@').last().unwrap_or(host);
+    let host = host.rsplit('@').next().unwrap_or(host);
     host.split(':').next().unwrap_or(host).to_lowercase()
 }
 
@@ -314,7 +314,7 @@ fn query_param(url: &str, keys: &[&str]) -> Option<String> {
         let mut it = pair.splitn(2, '=');
         let k = it.next().unwrap_or("");
         let v = it.next().unwrap_or("");
-        if keys.iter().any(|kk| *kk == k) {
+        if keys.contains(&k) {
             let dec = url_decode(v);
             let dec = dec.trim();
             if !dec.is_empty() {
@@ -658,6 +658,172 @@ pub fn build_online_services(arts: &[Artifact]) -> Vec<Row> {
     out
 }
 
+// --- Top des domaines visités (tous navigateurs) ---------------------------
+
+pub const TOP_DOMAIN_COLUMNS: &[&str] = &[
+    "Rang", "Domaine", "Visites", "Navigateurs", "Detail par navigateur", "Premiere visite",
+    "Derniere visite",
+];
+
+/// Domaines classés par nombre de visites, cumulées sur tous les navigateurs.
+pub fn build_top_domains(arts: &[Artifact]) -> Vec<Row> {
+    use std::collections::{BTreeMap, HashMap};
+    // domaine -> (navigateur -> visites, première, dernière)
+    let mut map: HashMap<String, (BTreeMap<String, i64>, i64, i64)> = HashMap::new();
+    for art in arts {
+        for cat in &art.categories {
+            let Some((etype, tcol, _)) = timeline_cfg(&cat.name) else { continue };
+            if etype != "Visite" {
+                continue;
+            }
+            for r in &cat.rows {
+                let host = host_of(&r.get("URL").map(|c| c.as_search()).unwrap_or_default());
+                if host.is_empty() {
+                    continue;
+                }
+                let ms = r.get(tcol).and_then(|c| c.time_ms());
+                let e = map.entry(host).or_insert((BTreeMap::new(), i64::MAX, i64::MIN));
+                *e.0.entry(browser_label(art)).or_insert(0) += 1;
+                if let Some(ms) = ms {
+                    e.1 = e.1.min(ms);
+                    e.2 = e.2.max(ms);
+                }
+            }
+        }
+    }
+    type Top = (String, i64, BTreeMap<String, i64>, i64, i64);
+    let mut v: Vec<Top> = map
+        .into_iter()
+        .map(|(h, (b, f, l))| (h, b.values().sum(), b, f, l))
+        .collect();
+    v.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+    v.into_iter()
+        .enumerate()
+        .map(|(i, (host, total, by, first, last))| {
+            let mut r = Row::new();
+            r.set("Rang", Cell::Int(i as i64 + 1));
+            r.set("Domaine", Cell::text(host));
+            r.set("Visites", Cell::Int(total));
+            r.set("Navigateurs", Cell::Int(by.len() as i64));
+            let detail: Vec<String> = by.iter().map(|(b, n)| format!("{b} : {n}")).collect();
+            r.set("Detail par navigateur", Cell::text(detail.join(" · ")));
+            r.set("Premiere visite", if first == i64::MAX { Cell::Null } else { Cell::Time(first) });
+            r.set("Derniere visite", if last == i64::MIN { Cell::Null } else { Cell::Time(last) });
+            r
+        })
+        .collect()
+}
+
+// --- Dark web (.onion / .i2p) --------------------------------------------------
+
+pub const DARKWEB_COLUMNS: &[&str] = &[
+    "Adresse", "Reseau", "Navigateur", "Occurrences", "Premiere date", "Derniere date",
+    "Exemple (URL / valeur)", "Categories",
+];
+
+/// Navigateur affiché : Tor Browser est un Firefox, reconnu à son chemin.
+fn browser_label(art: &Artifact) -> String {
+    let p = art.path.to_lowercase().replace(['\\', '/', '_', ' '], "");
+    if p.contains("torbrowser") {
+        "Tor Browser".to_string()
+    } else {
+        art.browser.clone()
+    }
+}
+
+/// Adresses .onion (v2 16 car., v3 56 car.) et .i2p trouvées dans toutes les
+/// données, par navigateur, avec première et dernière date associées.
+pub fn build_darkweb(arts: &[Artifact]) -> Vec<Row> {
+    use std::collections::{BTreeMap, BTreeSet};
+    let re = Regex::new(
+        r"(?i)\b(?:[a-z0-9-]+\.)*(?:[a-z2-7]{56}|[a-z2-7]{16})\.onion\b|\b(?:[a-z0-9-]+\.)+i2p\b",
+    )
+    .unwrap();
+    // (adresse, navigateur) -> (occurrences, première, dernière, exemple, catégories)
+    type Agg = (i64, i64, i64, String, BTreeSet<String>);
+    let mut map: BTreeMap<(String, String), Agg> = BTreeMap::new();
+    for art in arts {
+        let browser = browser_label(art);
+        for cat in &art.categories {
+            for r in &cat.rows {
+                let t = row_first_time(r, &cat.columns);
+                for c in &cat.columns {
+                    let s = r.get(c).map(|c| c.as_search()).unwrap_or_default();
+                    for m in re.find_iter(&s) {
+                        let e = map.entry((m.as_str().to_lowercase(), browser.clone())).or_insert((
+                            0,
+                            i64::MAX,
+                            i64::MIN,
+                            s.chars().take(300).collect(),
+                            BTreeSet::new(),
+                        ));
+                        e.0 += 1;
+                        if let Some(t) = t {
+                            e.1 = e.1.min(t);
+                            e.2 = e.2.max(t);
+                        }
+                        e.4.insert(cat.name.clone());
+                    }
+                }
+            }
+        }
+    }
+    map.into_iter()
+        .map(|((addr, browser), (n, first, last, ex, cats))| {
+            let mut r = Row::new();
+            let net = if addr.ends_with(".onion") { "Tor (.onion)" } else { "I2P (.i2p)" };
+            r.set("Adresse", Cell::text(addr));
+            r.set("Reseau", Cell::text(net));
+            r.set("Navigateur", Cell::text(browser));
+            r.set("Occurrences", Cell::Int(n));
+            r.set("Premiere date", if first == i64::MAX { Cell::Null } else { Cell::Time(first) });
+            r.set("Derniere date", if last == i64::MIN { Cell::Null } else { Cell::Time(last) });
+            r.set("Exemple (URL / valeur)", Cell::text(ex));
+            r.set("Categories", Cell::text(cats.into_iter().collect::<Vec<_>>().join(", ")));
+            r
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod darkweb_tests {
+    use super::*;
+
+    #[test]
+    fn onion_dates_tor_label_and_top_domains() {
+        let mut cat = Category::new("Visites", &["URL", "Date visite"], vec![]);
+        for (u, t) in [
+            ("http://duckduckgogg42xjoc72x3sjasowoarfbgcmvfimaftt6twagswzczad.onion/?q=x", 1000),
+            ("http://duckduckgogg42xjoc72x3sjasowoarfbgcmvfimaftt6twagswzczad.onion/", 5000),
+            ("https://example.com/", 2000),
+        ] {
+            let mut r = Row::new();
+            r.set("URL", Cell::text(u));
+            r.set("Date visite", Cell::Time(t));
+            cat.rows.push(r);
+        }
+        let art = Artifact {
+            evidence: String::new(),
+            path: r"C:\Tor Browser\Browser\TorBrowser\Data\Browser\profile.default\places.sqlite".into(),
+            sha256: String::new(),
+            browser: "Firefox".into(),
+            kind: String::new(),
+            categories: vec![cat],
+            notes: vec![],
+        };
+        let rows = build_darkweb(std::slice::from_ref(&art));
+        assert_eq!(rows.len(), 1);
+        let r = &rows[0];
+        assert_eq!(r.get("Navigateur").unwrap().as_search(), "Tor Browser");
+        assert_eq!(r.get("Occurrences").unwrap().as_search(), "2");
+        assert_eq!(r.get("Premiere date").and_then(|c| c.time_ms()), Some(1000));
+        assert_eq!(r.get("Derniere date").and_then(|c| c.time_ms()), Some(5000));
+        let top = build_top_domains(&[art]);
+        assert_eq!(top[0].get("Visites").unwrap().as_search(), "2");
+        assert_eq!(top[0].get("Rang").unwrap().as_search(), "1");
+    }
+}
+
 // --- Recherche par listes de mots-clés --------------------------------------
 
 /// Recherche la présence de mots-clés (insensible à la casse) dans toutes les
@@ -719,7 +885,7 @@ fn luhn_ok(digits: &str) -> bool {
         sum += d;
         alt = !alt;
     }
-    sum % 10 == 0
+    sum.is_multiple_of(10)
 }
 
 fn only_digits(s: &str) -> String {
@@ -1244,7 +1410,7 @@ pub const MEDIA_TOTAL_CAP: usize = 90 * 1024 * 1024; // cumul base64
 const B64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
 fn b64_encode(data: &[u8]) -> String {
-    let mut out = String::with_capacity((data.len() + 2) / 3 * 4);
+    let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
     for chunk in data.chunks(3) {
         let b0 = chunk[0];
         let b1 = *chunk.get(1).unwrap_or(&0);

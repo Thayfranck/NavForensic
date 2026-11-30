@@ -743,6 +743,19 @@ fn results_counts(
         m.insert("crypto".to_string(), nf::build_crypto(&a).len());
         m.insert("sync".to_string(), nf::build_sync_accounts(&a).len());
         m.insert("extensions".to_string(), nf::build_extensions(&a).len());
+        m.insert("syncdevices".to_string(), nf::build_sync_devices(&a).len());
+        m.insert("cast".to_string(), nf::build_cast_devices(&a).len());
+        m.insert("topdomains".to_string(), nf::build_top_domains(&a).len());
+        m.insert("darkweb".to_string(), nf::build_darkweb(&a).len());
+        m.insert("medias".to_string(), nf::build_viewed_media(&a).len());
+        for r in nf::build_online_services(&a) {
+            let k = match r.get("Type").map(|c| c.as_search()).as_deref() {
+                Some("Reseau social") | Some("Messagerie") => "social",
+                Some("Stockage cloud") => "cloud",
+                _ => continue,
+            };
+            *m.entry(k.to_string()).or_insert(0) += 1;
+        }
         m.insert("geopoints".to_string(), nf::build_geopoints(&a).len());
         // Pattern of life : nombre total d'évènements horaires (somme des cases).
         let heat = nf::build_heatmap(&a, "UTC");
@@ -864,14 +877,25 @@ fn chromium_sources(arts: &[nf::Artifact]) -> Vec<(String, std::path::PathBuf)> 
 fn chromium_passwords(state: tauri::State<AppState>) -> Result<ViewData, String> {
     let arts = &state.arts;
     run(move || -> Result<ViewData, String> {
-        use nf::model::Cell;
         let sources = chromium_sources(&lock(arts));
         if sources.is_empty() {
             return Err("Aucune base Login Data Chromium chargée.".into());
         }
+        let (rows, errors) = chromium_rows(&sources);
+        if rows.is_empty() && !errors.is_empty() {
+            return Err(errors.join(" ; "));
+        }
+        Ok(ViewData { columns: cols_vec(CHR_COLUMNS), rows })
+    })?
+}
+
+/// Lignes « Mots de passe Chromium » (métadonnées) et erreurs par base.
+fn chromium_rows(sources: &[(String, std::path::PathBuf)]) -> (Vec<Row>, Vec<String>) {
+    use nf::model::Cell;
+    {
         let mut rows: Vec<Row> = Vec::new();
         let mut errors: Vec<String> = Vec::new();
-        for (browser, path) in &sources {
+        for (browser, path) in sources {
             match nf::read_chromium_logins(path) {
                 Ok(list) => {
                     for c in list {
@@ -890,11 +914,32 @@ fn chromium_passwords(state: tauri::State<AppState>) -> Result<ViewData, String>
                 Err(e) => errors.push(format!("{} : {e}", path.display())),
             }
         }
-        if rows.is_empty() && !errors.is_empty() {
-            return Err(errors.join(" ; "));
-        }
-        Ok(ViewData { columns: cols_vec(CHR_COLUMNS), rows })
-    })?
+        (rows, errors)
+    }
+}
+
+/// Sections du rapport que seule l'application connaît : mots de passe
+/// (Firefox déchiffrés, métadonnées Chromium) et recherches par mots-clés.
+fn report_extras(
+    a: &[Artifact],
+    fx: &[Row],
+    kw_hits: &[Row],
+    kw_terms: &[(String, String)],
+    o: &nf::ReportOptions,
+) -> Vec<nf::report::Section> {
+    use nf::report::Section;
+    let mut v = Vec::new();
+    if o.include_passwords {
+        v.push(Section::new("fxpw", "Mots de passe Firefox (dechiffres)", FX_COLUMNS, fx.to_vec(),
+            "Identifiants dechiffres depuis key4.db + logins.json (copie de travail)."));
+        v.push(Section::new("chrpw", "Identifiants Chromium (mots de passe non dechiffres)", CHR_COLUMNS,
+            chromium_rows(&chromium_sources(a)).0, ""));
+    }
+    if o.include_kwresults && !kw_terms.is_empty() {
+        v.push(Section::new("kw", "Recherches par mots-cles", nf::SEARCH_KW_COLUMNS,
+            build_kw_view_rows(kw_hits, kw_terms), ""));
+    }
+    v
 }
 
 #[tauri::command]
@@ -903,6 +948,42 @@ fn sync_accounts(state: tauri::State<AppState>) -> Result<ViewData, String> {
     run(move || {
         let a = lock(arts);
         ViewData { columns: cols_vec(nf::SYNC_COLUMNS), rows: nf::build_sync_accounts(&a) }
+    })
+}
+
+#[tauri::command]
+fn sync_devices(state: tauri::State<AppState>) -> Result<ViewData, String> {
+    let arts = &state.arts;
+    run(move || {
+        let a = lock(arts);
+        ViewData { columns: cols_vec(nf::SYNC_DEVICE_COLUMNS), rows: nf::build_sync_devices(&a) }
+    })
+}
+
+#[tauri::command]
+fn cast_devices(state: tauri::State<AppState>) -> Result<ViewData, String> {
+    let arts = &state.arts;
+    run(move || {
+        let a = lock(arts);
+        ViewData { columns: cols_vec(nf::CAST_COLUMNS), rows: nf::build_cast_devices(&a) }
+    })
+}
+
+#[tauri::command]
+fn top_domains(state: tauri::State<AppState>) -> Result<ViewData, String> {
+    let arts = &state.arts;
+    run(move || {
+        let a = lock(arts);
+        ViewData { columns: cols_vec(nf::TOP_DOMAIN_COLUMNS), rows: nf::build_top_domains(&a) }
+    })
+}
+
+#[tauri::command]
+fn darkweb(state: tauri::State<AppState>) -> Result<ViewData, String> {
+    let arts = &state.arts;
+    run(move || {
+        let a = lock(arts);
+        ViewData { columns: cols_vec(nf::DARKWEB_COLUMNS), rows: nf::build_darkweb(&a) }
     })
 }
 
@@ -1282,6 +1363,10 @@ fn export_view(
             "fxpasswords" => (cols_vec(FX_COLUMNS), lock_kw(fxres).clone(), "Mots de passe Firefox"),
             "sync" => (cols_vec(nf::SYNC_COLUMNS), nf::build_sync_accounts(&a), "Comptes sync"),
             "extensions" => (cols_vec(nf::EXT_COLUMNS), nf::build_extensions(&a), "Extensions"),
+            "syncdevices" => (cols_vec(nf::SYNC_DEVICE_COLUMNS), nf::build_sync_devices(&a), "Appareils synchronises"),
+            "cast" => (cols_vec(nf::CAST_COLUMNS), nf::build_cast_devices(&a), "Appareils Cast"),
+            "topdomains" => (cols_vec(nf::TOP_DOMAIN_COLUMNS), nf::build_top_domains(&a), "Top domaines"),
+            "darkweb" => (cols_vec(nf::DARKWEB_COLUMNS), nf::build_darkweb(&a), "Dark web"),
             "geopoints" => (cols_vec(nf::GEOPOINT_COLUMNS), nf::build_geopoints(&a), "Points geolocalises"),
             "heatmap" => (cols_vec(nf::HEATMAP_COLUMNS), nf::build_heatmap(&a, &tz), "Pattern of life"),
             _ => return Err("Vue inconnue".into()),
@@ -1316,15 +1401,19 @@ fn export_report(
     tz: String,
     noisy: bool,
     case: CaseInfo,
-    options: nf::ReportOptions,
+    mut options: nf::ReportOptions,
     identity_pick: Vec<std::collections::HashMap<String, String>>,
 ) -> Result<(), String> {
     let arts = &state.arts;
     let tag_rows = tags_to_rows(&lock_tags(&state.tags));
     let picks = picks_to_rows(identity_pick);
     let ioc_rows = lock_kw(&state.ioc_results).clone();
+    let fx_rows = lock_kw(&state.fx_results).clone();
+    let kw_hits = lock_kw(&state.kw_results).clone();
+    let kw_terms = lock_terms(&state.kw_terms).clone();
     run(move || -> Result<(), String> {
         let a = lock(arts);
+        options.extra_sections = report_extras(&a, &fx_rows, &kw_hits, &kw_terms, &options);
         let tl = nf::build_timeline(&a, &noisy_set(noisy));
         let dom = nf::build_domain_summary(&a, &noisy_set(noisy));
         let tags = if tag_rows.is_empty() {
@@ -1365,15 +1454,19 @@ fn export_report_pdf(
     tz: String,
     noisy: bool,
     case: CaseInfo,
-    options: nf::ReportOptions,
+    mut options: nf::ReportOptions,
     identity_pick: Vec<std::collections::HashMap<String, String>>,
 ) -> Result<(), String> {
     let arts = &state.arts;
     let tag_rows = tags_to_rows(&lock_tags(&state.tags));
     let picks = picks_to_rows(identity_pick);
     let ioc_rows = lock_kw(&state.ioc_results).clone();
+    let fx_rows = lock_kw(&state.fx_results).clone();
+    let kw_hits = lock_kw(&state.kw_results).clone();
+    let kw_terms = lock_terms(&state.kw_terms).clone();
     run(move || -> Result<(), String> {
         let a = lock(arts);
+        options.extra_sections = report_extras(&a, &fx_rows, &kw_hits, &kw_terms, &options);
         let tl = nf::build_timeline(&a, &noisy_set(noisy));
         let dom = nf::build_domain_summary(&a, &noisy_set(noisy));
         let tags = if tag_rows.is_empty() {
@@ -1473,6 +1566,10 @@ fn main() {
             media_thumbnails,
             results_counts,
             sync_accounts,
+            sync_devices,
+            cast_devices,
+            top_domains,
+            darkweb,
             extensions,
             geopoints,
             heatmap,

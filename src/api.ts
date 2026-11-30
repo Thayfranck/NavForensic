@@ -106,6 +106,15 @@ export interface ReportOptions {
   include_crypto: boolean;
   include_ioc: boolean;
   include_sync: boolean;
+  include_social: boolean;
+  include_cloud: boolean;
+  include_top_domains: boolean;
+  include_darkweb: boolean;
+  include_syncdevices: boolean;
+  include_cast: boolean;
+  include_medias: boolean;
+  include_passwords: boolean;
+  include_kwresults: boolean;
   include_extensions: boolean;
   include_heatmap: boolean;
   include_map: boolean;
@@ -186,6 +195,10 @@ export const api = {
   firefoxPasswords: (masterPassword: string, dir?: string | null) =>
     invoke<ViewData>("firefox_passwords", { masterPassword, dir: dir ?? null }),
   syncAccounts: () => invoke<ViewData>("sync_accounts"),
+  syncDevices: () => invoke<ViewData>("sync_devices"),
+  castDevices: () => invoke<ViewData>("cast_devices"),
+  topDomains: () => invoke<ViewData>("top_domains"),
+  darkweb: () => invoke<ViewData>("darkweb"),
   extensions: () => invoke<ViewData>("extensions"),
   geopoints: () => invoke<ViewData>("geopoints"),
   heatmap: (tz: string) => invoke<ViewData>("heatmap", { tz }),

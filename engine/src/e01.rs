@@ -1,7 +1,7 @@
 //! Extraction des artefacts de navigateurs depuis une image forensique E01.
 //!
 //! Chaîne : image EWF/E01 (`ewf`) → table de partitions (MBR/GPT) → volume
-//! NTFS (`ntfs-core`) ou ext4 (`ext4-view`), tous deux en lecture seule →
+//! NTFS (`ntfs-core`), ext4 (`ext4-view`) ou FAT12/16/32/exFAT (`fat.rs`), en lecture seule →
 //! copie des fichiers de profil des navigateurs vers un répertoire temporaire,
 //! qui sont ensuite chargés comme des sources ordinaires. Prend aussi en charge
 //! une image brute (`.dd`, `.001`, `.raw`). APFS et F2FS sont détectés mais
@@ -16,6 +16,7 @@ use ewf::EwfReader;
 use ntfs_core::fs::NtfsFs;
 use ntfs_core::source::OffsetReader;
 use ext4_view::{Ext4, Ext4Read};
+use crate::fat::{Entry as FatEntry, FatFs};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
@@ -28,30 +29,36 @@ type R<T> = Result<T, String>;
 
 /// Source de données brute : une image E01 (EWF) ou une image disque brute.
 enum Image {
-    Ewf(PathBuf),
+    /// Le lecteur est ouvert une seule fois : `EwfReader::open` analyse toute
+    /// la table des chunks, trop coûteux à refaire pour chaque secteur lu.
+    Ewf(PathBuf, Box<EwfReader>),
     Raw(PathBuf),
 }
 
 impl Image {
-    fn detect(path: &Path) -> Image {
+    fn open(path: &Path) -> R<Image> {
         let ext = path
             .extension()
             .map(|e| e.to_string_lossy().to_ascii_lowercase())
             .unwrap_or_default();
-        if ext.starts_with('e') || ext.starts_with("ex") || ext.starts_with('l') {
-            Image::Ewf(path.to_path_buf())
+        Ok(if ext.starts_with('e') || ext.starts_with('l') {
+            let r = EwfReader::open(path).map_err(|e| format!("Image E01 illisible : {e}"))?;
+            Image::Ewf(path.to_path_buf(), Box::new(r))
         } else {
             Image::Raw(path.to_path_buf())
-        }
+        })
     }
 
     /// Lit `buf.len()` octets à l'offset absolu `off` (pour le balayage des
-    /// partitions). Ouvre une instance fraîche à chaque appel : simple et sûr.
+    /// partitions).
     fn read_at(&self, off: u64, buf: &mut [u8]) -> R<()> {
         match self {
-            Image::Ewf(p) => {
-                let r = EwfReader::open(p).map_err(|e| e.to_string())?;
-                r.read_at(buf, off).map_err(|e| e.to_string())?;
+            Image::Ewf(_, r) => {
+                // `read_at` renvoie une lecture courte en fin d'image : la refuser.
+                let n = r.read_at(buf, off).map_err(|e| e.to_string())?;
+                if n < buf.len() {
+                    return Err("lecture au-delà de la fin de l'image".into());
+                }
                 Ok(())
             }
             Image::Raw(p) => {
@@ -67,9 +74,9 @@ impl Image {
 /// Lecteur Read+Seek sur une partition donnée (fenêtre dans l'image).
 fn open_window(img: &Image, base: u64, len: u64) -> R<OffsetReaderAny> {
     Ok(match img {
-        Image::Ewf(p) => {
+        Image::Ewf(p, _) => {
             let r = EwfReader::open(p).map_err(|e| e.to_string())?;
-            OffsetReaderAny::Ewf(OffsetReader::new(r, base, len).map_err(|e| e.to_string())?)
+            OffsetReaderAny::Ewf(Box::new(OffsetReader::new(r, base, len).map_err(|e| e.to_string())?))
         }
         Image::Raw(p) => {
             let f = std::fs::File::open(p).map_err(|e| e.to_string())?;
@@ -106,7 +113,7 @@ fn open_ext4(img: &Image, base: u64, len: u64) -> R<Ext4> {
 
 /// Enveloppe les deux types de fenêtres de partition derrière Read+Seek.
 enum OffsetReaderAny {
-    Ewf(OffsetReader<EwfReader>),
+    Ewf(Box<OffsetReader<EwfReader>>),
     Raw(OffsetReader<std::fs::File>),
 }
 
@@ -193,8 +200,8 @@ fn gpt_where(img: &Image, want: fn(&Image, u64) -> bool) -> Vec<(u64, u64)> {
         }
         let first = le64(&buf, e + 32);
         let last = le64(&buf, e + 40);
-        if first == 0 && last == 0 {
-            continue;
+        if (first == 0 && last == 0) || last < first {
+            continue; // entrée vide ou corrompue (évite un débordement)
         }
         let base = first * SECTOR;
         if want(img, base) {
@@ -202,6 +209,12 @@ fn gpt_where(img: &Image, want: fn(&Image, u64) -> bool) -> Vec<(u64, u64)> {
         }
     }
     out
+}
+
+/// FAT12/16/32 ou exFAT (clés USB, cartes SD).
+fn is_fat(img: &Image, base: u64) -> bool {
+    let mut b = [0u8; 512];
+    img.read_at(base, &mut b).is_ok() && crate::fat::is_fat_boot(&b)
 }
 
 fn is_ntfs(img: &Image, base: u64) -> bool {
@@ -228,6 +241,18 @@ fn is_f2fs(img: &Image, base: u64) -> bool {
 }
 
 // --- Parcours des profils --------------------------------------------------
+
+/// Nom lu dans l'image (donnée non fiable) → composant de chemin de sortie sûr :
+/// séparateurs et caractères interdits sous Windows remplacés, `.`/`..` refusés
+/// (sinon un nom forgé comme `..\\..\\x` écrirait hors du dossier d'extraction).
+fn safe_name(name: &str) -> Option<String> {
+    let s: String = name
+        .chars()
+        .map(|c| if c.is_control() || r#"/\:*?"<>|"#.contains(c) { '_' } else { c })
+        .collect();
+    let s = s.trim_end_matches(['.', ' ']);
+    (!s.is_empty()).then(|| s.to_string())
+}
 
 /// Enfants d'un répertoire : (nom, est_répertoire). Noms Win32 dédoublonnés.
 fn list_dir(fs: &NtfsFs<OffsetReaderAny>, path: &str) -> Vec<(String, bool)> {
@@ -323,13 +348,42 @@ fn grab_with_sidecars(fs: &NtfsFs<OffsetReaderAny>, src: &str, dest: &Path) -> b
     ok
 }
 
+/// Dossiers LevelDB d'un profil Chromium : appareils synchronisés et
+/// stockage de l'extension Media Router (appareils Cast). Non listés comme
+/// artefacts : lus depuis le dossier de profil reconstitué.
+fn grab_leveldb(fs: &NtfsFs<OffsetReaderAny>, profile: &str, dest: &Path) {
+    for sub in PROFILE_DIRS {
+        for (name, is_dir) in list_dir(fs, &format!("{profile}/{sub}")) {
+            if let Some(n) = safe_name(&name).filter(|_| !is_dir) {
+                grab(fs, &format!("{profile}/{sub}/{name}"), &dest.join(sub).join(n));
+            }
+        }
+    }
+    for f in PROFILE_LEGACY {
+        grab(fs, &format!("{profile}/{f}"), &dest.join(f));
+    }
+}
+
+/// Dossiers LevelDB d'un profil Chromium : appareils synchronisés (Sync Data)
+/// et stockage de l'extension Media Router (appareils Cast).
+const PROFILE_DIRS: &[&str] = &[
+    "Sync Data/LevelDB",
+    "Local Storage/leveldb",
+    "Local Extension Settings/pkedcjkdefgpdelpbcmbmeomcjbeemfm",
+    "Local Extension Settings/enhhojjnijigcajfphajepfemndkmdlo",
+];
+/// Équivalents SQLite des anciens Chrome.
+const PROFILE_LEGACY: &[&str] = &[
+    "Sync Data/SyncData.sqlite3",
+    "Local Storage/chrome-extension_pkedcjkdefgpdelpbcmbmeomcjbeemfm_0.localstorage",
+    "Local Storage/chrome-extension_enhhojjnijigcajfphajepfemndkmdlo_0.localstorage",
+];
+
 /// Extrait tous les fichiers de profil de navigateur d'un volume NTFS.
 fn extract_volume(fs: &NtfsFs<OffsetReaderAny>, out: &Path, extracted: &mut Vec<PathBuf>) {
     let users = list_dir(fs, "Users");
     for (user, is_dir) in users {
-        if !is_dir {
-            continue;
-        }
+        let Some(user_out) = safe_name(&user).filter(|_| is_dir) else { continue };
         let la = format!("Users/{user}/AppData/Local");
         let ra = format!("Users/{user}/AppData/Roaming");
 
@@ -344,16 +398,18 @@ fn extract_volume(fs: &NtfsFs<OffsetReaderAny>, out: &Path, extracted: &mut Vec<
                 if !(low == "default" || low.starts_with("profile") || low == "guest profile") {
                     continue;
                 }
+                let Some(prof_out) = safe_name(&profile) else { continue };
                 for f in CHROMIUM_FILES {
                     let src = format!("{udata}/{profile}/{f}");
-                    let dest = out.join(&user).join(product).join(&profile).join(f);
+                    let dest = out.join(&user_out).join(product).join(&prof_out).join(f);
                     if grab_with_sidecars(fs, &src, &dest) {
                         extracted.push(dest);
                     }
                 }
+                grab_leveldb(fs, &format!("{udata}/{profile}"), &out.join(&user_out).join(product).join(&prof_out));
                 // Cookies récents (sous Network/).
                 let src = format!("{udata}/{profile}/Network/Cookies");
-                let dest = out.join(&user).join(product).join(&profile).join("Cookies-Network");
+                let dest = out.join(&user_out).join(product).join(&prof_out).join("Cookies-Network");
                 if grab(fs, &src, &dest) {
                     extracted.push(dest);
                 }
@@ -362,7 +418,7 @@ fn extract_volume(fs: &NtfsFs<OffsetReaderAny>, out: &Path, extracted: &mut Vec<
 
         // Internet Explorer / Edge Legacy.
         let src = format!("{la}/Microsoft/Windows/WebCache/WebCacheV01.dat");
-        let dest = out.join(&user).join("IE_Edge").join("WebCacheV01.dat");
+        let dest = out.join(&user_out).join("IE_Edge").join("WebCacheV01.dat");
         if grab(fs, &src, &dest) {
             extracted.push(dest);
         }
@@ -373,13 +429,14 @@ fn extract_volume(fs: &NtfsFs<OffsetReaderAny>, out: &Path, extracted: &mut Vec<
             let vdir = variant.replace(' ', "_");
             for f in CHROMIUM_FILES {
                 let src = format!("{base}/{f}");
-                let dest = out.join(&user).join(&vdir).join(f);
+                let dest = out.join(&user_out).join(&vdir).join(f);
                 if grab_with_sidecars(fs, &src, &dest) {
                     extracted.push(dest);
                 }
             }
+            grab_leveldb(fs, &base, &out.join(&user_out).join(&vdir));
             let src = format!("{base}/Network/Cookies");
-            let dest = out.join(&user).join(&vdir).join("Cookies-Network");
+            let dest = out.join(&user_out).join(&vdir).join("Cookies-Network");
             if grab(fs, &src, &dest) {
                 extracted.push(dest);
             }
@@ -388,17 +445,100 @@ fn extract_volume(fs: &NtfsFs<OffsetReaderAny>, out: &Path, extracted: &mut Vec<
         // Firefox.
         let ff = format!("{ra}/Mozilla/Firefox/Profiles");
         for (profile, pdir) in list_dir(fs, &ff) {
-            if !pdir {
-                continue;
-            }
+            let Some(prof_out) = safe_name(&profile).filter(|_| pdir) else { continue };
             for f in FIREFOX_FILES {
                 let src = format!("{ff}/{profile}/{f}");
-                let dest = out.join(&user).join("Firefox").join(&profile).join(f);
+                let dest = out.join(&user_out).join("Firefox").join(&prof_out).join(f);
                 if grab_with_sidecars(fs, &src, &dest) {
                     extracted.push(dest);
                 }
             }
         }
+    }
+}
+
+// --- Volumes FAT / exFAT (supports amovibles) -----------------------------
+
+/// Parcours récursif : tout dossier contenant un fichier de profil connu
+/// (History, places.sqlite, WebCacheV01.dat) est extrait. Couvre l'arborescence
+/// Windows comme les navigateurs portables sur clé USB.
+fn extract_fat<T: Read + Seek>(
+    fs: &mut FatFs<T>,
+    entries: Vec<FatEntry>,
+    rel: &Path,
+    out: &Path,
+    extracted: &mut Vec<PathBuf>,
+    depth: u32,
+    seen: &mut std::collections::HashSet<u32>,
+) {
+    let find = |name: &str| entries.iter().find(|e| e.name.eq_ignore_ascii_case(name)).cloned();
+    let dest_dir = out.join("fat").join(rel);
+    let copy = |fs: &mut FatFs<T>, e: &FatEntry, dest: PathBuf| -> bool {
+        match fs.read(e, MAX_FILE as u64) {
+            Ok(d) if !d.is_empty() => {
+                let _ = std::fs::create_dir_all(dest.parent().unwrap());
+                std::fs::write(dest, d).is_ok()
+            }
+            _ => false,
+        }
+    };
+    if ["History", "places.sqlite", "WebCacheV01.dat"].iter().any(|m| find(m).is_some()) {
+        for f in CHROMIUM_FILES.iter().chain(FIREFOX_FILES).chain(&["WebCacheV01.dat"]) {
+            let Some(e) = find(f).filter(|e| !e.is_dir) else { continue };
+            let dest = dest_dir.join(f);
+            if copy(fs, &e, dest.clone()) {
+                extracted.push(dest);
+                for sfx in ["-wal", "-shm"] {
+                    if let Some(s) = find(&format!("{f}{sfx}")) {
+                        copy(fs, &s, dest_dir.join(format!("{f}{sfx}")));
+                    }
+                }
+            }
+        }
+        // Sync Data / Local Storage / Local Extension Settings (+ formats anciens).
+        for sub in PROFILE_DIRS.iter().chain(PROFILE_LEGACY) {
+            let parts: Vec<&str> = sub.split('/').collect();
+            let mut cur = entries.clone();
+            let mut target: Option<FatEntry> = None;
+            for (i, part) in parts.iter().enumerate() {
+                let Some(e) = cur.iter().find(|e| e.name.eq_ignore_ascii_case(part)).cloned() else { break };
+                if i + 1 == parts.len() {
+                    target = Some(e);
+                } else if e.is_dir {
+                    cur = fs.list(&e).unwrap_or_default();
+                } else {
+                    break;
+                }
+            }
+            let Some(t) = target else { continue };
+            if t.is_dir {
+                for f in fs.list(&t).unwrap_or_default().iter().filter(|e| !e.is_dir) {
+                    if let Some(n) = safe_name(&f.name) {
+                        copy(fs, f, dest_dir.join(sub).join(n));
+                    }
+                }
+            } else {
+                copy(fs, &t, dest_dir.join(sub));
+            }
+        }
+        if let Some(net) = find("Network").filter(|e| e.is_dir) {
+            let sub = fs.list(&net).unwrap_or_default();
+            if let Some(c) = sub.iter().find(|e| e.name.eq_ignore_ascii_case("Cookies")) {
+                let dest = dest_dir.join("Cookies-Network");
+                if copy(fs, c, dest.clone()) {
+                    extracted.push(dest);
+                }
+            }
+        }
+    }
+    if depth >= 24 {
+        return; // garde-fou : arborescence trop profonde
+    }
+    for d in entries.iter().filter(|e| e.is_dir) {
+        // Dossier déjà visité (même 1er cluster) : boucle dans un volume corrompu.
+        let Some(name) = safe_name(&d.name).filter(|_| seen.insert(d.first)) else { continue };
+        let sub = fs.list(d).unwrap_or_default();
+        extract_fat(fs, sub, &rel.join(name), out, extracted, depth + 1, seen);
     }
 }
 
@@ -466,6 +606,20 @@ fn extract_android(ext: &Ext4, out: &Path, extracted: &mut Vec<PathBuf>) {
                 extracted.push(dest);
             }
             if extracted.len() > before {
+                for sub in PROFILE_DIRS {
+                    let Ok(entries) = ext.read_dir(format!("{base}/{sub}").as_str()) else { continue };
+                    for entry in entries.flatten() {
+                        let Ok(name) = entry.file_name().as_str().map(str::to_string) else { continue };
+                        if let Some(n) = safe_name(&name).filter(|n| n != "." && n != "..") {
+                            grab_ext4(ext, &format!("{base}/{sub}/{name}"), &dir.join(sub).join(n));
+                        }
+                    }
+                }
+                for f in PROFILE_LEGACY {
+                    grab_ext4(ext, &format!("{base}/{f}"), &dir.join(f));
+                }
+            }
+            if extracted.len() > before {
                 break;
             }
         }
@@ -482,8 +636,9 @@ fn extract_android(ext: &Ext4, out: &Path, extracted: &mut Vec<PathBuf>) {
                     Ok(n) if n != "." && n != ".." => n.to_string(),
                     _ => continue,
                 };
+                let Some(name_out) = safe_name(&name) else { continue };
                 for f in FIREFOX_FILES {
-                    let dest = out.join("android").join(pkg).join(&name).join(f);
+                    let dest = out.join("android").join(pkg).join(&name_out).join(f);
                     if grab_ext4_with_sidecars(ext, &format!("{ff}/{name}/{f}"), &dest) {
                         extracted.push(dest);
                     }
@@ -499,15 +654,16 @@ fn extract_android(ext: &Ext4, out: &Path, extracted: &mut Vec<PathBuf>) {
 /// Extrait les fichiers de profil de navigateur d'une image E01 (ou brute)
 /// vers `out_dir`. Renvoie les chemins extraits.
 ///
-/// Volumes lus : NTFS (Windows) et ext4 (Android). APFS (iOS, macOS) et F2FS
+/// Volumes lus : NTFS (Windows), ext4 (Android) et FAT/exFAT (supports amovibles). APFS (iOS, macOS) et F2FS
 /// (Android récent) sont détectés mais non lus : un message explicite est
 /// renvoyé lorsque rien n'a pu être extrait.
 pub fn extract_browser_files(image_path: &str, out_dir: &Path) -> R<Vec<PathBuf>> {
-    let img = Image::detect(Path::new(image_path));
+    let img = Image::open(Path::new(image_path))?;
     let ntfs = partitions_where(&img, is_ntfs);
     let ext = partitions_where(&img, is_ext4);
     let apfs = partitions_where(&img, is_apfs);
     let f2fs = partitions_where(&img, is_f2fs);
+    let fat = partitions_where(&img, is_fat);
     let mut extracted = Vec::new();
     for (base, len) in ntfs.iter().copied() {
         // Longueur inconnue (image de partition) -> fenêtre très large.
@@ -522,7 +678,15 @@ pub fn extract_browser_files(image_path: &str, out_dir: &Path) -> R<Vec<PathBuf>
             extract_android(&fs, out_dir, &mut extracted);
         }
     }
-    if extracted.is_empty() && ntfs.is_empty() {
+    for (i, (base, len)) in fat.iter().copied().enumerate() {
+        let len = if len == 0 { u64::MAX / 2 } else { len };
+        let Ok(reader) = open_window(&img, base, len) else { continue };
+        let Ok(mut fs) = FatFs::open(reader) else { continue };
+        let root = fs.root().unwrap_or_default();
+        let mut seen = std::collections::HashSet::new();
+        extract_fat(&mut fs, root, Path::new(&format!("vol{i}")), out_dir, &mut extracted, 0, &mut seen);
+    }
+    if extracted.is_empty() && ntfs.is_empty() && fat.is_empty() {
         if !apfs.is_empty() {
             return Err(
                 "Volume APFS détecté (iOS ou macOS) : sa lecture n'est pas prise en charge, \
@@ -538,7 +702,7 @@ pub fn extract_browser_files(image_path: &str, out_dir: &Path) -> R<Vec<PathBuf>
             );
         }
         if ext.is_empty() {
-            return Err("Aucun volume NTFS ou ext4 reconnu dans l'image.".into());
+            return Err("Aucun volume NTFS, ext4, FAT ou exFAT reconnu dans l'image.".into());
         }
     }
     Ok(extracted)
@@ -574,4 +738,19 @@ pub fn load_e01(image_path: &str) -> R<Vec<Artifact>> {
         }
     }
     Ok(arts)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::safe_name;
+
+    #[test]
+    fn safe_name_neutralise_la_traversee() {
+        assert_eq!(safe_name("Default").as_deref(), Some("Default"));
+        assert_eq!(safe_name("..\\..\\evil").as_deref(), Some(".._.._evil"));
+        assert_eq!(safe_name("a/b:c").as_deref(), Some("a_b_c"));
+        assert_eq!(safe_name(".."), None);
+        assert_eq!(safe_name(". . "), None);
+        assert_eq!(safe_name(""), None);
+    }
 }
