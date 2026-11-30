@@ -270,10 +270,14 @@ fn new_spec(scelle: String, kind: &str, paths: Vec<String>) -> SourceSpec {
     SourceSpec { scelle, kind: kind.into(), paths, deep: false, added_ms: now_ms() }
 }
 
-/// Nom de scellé par défaut : premier fichier (« +n » s'il y en a d'autres).
-fn default_scelle(paths: &[String]) -> String {
-    let first = paths.first().map(|p| file_name_of(p)).unwrap_or_default();
-    if paths.len() > 1 { format!("{first} +{}", paths.len() - 1) } else { first }
+/// Préfixe d'évidence : un scellé vide (commandes historiques) laisse les libellés v2.12 intacts.
+fn evidence_prefix(scelle: &str) -> Option<&str> {
+    if scelle.is_empty() { None } else { Some(scelle) }
+}
+
+/// `add_source` inscrit toujours (déclaration explicite) ; les commandes historiques seulement si quelque chose a été ajouté.
+fn should_register(always: bool, added: usize) -> bool {
+    always || added > 0
 }
 
 fn unique_tmp(tag: &str, i: usize) -> Result<std::path::PathBuf, String> {
@@ -297,12 +301,16 @@ fn main_files(files: Vec<std::path::PathBuf>) -> Vec<String> {
 
 /// Charge une source (sans l'enregistrer). Chaque chemin est traité à part :
 /// une image ou un dossier en échec n'empêche pas les suivants.
-fn add_source_impl(arts: &Arts, spec: &SourceSpec, emit: &dyn Fn(&str, u32, u32)) -> LoadSummary {
-    let scelle = spec.scelle.as_str();
+fn add_source_impl(arts: &Arts, spec: &SourceSpec, emit: &dyn Fn(&str, u32, u32)) -> (LoadSummary, usize) {
+    let scelle = evidence_prefix(&spec.scelle);
+    let deep_label = |name: &str| match scelle {
+        Some(s) => format!("{s} / {name}"),
+        None => name.to_string(),
+    };
     let mut new: Vec<Artifact> = Vec::new();
     let mut sum = LoadSummary { loaded: 0, errors: vec![] };
     let load = |new: &mut Vec<Artifact>, files: Vec<String>, s: &mut LoadSummary| {
-        let r = load_into_with(new, files, Some(scelle), &|i, n, f| {
+        let r = load_into_with(new, files, scelle, &|i, n, f| {
             emit(&format!("Analyse {i}/{n} : {f}"), i as u32, n as u32)
         });
         s.loaded += r.loaded;
@@ -317,35 +325,40 @@ fn add_source_impl(arts: &Arts, spec: &SourceSpec, emit: &dyn Fn(&str, u32, u32)
                 if art.categories.is_empty() {
                     sum.errors.push("Aucune URL extraite".into());
                 } else {
-                    art.evidence = format!("{scelle} / {}", art.evidence);
+                    if let Some(s) = scelle {
+                        art.evidence = format!("{s} / {}", art.evidence);
+                    }
                     new.push(art);
                     sum.loaded += 1;
                 }
             }
             "e01" => {
                 emit(&format!("Image {}/{n} : {name}", i + 1), 0, 0);
-                let res = (|| -> Result<(Vec<String>, Option<Artifact>), String> {
-                    let tmp = unique_tmp("e01", i)?;
-                    let files = nf::e01::extract_browser_files_with(p, &tmp, &|m| emit(m, 0, 0))?;
-                    let mut paths = main_files(files);
-                    let mut deep_art = None;
-                    if spec.deep {
-                        let out = unique_tmp("deep", i)?;
-                        let scan = nf::deepscan::deep_scan_image(p, &out, &|m| {
-                            emit(&format!("Analyse approfondie — {m}"), 0, 0)
-                        })?;
-                        paths.extend(main_files(scan.extracted.clone()));
-                        deep_art = Some(nf::deepscan::deep_scan_artifact(&scan, &format!("{scelle} / {name}"), p));
+                let tmp = unique_tmp("e01", i);
+                let files = tmp.and_then(|t| nf::e01::extract_browser_files_with(p, &t, &|m| emit(m, 0, 0)));
+                let mut paths = match files {
+                    Ok(f) => main_files(f),
+                    Err(e) => {
+                        sum.errors.push(format!("{name} : {e}"));
+                        continue;
                     }
-                    Ok((paths, deep_art))
-                })();
-                match res {
-                    Ok((paths, deep_art)) => {
-                        load(&mut new, paths, &mut sum);
-                        new.extend(deep_art);
+                };
+                let mut deep_art = None;
+                if spec.deep {
+                    // une erreur d'analyse approfondie ne perd pas les bases déjà extraites
+                    let scan = unique_tmp("deep", i).and_then(|out| {
+                        nf::deepscan::deep_scan_image(p, &out, &|m| emit(&format!("Analyse approfondie — {m}"), 0, 0))
+                    });
+                    match scan {
+                        Ok(scan) => {
+                            paths.extend(main_files(scan.extracted.clone()));
+                            deep_art = Some(nf::deepscan::deep_scan_artifact(&scan, &deep_label(&name), p));
+                        }
+                        Err(e) => sum.errors.push(format!("{name} : {e}")),
                     }
-                    Err(e) => sum.errors.push(format!("{name} : {e}")),
                 }
+                load(&mut new, paths, &mut sum);
+                new.extend(deep_art);
             }
             "dossier" => {
                 emit(&format!("Dossier {}/{n} : {name}", i + 1), 0, 0);
@@ -358,7 +371,7 @@ fn add_source_impl(arts: &Arts, spec: &SourceSpec, emit: &dyn Fn(&str, u32, u32)
                                 emit(&format!("Analyse approfondie — {m}"), 0, 0)
                             });
                             files.extend(main_files(scan.extracted.clone()));
-                            deep_art = Some(nf::deepscan::deep_scan_artifact(&scan, &format!("{scelle} / {name}"), p));
+                            deep_art = Some(nf::deepscan::deep_scan_artifact(&scan, &deep_label(&name), p));
                         }
                         Err(e) => sum.errors.push(format!("{name} : {e}")),
                     }
@@ -370,14 +383,15 @@ fn add_source_impl(arts: &Arts, spec: &SourceSpec, emit: &dyn Fn(&str, u32, u32)
             _ => load(&mut new, vec![p.clone()], &mut sum),
         }
     }
+    let added = new.len();
     lock(arts).extend(new);
-    sum
+    (sum, added)
 }
 
 /// Charge puis enregistre la source dans le registre du cas.
-fn add_and_register(state: &AppState, spec: SourceSpec, emit: &dyn Fn(&str, u32, u32)) -> LoadSummary {
-    let sum = add_source_impl(&state.arts, &spec, emit);
-    if sum.loaded > 0 {
+fn add_and_register(state: &AppState, spec: SourceSpec, always: bool, emit: &dyn Fn(&str, u32, u32)) -> LoadSummary {
+    let (sum, added) = add_source_impl(&state.arts, &spec, emit);
+    if should_register(always, added) {
         lock_sources(&state.sources).push(spec);
     }
     sum
@@ -391,26 +405,29 @@ fn lock_sources(m: &Mutex<Vec<SourceSpec>>) -> MutexGuard<'_, Vec<SourceSpec>> {
 fn add_paths(state: tauri::State<AppState>, paths: Vec<String>) -> Result<LoadSummary, String> {
     let st = state.inner();
     run(move || {
-        let spec = new_spec(default_scelle(&paths), "fichiers", paths);
-        add_and_register(st, spec, &|_, _, _| {})
+        let spec = new_spec(String::new(), "fichiers", paths);
+        add_and_register(st, spec, false, &|_, _, _| {})
     })
 }
 
 // Asynchrone : une commande synchrone tourne sur le thread principal et gele la WebView.
 #[tauri::command]
 async fn load_e01(app: tauri::AppHandle, path: String) -> Result<LoadSummary, String> {
-    let spec = new_spec(file_name_of(&path), "e01", vec![path]);
-    add_source(app, spec).await
+    add_source_inner(app, new_spec(String::new(), "e01", vec![path]), false).await
 }
 
 /// Ajoute une source nommée (scellé) : plusieurs images E01, analyse approfondie optionnelle.
 #[tauri::command]
 async fn add_source(app: tauri::AppHandle, spec: SourceSpec) -> Result<LoadSummary, String> {
+    add_source_inner(app, spec, true).await
+}
+
+async fn add_source_inner(app: tauri::AppHandle, spec: SourceSpec, always: bool) -> Result<LoadSummary, String> {
     tauri::async_runtime::spawn_blocking(move || {
         run(move || {
             let emit = emitter(&app);
             let state = tauri::Manager::state::<AppState>(&app);
-            add_and_register(state.inner(), spec, &emit)
+            add_and_register(state.inner(), spec, always, &emit)
         })
     })
     .await
@@ -426,8 +443,8 @@ fn list_sources(state: tauri::State<AppState>) -> Result<Vec<SourceSpec>, String
 fn add_folder(state: tauri::State<AppState>, folder: String) -> Result<LoadSummary, String> {
     let st = state.inner();
     run(move || {
-        let spec = new_spec(file_name_of(&folder), "dossier", vec![folder]);
-        add_and_register(st, spec, &|_, _, _| {})
+        let spec = new_spec(String::new(), "dossier", vec![folder]);
+        add_and_register(st, spec, false, &|_, _, _| {})
     })
 }
 
@@ -435,8 +452,8 @@ fn add_folder(state: tauri::State<AppState>, folder: String) -> Result<LoadSumma
 fn add_cache(state: tauri::State<AppState>, folder: String) -> Result<LoadSummary, String> {
     let st = state.inner();
     run(move || {
-        let spec = new_spec(file_name_of(&folder), "cache", vec![folder]);
-        add_and_register(st, spec, &|_, _, _| {})
+        let spec = new_spec(String::new(), "cache", vec![folder]);
+        add_and_register(st, spec, false, &|_, _, _| {})
     })
 }
 
@@ -493,15 +510,19 @@ async fn open_case(app: tauri::AppHandle, path: String) -> Result<OpenedCase, St
                 if present.is_empty() {
                     continue;
                 }
-                let s = add_source_impl(&st.arts, &SourceSpec { paths: present, ..spec.clone() }, &emit);
+                let (s, _) = add_source_impl(&st.arts, &SourceSpec { paths: present, ..spec.clone() }, &emit);
                 summary.loaded += s.loaded;
                 summary.errors.extend(s.errors);
             }
             // le registre garde toutes les sources, même celles sautées
             *lock_sources(&st.sources) = file.sources.clone();
-            let tags: Vec<TagEntry> = serde_json::from_value(file.tags.clone()).unwrap_or_default();
+            let (tags, tag_err): (Vec<TagEntry>, _) = match serde_json::from_value(file.tags.clone()) {
+                Ok(t) => (t, None),
+                Err(e) => (vec![], Some(format!("Balises illisibles dans le cas : {e}"))),
+            };
             *lock_tags(&st.tags) = tags;
-            let warnings = nf::case::compare_hashes(&file.hashes, &lock(&st.arts), &missing);
+            let mut warnings = nf::case::compare_hashes(&file.hashes, &lock(&st.arts), &missing);
+            warnings.extend(tag_err);
             Ok(OpenedCase { case: file.case, summary, warnings })
         })?
     })
@@ -1392,7 +1413,7 @@ fn autodetect(state: tauri::State<AppState>) -> Result<LoadSummary, String> {
                 ],
             };
         }
-        add_and_register(st, new_spec("Poste local".into(), "auto", paths), &|_, _, _| {})
+        add_and_register(st, new_spec(String::new(), "auto", paths), false, &|_, _, _| {})
     })
 }
 
@@ -1825,4 +1846,22 @@ fn main() {
         ])
         .run(tauri::generate_context!())
         .expect("erreur au lancement de NavForensics");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn prefixe_vide_pour_commandes_historiques() {
+        assert_eq!(evidence_prefix(""), None);
+        assert_eq!(evidence_prefix("S1"), Some("S1"));
+    }
+
+    #[test]
+    fn inscription_au_registre() {
+        assert!(should_register(true, 0));
+        assert!(!should_register(false, 0));
+        assert!(should_register(false, 1));
+    }
 }
