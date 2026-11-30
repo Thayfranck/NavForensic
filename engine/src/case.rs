@@ -91,7 +91,7 @@ mod tests {
         hashes.insert("S1/a".to_string(), "h1".to_string());
         let f = CaseFile {
             format: 1,
-            app_version: "2.12.0".into(),
+            app_version: "2.13.0".into(),
             case: CaseInfo::default(),
             sources: vec![SourceSpec { scelle: "S1".into(), kind: "e01".into(), paths: vec!["D:/i.E01".into()], deep: true, added_ms: 5 }],
             tags: serde_json::json!([]),
