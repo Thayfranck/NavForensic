@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { open, save, message, ask } from "@tauri-apps/plugin-dialog";
+import { listen } from "@tauri-apps/api/event";
 import {
   api,
   cellSortKey,
@@ -13,6 +14,7 @@ import {
   type Overview,
   type ReportOptions,
   type Row,
+  type SourceSpec,
   type SubItem,
   type TagEntry,
 } from "./api";
@@ -454,6 +456,7 @@ const BROWSER_PRESETS = [
   "Vivaldi",
   "Chromium",
   "Firefox",
+  "Tor Browser",
   "Safari",
   "Internet Explorer / Edge Legacy",
 ];
@@ -582,6 +585,11 @@ const HELP_LOCATIONS: { b: string; win: string; other: string }[] = [
     b: "Firefox",
     win: "%APPDATA%\\Mozilla\\Firefox\\Profiles\\<id>.default-release",
     other: "macOS : ~/Library/Application Support/Firefox/Profiles · Linux : ~/.mozilla/firefox",
+  },
+  {
+    b: "Tor Browser",
+    win: "<installation>\\Tor Browser\\Browser\\TorBrowser\\Data\\Browser\\profile.default (+ Data\\Tor\\state, torrc)",
+    other: "Linux : tor-browser/Browser/TorBrowser/Data/… · macOS : ~/Library/Application Support/TorBrowser-Data",
   },
   {
     b: "Safari",
@@ -1041,6 +1049,13 @@ export function App() {
   const [showHelp, setShowHelp] = useState<boolean>(false);
   const [helpTab, setHelpTab] = useState<"guide" | "sqlite">("guide");
   const [showSources, setShowSources] = useState<boolean>(false);
+  const [sources, setSources] = useState<SourceSpec[]>([]);
+  const [addSrc, setAddSrc] = useState<{
+    kind: "fichiers" | "dossier" | "e01" | "cache";
+    paths: string[];
+    scelle: string;
+    deep: boolean;
+  } | null>(null);
   const [browserDraft, setBrowserDraft] = useState<Record<number, string>>({});
   const [appVersion, setAppVersion] = useState<string>("");
   const [caseInfo, setCaseInfo] = useState<CaseInfo>({
@@ -1286,6 +1301,34 @@ export function App() {
     loadView();
   }, [loadView]);
 
+  type Progress = { title: string; message: string; done: number; total: number; start: number };
+  const [progress, setProgress] = useState<Progress | null>(null);
+  const [tick, setTick] = useState(0);
+  useEffect(() => {
+    if (!progress) return;
+    const id = setInterval(() => setTick((t) => t + 1), 1000);
+    return () => clearInterval(id);
+  }, [progress !== null]);
+  // Modale de progression : se ferme (finally) avant tout resume ou message d'erreur.
+  // Les raccourcis clavier restent actifs sous la modale : un seul chargement à la fois.
+  const busy = useRef(false);
+  async function withProgress<T>(title: string, job: () => Promise<T>): Promise<T> {
+    if (busy.current) throw new Error("Un chargement est déjà en cours.");
+    busy.current = true;
+    setProgress({ title, message: "", done: 0, total: 0, start: Date.now() });
+    let un: (() => void) | undefined;
+    try {
+      un = await listen<{ message: string; done: number; total: number }>("load-progress", (ev) =>
+        setProgress((p) => (p ? { ...p, ...ev.payload } : p)),
+      );
+      return await job();
+    } finally {
+      un?.();
+      setProgress(null);
+      busy.current = false;
+    }
+  }
+
   // pre-remplit le marqueur/la note a l'ouverture du detail d'une ligne
   useEffect(() => {
     if (detail && view) {
@@ -1333,7 +1376,8 @@ export function App() {
       });
       if (!picked) return;
       const path = Array.isArray(picked) ? picked[0] : picked;
-      await summary(await api.loadE01(path));
+      const res = await withProgress("Chargement de l'image…", () => api.loadE01(path));
+      await summary(res);
       await refreshOverview();
     } catch (e) {
       await reportError(e);
@@ -1447,6 +1491,78 @@ export function App() {
       await reportError(e);
     }
   };
+  const baseName = (p: string) => p.split(/[\\/]/).filter(Boolean).pop() ?? p;
+  const pickSource = async () => {
+    if (!addSrc) return;
+    try {
+      const k = addSrc.kind;
+      const picked = await open({
+        multiple: k === "fichiers" || k === "e01",
+        directory: k === "dossier" || k === "cache",
+        title: "Choisir la source",
+      });
+      if (!picked) return;
+      const paths = Array.isArray(picked) ? picked : [picked];
+      setAddSrc({ ...addSrc, paths, scelle: addSrc.scelle || baseName(paths[0]) });
+    } catch (e) {
+      await reportError(e);
+    }
+  };
+  const submitSource = async () => {
+    if (!addSrc) return;
+    const scelle = addSrc.scelle.trim();
+    const spec: SourceSpec = {
+      scelle,
+      kind: addSrc.kind,
+      paths: addSrc.paths,
+      deep: (addSrc.kind === "e01" || addSrc.kind === "dossier") && addSrc.deep,
+      added_ms: Date.now(),
+    };
+    setAddSrc(null);
+    try {
+      await summary(await withProgress(`Ajout de la source « ${scelle} »…`, () => api.addSource(spec)));
+      await refreshOverview();
+      setSources(await api.listSources());
+    } catch (e) {
+      await reportError(e);
+    }
+  };
+  const saveCaseFile = async () => {
+    try {
+      const path = await save({
+        title: "Enregistrer le cas",
+        defaultPath: "cas.nfcase",
+        filters: [{ name: "Cas NavForensics", extensions: ["nfcase"] }],
+      });
+      if (!path) return;
+      await api.saveCase(path, caseInfo);
+    } catch (e) {
+      await reportError(e);
+    }
+  };
+  const openCaseFile = async () => {
+    try {
+      const path = await open({
+        multiple: false,
+        title: "Ouvrir un cas",
+        filters: [{ name: "Cas NavForensics", extensions: ["nfcase"] }],
+      });
+      if (!path || Array.isArray(path)) return;
+      const r = await withProgress("Ouverture du cas…", () => api.openCase(path));
+      setCaseInfo(r.case);
+      setSel(null);
+      setView(null);
+      await summary(r.summary);
+      if (r.warnings.length)
+        await message(r.warnings.join("\n"), { title: "NavForensics", kind: "warning" });
+      await refreshOverview();
+      await refreshTags();
+      setSources(await api.listSources());
+    } catch (e) {
+      await reportError(e);
+    }
+  };
+
   const clearAll = async () => {
     try {
       const ok = await ask("Vider tous les éléments chargés ?", {
@@ -2071,6 +2187,9 @@ export function App() {
   return (
     <div className="app">
       <div className="toolbar">
+        <button className="btn" onClick={() => setAddSrc({ kind: "e01", paths: [], scelle: "", deep: true })}>＋ Source</button>
+        <button className="btn" onClick={saveCaseFile}>💾 Enregistrer le cas</button>
+        <button className="btn" onClick={openCaseFile}>📂 Ouvrir un cas</button>
         <button className="btn" onClick={addFiles}>➕ Fichiers</button>
         <button className="btn" onClick={addFolder}>📁 Dossier</button>
         <button className="btn" onClick={loadE01} title="Extraire les artefacts des navigateurs depuis une image E01 / brute (NTFS, ext4, FAT/exFAT)">💽 Image E01</button>
@@ -2129,7 +2248,7 @@ export function App() {
         </div>
         <button className="btn" onClick={() => setShowKw(true)}>🔑 Mots-clés</button>
         <button className="btn" onClick={loadIoc} title="Charger une liste de surveillance (IOC) et rechercher les correspondances">🎯 IOC</button>
-        <button className="btn" onClick={() => setShowSources(true)} title="Forcer/corriger le navigateur d'un scellé">🗂 Sources</button>
+        <button className="btn" onClick={() => { setShowSources(true); api.listSources().then(setSources).catch(() => {}); }} title="Forcer/corriger le navigateur d'un scellé">🗂 Sources</button>
         <button className="btn" onClick={() => setShowCase(true)}>Dossier…</button>
         <div className="sep" />
         <button className="btn" onClick={saveTagsFile} title="Enregistrer les marquages (JSON)">💾 Marquages</button>
@@ -2867,6 +2986,30 @@ export function App() {
         </div>
       )}
 
+      {progress && (() => {
+        const sec = Math.max(0, Math.floor((Date.now() - progress.start) / 1000));
+        const mm = String(Math.floor(sec / 60)).padStart(2, "0");
+        const ss = String(sec % 60).padStart(2, "0");
+        return (
+          <div className="overlay busy" role="dialog" aria-live="polite" data-tick={tick}>
+            <div className="modal busy-modal">
+              <h3>{progress.title}</h3>
+              <div className="spinner" />
+              <div className="busy-msg">{progress.message}</div>
+              {progress.total > 0 ? (
+                <progress value={progress.done} max={progress.total} />
+              ) : (
+                <progress />
+              )}
+              <div className="k">Temps écoulé : {mm}:{ss}</div>
+              <div className="k">
+                Une grosse image peut prendre plusieurs minutes ; le compteur prouve que le traitement continue.
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
       {showCase && (
         <div className="overlay" onClick={() => setShowCase(false)}>
           <div className="modal" onClick={(e) => e.stopPropagation()}>
@@ -3051,12 +3194,94 @@ export function App() {
                 <button className="btn" onClick={() => applyBrowser(ai)}>Appliquer</button>
               </div>
             ))}
+            <h3>Sources du cas</h3>
+            {sources.length === 0 ? (
+              <div className="navhdr">Aucune source déclarée.</div>
+            ) : (
+              <table className="srctable">
+                <thead>
+                  <tr><th>Scellé</th><th>Type</th><th>Éléments</th><th>Ajouté le</th><th>Approfondie</th></tr>
+                </thead>
+                <tbody>
+                  {sources.map((x, i) => (
+                    <tr key={i}>
+                      <td>{x.scelle || "(sans nom)"}</td>
+                      <td>{x.kind}</td>
+                      <td title={x.paths.join("\n")}>{x.paths.length}</td>
+                      <td>{fmtCell({ t: "time", v: x.added_ms }, tz)}</td>
+                      <td>{x.deep ? "Oui" : "Non"}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+            <button className="btn" onClick={() => setAddSrc({ kind: "e01", paths: [], scelle: "", deep: true })}>＋ Source</button>
             <datalist id="browserlist">
               {BROWSER_PRESETS.map((b) => (
                 <option key={b} value={b} />
               ))}
             </datalist>
             <button className="btn" onClick={() => setShowSources(false)}>Fermer</button>
+          </div>
+        </div>
+      )}
+
+      {addSrc && (
+        <div className="overlay" onClick={() => setAddSrc(null)}>
+          <div className="modal" onClick={(e) => e.stopPropagation()}>
+            <h3>Ajouter une source</h3>
+            <div className="row">
+              <label>Type</label>
+              <select
+                value={addSrc.kind}
+                onChange={(e) =>
+                  setAddSrc({ ...addSrc, kind: e.target.value as typeof addSrc.kind, paths: [] })
+                }
+              >
+                <option value="fichiers">Fichiers</option>
+                <option value="dossier">Dossier</option>
+                <option value="e01">Image(s) E01</option>
+                <option value="cache">Cache</option>
+              </select>
+            </div>
+            <div className="row">
+              <label>Source</label>
+              <button className="btn" onClick={pickSource}>Choisir…</button>
+              <span className="mono">
+                {addSrc.paths.length === 0
+                  ? "—"
+                  : addSrc.paths.length === 1
+                    ? addSrc.paths[0]
+                    : `${addSrc.paths.length} éléments`}
+              </span>
+            </div>
+            <div className="row">
+              <label>Nom du scellé</label>
+              <input
+                value={addSrc.scelle}
+                onChange={(e) => setAddSrc({ ...addSrc, scelle: e.target.value })}
+              />
+            </div>
+            {(addSrc.kind === "e01" || addSrc.kind === "dossier") && (
+              <div className="row">
+                <label className="chk">
+                  <input
+                    type="checkbox"
+                    checked={addSrc.deep}
+                    onChange={(e) => setAddSrc({ ...addSrc, deep: e.target.checked })}
+                  />{" "}
+                  Analyse approfondie (Tor dissimulé, liens .onion dans tous les fichiers — peut être long)
+                </label>
+              </div>
+            )}
+            <button
+              className="btn"
+              disabled={addSrc.paths.length === 0 || !addSrc.scelle.trim()}
+              onClick={submitSource}
+            >
+              Ajouter
+            </button>{" "}
+            <button className="btn" onClick={() => setAddSrc(null)}>Annuler</button>
           </div>
         </div>
       )}

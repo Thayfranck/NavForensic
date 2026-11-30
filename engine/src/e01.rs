@@ -11,6 +11,7 @@
 //! l'arborescence des profils (Users/AppData/…) est parcourue de façon
 //! défensive — un fichier absent est ignoré sans erreur.
 
+use crate::deepscan::{FsEntry, VolumeFs};
 use crate::model::Artifact;
 use ewf::EwfReader;
 use ntfs_core::fs::NtfsFs;
@@ -28,7 +29,7 @@ const MAX_FILE: usize = 2 * 1024 * 1024 * 1024;
 type R<T> = Result<T, String>;
 
 /// Source de données brute : une image E01 (EWF) ou une image disque brute.
-enum Image {
+pub(crate) enum Image {
     /// Le lecteur est ouvert une seule fois : `EwfReader::open` analyse toute
     /// la table des chunks, trop coûteux à refaire pour chaque secteur lu.
     Ewf(PathBuf, Box<EwfReader>),
@@ -36,7 +37,7 @@ enum Image {
 }
 
 impl Image {
-    fn open(path: &Path) -> R<Image> {
+    pub(crate) fn open(path: &Path) -> R<Image> {
         let ext = path
             .extension()
             .map(|e| e.to_string_lossy().to_ascii_lowercase())
@@ -245,7 +246,7 @@ fn is_f2fs(img: &Image, base: u64) -> bool {
 /// Nom lu dans l'image (donnée non fiable) → composant de chemin de sortie sûr :
 /// séparateurs et caractères interdits sous Windows remplacés, `.`/`..` refusés
 /// (sinon un nom forgé comme `..\\..\\x` écrirait hors du dossier d'extraction).
-fn safe_name(name: &str) -> Option<String> {
+pub(crate) fn safe_name(name: &str) -> Option<String> {
     let s: String = name
         .chars()
         .map(|c| if c.is_control() || r#"/\:*?"<>|"#.contains(c) { '_' } else { c })
@@ -254,8 +255,12 @@ fn safe_name(name: &str) -> Option<String> {
     (!s.is_empty()).then(|| s.to_string())
 }
 
-/// Enfants d'un répertoire : (nom, est_répertoire). Noms Win32 dédoublonnés.
-fn list_dir(fs: &NtfsFs<OffsetReaderAny>, path: &str) -> Vec<(String, bool)> {
+/// Enfants d'un répertoire : (nom, est_répertoire, taille, n° d'enregistrement MFT). Noms Win32 dédoublonnés.
+fn list_dir_sized(
+    fs: &NtfsFs<OffsetReaderAny>,
+    path: &str,
+    keep: fn(&str, &str) -> bool,
+) -> Vec<(String, bool, u64, u64)> {
     let rec = match fs.resolve_path(path) {
         Ok(n) => n,
         Err(_) => return vec![],
@@ -268,27 +273,33 @@ fn list_dir(fs: &NtfsFs<OffsetReaderAny>, path: &str) -> Vec<(String, bool)> {
         Ok(e) => e,
         Err(_) => return vec![],
     };
-    let mut map: std::collections::BTreeMap<String, (String, bool)> =
+    let mut map: std::collections::BTreeMap<String, (String, bool, u64, u64)> =
         std::collections::BTreeMap::new();
     for e in entries {
         if let Some(fnm) = e.file_name {
             let name = fnm.name;
-            if name == "." || name.starts_with('$') {
+            if name == "." || !keep(path, &name) {
                 continue;
             }
             let is_dir = fnm.flags & FILE_ATTR_DIR != 0;
+            let rec = e.file_reference.record_number;
             let key = name.to_ascii_lowercase();
             // Garde le nom le plus long (Win32 plutôt que 8.3).
             map.entry(key)
                 .and_modify(|v| {
                     if name.len() > v.0.len() {
-                        *v = (name.clone(), is_dir);
+                        *v = (name.clone(), is_dir, fnm.real_size, rec);
                     }
                 })
-                .or_insert((name.clone(), is_dir));
+                .or_insert((name.clone(), is_dir, fnm.real_size, rec));
         }
     }
     map.into_values().collect()
+}
+
+/// Enfants d'un répertoire : (nom, est_répertoire). Noms Win32 dédoublonnés.
+fn list_dir(fs: &NtfsFs<OffsetReaderAny>, path: &str) -> Vec<(String, bool)> {
+    list_dir_sized(fs, path, |_, n| !n.starts_with('$')).into_iter().map(|(n, d, ..)| (n, d)).collect()
 }
 
 /// Copie un fichier NTFS vers `dest` s'il existe. Renvoie true si copié.
@@ -308,7 +319,7 @@ const CHROMIUM_FILES: &[&str] = &[
     "History", "Cookies", "Web Data", "Login Data", "Bookmarks", "Favicons", "Top Sites",
     "Shortcuts", "Preferences", "Secure Preferences",
 ];
-const FIREFOX_FILES: &[&str] = &[
+pub const FIREFOX_FILES: &[&str] = &[
     "places.sqlite",
     "cookies.sqlite",
     "formhistory.sqlite",
@@ -380,10 +391,65 @@ const PROFILE_LEGACY: &[&str] = &[
 ];
 
 /// Extrait tous les fichiers de profil de navigateur d'un volume NTFS.
-fn extract_volume(fs: &NtfsFs<OffsetReaderAny>, out: &Path, extracted: &mut Vec<PathBuf>) {
+/// Tor Browser : profil Firefox, données Tor (state, torrc) et fichiers copiés.
+pub const TOR_PROFILE: &str = "Browser/TorBrowser/Data/Browser/profile.default";
+pub const TOR_DATA: &str = "Browser/TorBrowser/Data/Tor";
+pub const TOR_FILES: &[&str] = &["state", "torrc", "torrc-defaults"];
+
+/// Nom de dossier d'installation de Tor Browser (« Tor Browser », « tor-browser_fr », « TorBrowser »).
+pub fn is_tor_dir(name: &str) -> bool {
+    let n = name.to_ascii_lowercase();
+    n.starts_with("tor browser") || n.starts_with("tor-browser") || n == "torbrowser"
+}
+
+/// Tor Browser aux emplacements habituels : sous-dossiers `is_tor_dir` de chaque base.
+fn extract_tor_ntfs(fs: &NtfsFs<OffsetReaderAny>, out: &Path, extracted: &mut Vec<PathBuf>) {
+    const USER_BASES: &[&str] =
+        &["Desktop", "Downloads", "Documents", "OneDrive/Desktop", "OneDrive/Bureau", "AppData/Local"];
+    const VOL_BASES: &[&str] = &["", "Program Files", "Program Files (x86)"];
+    let mut bases: Vec<(String, String)> =
+        VOL_BASES.iter().map(|b| (b.to_string(), "_racine".to_string())).collect();
+    for (user, is_dir) in list_dir(fs, "Users") {
+        let Some(u) = safe_name(&user).filter(|_| is_dir) else { continue };
+        bases.extend(USER_BASES.iter().map(|b| (format!("Users/{user}/{b}"), u.clone())));
+    }
+    for (base, owner) in bases {
+        for (dir, is_dir) in list_dir(fs, &base) {
+            let Some(d_out) = safe_name(&dir).filter(|n| is_dir && is_tor_dir(n)) else { continue };
+            let root = if base.is_empty() { dir.clone() } else { format!("{base}/{dir}") };
+            let dest_root = out.join(&owner).join(&d_out);
+            let mut files = vec![];
+            for f in FIREFOX_FILES {
+                files.push(format!("{TOR_PROFILE}/{f}"));
+            }
+            for f in TOR_FILES {
+                files.push(format!("{TOR_DATA}/{f}"));
+            }
+            for rel in files {
+                let dest = dest_root.join(&rel);
+                if grab_with_sidecars(fs, &format!("{root}/{rel}"), &dest) {
+                    extracted.push(dest);
+                }
+            }
+            // Version de Tor Browser : copiée pour mémoire, sans devenir un artefact.
+            let rel = "Browser/tbb_version.json";
+            grab(fs, &format!("{root}/{rel}"), &dest_root.join(rel));
+        }
+    }
+}
+
+fn extract_volume(
+    fs: &NtfsFs<OffsetReaderAny>,
+    out: &Path,
+    extracted: &mut Vec<PathBuf>,
+    progress: &dyn Fn(&str),
+    vol: (usize, usize),
+) {
+    extract_tor_ntfs(fs, out, extracted);
     let users = list_dir(fs, "Users");
     for (user, is_dir) in users {
         let Some(user_out) = safe_name(&user).filter(|_| is_dir) else { continue };
+        progress(&format!("Volume NTFS {}/{} — utilisateur « {user} »…", vol.0, vol.1));
         let la = format!("Users/{user}/AppData/Local");
         let ra = format!("Users/{user}/AppData/Roaming");
 
@@ -531,6 +597,19 @@ fn extract_fat<T: Read + Seek>(
             }
         }
     }
+    // Données Tor : `state` reconnaissable ou `torrc*`.
+    let tor_state = find("state").filter(|e| !e.is_dir).is_some_and(|e| {
+        fs.read(&e, 64).is_ok_and(|d| crate::tor::is_tor_state(&d))
+    });
+    if tor_state || entries.iter().any(|e| !e.is_dir && e.name.to_ascii_lowercase().starts_with("torrc")) {
+        for f in TOR_FILES {
+            let Some(e) = find(f).filter(|e| !e.is_dir) else { continue };
+            let dest = dest_dir.join(f);
+            if copy(fs, &e, dest.clone()) {
+                extracted.push(dest);
+            }
+        }
+    }
     if depth >= 24 {
         return; // garde-fou : arborescence trop profonde
     }
@@ -651,6 +730,142 @@ fn extract_android(ext: &Ext4, out: &Path, extracted: &mut Vec<PathBuf>) {
     }
 }
 
+// --- Parcours générique (analyse approfondie) -----------------------------
+
+fn split_parent(rel: &str) -> (&str, &str) {
+    rel.rsplit_once('/').unwrap_or(("", rel))
+}
+
+/// Les métafichiers `$MFT`, `$Extend`… n'existent qu'à la racine ; `$Recycle.Bin` y reste visible.
+fn keep_ntfs_name(dir: &str, name: &str) -> bool {
+    !(dir.is_empty() && name.starts_with('$')) || name.eq_ignore_ascii_case("$Recycle.Bin")
+}
+
+struct NtfsVol {
+    fs: NtfsFs<OffsetReaderAny>,
+    /// Dernier dossier listé : `read` retrouve la taille sans relister.
+    last: (String, Vec<(String, bool, u64, u64)>),
+}
+
+impl NtfsVol {
+    fn listing(&mut self, dir: &str) -> &[(String, bool, u64, u64)] {
+        if self.last.0 != dir || self.last.1.is_empty() {
+            self.last = (dir.to_string(), list_dir_sized(&self.fs, dir, keep_ntfs_name));
+        }
+        &self.last.1
+    }
+}
+
+impl VolumeFs for NtfsVol {
+    fn list(&mut self, rel: &str) -> Vec<FsEntry> {
+        self.listing(rel)
+            .iter()
+            .map(|(name, is_dir, size, rec)| FsEntry { name: name.clone(), is_dir: *is_dir, size: *size, id: Some(*rec) })
+            .collect()
+    }
+    fn read(&mut self, rel: &str, cap: u64) -> Option<Vec<u8>> {
+        let (dir, name) = split_parent(rel);
+        let size = self.listing(dir).iter().find(|e| e.0.eq_ignore_ascii_case(name))?.2;
+        if size > cap {
+            return None;
+        }
+        // cap + 1 : une taille d'index obsolète ne doit pas tronquer en silence.
+        let data = self.fs.read_file_capped(rel, (cap as usize).saturating_add(1)).ok()?;
+        (data.len() as u64 <= cap).then_some(data)
+    }
+}
+
+struct ExtVol(Ext4);
+
+impl VolumeFs for ExtVol {
+    fn list(&mut self, rel: &str) -> Vec<FsEntry> {
+        let Ok(rd) = self.0.read_dir(format!("/{rel}").as_str()) else { return vec![] };
+        rd.flatten()
+            .filter_map(|e| {
+                let name = e.file_name().as_str().ok()?.to_string();
+                if name == "." || name == ".." {
+                    return None;
+                }
+                let m = e.metadata().ok()?;
+                // shortcut: ext4-view n'expose pas le n° d'inode ; cycles bornés par la profondeur et MAX_ENTRIES.
+                Some(FsEntry { name, is_dir: m.is_dir(), size: m.len(), id: None })
+            })
+            .collect()
+    }
+    fn read(&mut self, rel: &str, cap: u64) -> Option<Vec<u8>> {
+        let p = format!("/{rel}");
+        let m = self.0.metadata(p.as_str()).ok()?;
+        if m.is_dir() || m.len() > cap {
+            return None;
+        }
+        self.0.read(p.as_str()).ok()
+    }
+}
+
+struct FatVol(FatFs<OffsetReaderAny>);
+
+impl FatVol {
+    /// Résout `rel` depuis la racine (FatFs travaille sur des poignées d'entrée).
+    fn resolve(&mut self, rel: &str) -> Option<FatEntry> {
+        let mut cur = self.0.root().ok()?;
+        let mut found = None;
+        for part in rel.split('/').filter(|p| !p.is_empty()) {
+            let e = cur.iter().find(|e| e.name.eq_ignore_ascii_case(part))?.clone();
+            if e.is_dir {
+                cur = self.0.list(&e).ok()?;
+            }
+            found = Some(e);
+        }
+        found
+    }
+}
+
+impl VolumeFs for FatVol {
+    fn list(&mut self, rel: &str) -> Vec<FsEntry> {
+        let entries = if rel.is_empty() {
+            self.0.root().ok()
+        } else {
+            self.resolve(rel).filter(|e| e.is_dir).and_then(|e| self.0.list(&e).ok())
+        };
+        entries
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|e| e.name != "." && e.name != "..")
+            .map(|e| FsEntry { name: e.name, is_dir: e.is_dir, size: e.size, id: Some(e.first as u64) })
+            .collect()
+    }
+    fn read(&mut self, rel: &str, cap: u64) -> Option<Vec<u8>> {
+        let e = self.resolve(rel).filter(|e| !e.is_dir && e.size <= cap)?;
+        self.0.read(&e, cap).ok()
+    }
+}
+
+/// Volumes lisibles de l'image, étiquetés « NTFS 1/2 », « ext4 1/1 », « FAT 1/1 ».
+pub(crate) fn volumes(img: &Image) -> Vec<(String, Box<dyn VolumeFs + '_>)> {
+    let mut out: Vec<(String, Box<dyn VolumeFs + '_>)> = vec![];
+    let wide = |len: u64| if len == 0 { u64::MAX / 2 } else { len };
+    let parts = partitions_where(img, is_ntfs);
+    for (i, (base, len)) in parts.iter().copied().enumerate() {
+        if let Ok(fs) = open_ntfs(img, base, wide(len)) {
+            out.push((format!("NTFS {}/{}", i + 1, parts.len()), Box::new(NtfsVol { fs, last: Default::default() })));
+        }
+    }
+    let parts = partitions_where(img, is_ext4);
+    for (i, (base, len)) in parts.iter().copied().enumerate() {
+        if let Ok(fs) = open_ext4(img, base, wide(len)) {
+            out.push((format!("ext4 {}/{}", i + 1, parts.len()), Box::new(ExtVol(fs))));
+        }
+    }
+    let parts = partitions_where(img, is_fat);
+    for (i, (base, len)) in parts.iter().copied().enumerate() {
+        let fs = open_window(img, base, wide(len)).and_then(FatFs::open);
+        if let Ok(fs) = fs {
+            out.push((format!("FAT {}/{}", i + 1, parts.len()), Box::new(FatVol(fs))));
+        }
+    }
+    out
+}
+
 /// Extrait les fichiers de profil de navigateur d'une image E01 (ou brute)
 /// vers `out_dir`. Renvoie les chemins extraits.
 ///
@@ -658,23 +873,35 @@ fn extract_android(ext: &Ext4, out: &Path, extracted: &mut Vec<PathBuf>) {
 /// (Android récent) sont détectés mais non lus : un message explicite est
 /// renvoyé lorsque rien n'a pu être extrait.
 pub fn extract_browser_files(image_path: &str, out_dir: &Path) -> R<Vec<PathBuf>> {
+    extract_browser_files_with(image_path, out_dir, &|_| {})
+}
+
+/// Comme `extract_browser_files`, en signalant l'avancement via `progress`.
+pub fn extract_browser_files_with(
+    image_path: &str,
+    out_dir: &Path,
+    progress: &dyn Fn(&str),
+) -> R<Vec<PathBuf>> {
+    progress("Ouverture de l'image…");
     let img = Image::open(Path::new(image_path))?;
+    progress("Recherche des partitions…");
     let ntfs = partitions_where(&img, is_ntfs);
     let ext = partitions_where(&img, is_ext4);
     let apfs = partitions_where(&img, is_apfs);
     let f2fs = partitions_where(&img, is_f2fs);
     let fat = partitions_where(&img, is_fat);
     let mut extracted = Vec::new();
-    for (base, len) in ntfs.iter().copied() {
+    for (i, (base, len)) in ntfs.iter().copied().enumerate() {
         // Longueur inconnue (image de partition) -> fenêtre très large.
         let len = if len == 0 { u64::MAX / 2 } else { len };
         if let Ok(fs) = open_ntfs(&img, base, len) {
-            extract_volume(&fs, out_dir, &mut extracted);
+            extract_volume(&fs, out_dir, &mut extracted, progress, (i + 1, ntfs.len()));
         }
     }
-    for (base, len) in ext.iter().copied() {
+    for (i, (base, len)) in ext.iter().copied().enumerate() {
         let len = if len == 0 { u64::MAX / 2 } else { len };
         if let Ok(fs) = open_ext4(&img, base, len) {
+            progress(&format!("Volume ext4 {}/{} (Android)…", i + 1, ext.len()));
             extract_android(&fs, out_dir, &mut extracted);
         }
     }
@@ -682,6 +909,7 @@ pub fn extract_browser_files(image_path: &str, out_dir: &Path) -> R<Vec<PathBuf>
         let len = if len == 0 { u64::MAX / 2 } else { len };
         let Ok(reader) = open_window(&img, base, len) else { continue };
         let Ok(mut fs) = FatFs::open(reader) else { continue };
+        progress(&format!("Volume FAT {}/{}…", i + 1, fat.len()));
         let root = fs.root().unwrap_or_default();
         let mut seen = std::collections::HashSet::new();
         extract_fat(&mut fs, root, Path::new(&format!("vol{i}")), out_dir, &mut extracted, 0, &mut seen);
@@ -705,6 +933,7 @@ pub fn extract_browser_files(image_path: &str, out_dir: &Path) -> R<Vec<PathBuf>
             return Err("Aucun volume NTFS, ext4, FAT ou exFAT reconnu dans l'image.".into());
         }
     }
+    progress(&format!("{} fichier(s) de navigateur extrait(s).", extracted.len()));
     Ok(extracted)
 }
 
@@ -742,7 +971,37 @@ pub fn load_e01(image_path: &str) -> R<Vec<Artifact>> {
 
 #[cfg(test)]
 mod tests {
-    use super::safe_name;
+    use super::{extract_browser_files_with, is_tor_dir, keep_ntfs_name, safe_name};
+
+    #[test]
+    fn progression_signale_ouverture_meme_en_erreur() {
+        let dir = tempfile::tempdir().unwrap();
+        let img = dir.path().join("x.E01");
+        std::fs::write(&img, b"pas une image").unwrap();
+        let msgs = std::cell::RefCell::new(Vec::<String>::new());
+        let r = extract_browser_files_with(img.to_str().unwrap(), dir.path(), &|m| {
+            msgs.borrow_mut().push(m.to_string())
+        });
+        assert!(r.is_err());
+        assert_eq!(msgs.borrow().first().map(String::as_str), Some("Ouverture de l'image…"));
+    }
+
+    #[test]
+    fn keep_ntfs_name_garde_la_corbeille() {
+        assert!(!keep_ntfs_name("", "$MFT"));
+        assert!(keep_ntfs_name("", "$Recycle.Bin"));
+        assert!(keep_ntfs_name("$Recycle.Bin/S-1-5", "$R1.txt"));
+    }
+
+    #[test]
+    fn is_tor_dir_variantes() {
+        for n in ["Tor Browser", "tor browser (2)", "Tor-Browser_fr", "TorBrowser"] {
+            assert!(is_tor_dir(n), "{n}");
+        }
+        for n in ["Torrent", "Tor", "Browser", "Mozilla"] {
+            assert!(!is_tor_dir(n), "{n}");
+        }
+    }
 
     #[test]
     fn safe_name_neutralise_la_traversee() {

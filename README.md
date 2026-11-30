@@ -1,4 +1,4 @@
-# NavForensics 2.12.0 (Tauri + React)
+# NavForensics 2.13.0 (Tauri + React)
 
 NavForensics est une application de bureau forensique écrite en Rust (Tauri 2) + React/TypeScript. Elle lit **en lecture seule** les bases de données des navigateurs extraites via X-Ways ou d'une image E01 (Chromium, Firefox, Safari, Internet Explorer / Edge Legacy, sur bureau comme sur mobile), en tire des vues d'analyse (chronologie interactive, domaines, identité, géolocalisations, téléchargements, VPN, crypto-actifs, mots de passe Firefox, etc.), **récupère les enregistrements supprimés** par carving SQLite, et génère un rapport horodaté — **HTML ou PDF** — avec empreinte **SHA-256** pour chaque export.
 
@@ -123,7 +123,7 @@ cargo test -p navforensics-engine
 ### Navigateurs et artefacts
 
 - **Chromium** : History (historique, visites, téléchargements, recherches), Cookies, Web Data (autofill), Login Data (métadonnées), Bookmarks, Shortcuts, Top Sites, Favicons, Preferences, Session (SNSS).
-- **Navigateurs reconnus par signature de chemin** : Google Chrome, Microsoft Edge, Brave, Opera / Opera GX, Vivaldi, Yandex, Arc, Chromium, Samsung Internet, UC Browser, y compris les paquets Android (`com.*`) et les conteneurs iOS.
+- **Navigateurs reconnus par signature de chemin** : Google Chrome, Microsoft Edge, Brave, Opera / Opera GX, Vivaldi, Yandex, Arc, Chromium, **Tor Browser** (profil reconnu par le chemin ou par le contenu de `prefs.js`, y compris dossier renommé ; `Data/Tor/state` et `torrc` analysés), Samsung Internet, UC Browser, y compris les paquets Android (`com.*`) et les conteneurs iOS.
 - **Firefox** : places, cookies, formhistory, logins.json, favicons, sessionstore.
 - **Safari** : History.db, Downloads.plist, Bookmarks.plist (macOS et iOS).
 - **Internet Explorer / Edge Legacy** : `WebCacheV01.dat` (base ESE/EDB) lue par un parseur Rust pur — historique, cache, cookies, stockage DOM, avec le compte Windows isolé dans une colonne dédiée.
@@ -136,6 +136,12 @@ Extraction directe des artefacts de navigateurs depuis une image forensique E01 
 Sont aussi extraits, pour chaque profil Chromium et sur tous ces systèmes de fichiers : `Sync Data/LevelDB`, `Local Storage/leveldb`, le `chrome.storage` de l'extension Media Router et leurs équivalents SQLite des anciens Chrome (`SyncData.sqlite3`, `*.localstorage`).
 
 Limites : une image E01 est lue pour ses volumes NTFS (Windows), ext4 (Android, données applicatives) et FAT12/16/32/exFAT (clés USB, cartes SD : tout dossier contenant un profil de navigateur est extrait, y compris les navigateurs portables). Les volumes **APFS** (iOS, macOS) et **F2FS** (Android récent) sont détectés mais ne sont pas lus : pour ces artefacts, extraire le système de fichiers (Cellebrite FFS, GrayKey, checkm8…) puis l'ouvrir avec « Dossier ». Le panneau d'aide liste les chemins à extraire.
+
+### Analyse approfondie et cas
+
+- **Analyse approfondie** (volume entier NTFS/ext4/FAT, ou un dossier) : retrouve les dossiers Tor dissimulés par signatures (arborescence, exécutables `tor`/`lyrebird`/`obfs4proxy`/`snowflake`, `prefs.js`, `state`, `torrc`, indicateur « Dissimulé ») et les liens `.onion` dans tous les fichiers (docx/xlsx/pptx/odt/zip, PDF, texte UTF-8/UTF-16), en clair, obfusqués, sans suffixe, inversés ou en base64, avec validation de la somme de contrôle v3. Résultats : « Emplacements Tor » et « Liens .onion (documents) », repris dans la vue Dark web. Limites : 128 Mio de texte extrait par fichier ; une adresse découpée n'est retenue que si « onion » figure à proximité ; hors périmètre : ROT13 et autres chiffrements, OCR, archives 7z/rar, volumes APFS/F2FS.
+- **Cas `.nfcase`** : n° de dossier, examinateur, sources nommées comme des scellés, balises et empreintes SHA-256 ; plusieurs images E01 en une fois ; à la réouverture, un avertissement signale toute source introuvable ou modifiée.
+- Une fenêtre de progression s'affiche pendant le chargement d'une image.
 
 ### Chemins de profils (aide intégrée)
 

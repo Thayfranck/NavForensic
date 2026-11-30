@@ -2287,6 +2287,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "keccak"
+version = "0.1.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "cb26cec98cce3a3d96cbb7bced3c4b16e3d13f27ec56dbd62cbc8f39cfb9d653"
+dependencies = [
+ "cpufeatures 0.2.17",
+]
+
+[[package]]
 name = "keyboard-types"
 version = "0.8.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2576,7 +2585,7 @@ checksum = "743fb55ba31b18fb1ecef6bdc9aa2743314978ac084044301a7eee33fb99a20d"
 
 [[package]]
 name = "navforensics"
-version = "2.12.0"
+version = "2.13.0"
 dependencies = [
  "navforensics-engine",
  "serde",
@@ -2589,7 +2598,7 @@ dependencies = [
 
 [[package]]
 name = "navforensics-engine"
-version = "2.12.0"
+version = "2.13.0"
 dependencies = [
  "aes",
  "base64 0.22.1",
@@ -2615,7 +2624,9 @@ dependencies = [
  "serde_json",
  "sha1",
  "sha2 0.10.9",
+ "sha3",
  "tempfile",
+ "zip",
 ]
 
 [[package]]
@@ -3878,6 +3889,16 @@ dependencies = [
  "cfg-if",
  "cpufeatures 0.3.1",
  "digest 0.11.3",
+]
+
+[[package]]
+name = "sha3"
+version = "0.10.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "77fd7028345d415a4034cf8777cd4f8ab1851274233b45f84e3d955502d93874"
+dependencies = [
+ "digest 0.10.7",
+ "keccak",
 ]
 
 [[package]]

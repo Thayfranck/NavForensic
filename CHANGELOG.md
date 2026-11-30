@@ -4,6 +4,52 @@ Toutes les modifications notables de NavForensics sont consignées ici.
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) ;
 le versionnement suit [SemVer](https://semver.org/lang/fr/) à partir de 2.x.
 
+## [2.13.0]
+
+### Ajouté
+- **Tor Browser** : profil reconnu par le chemin et par le contenu de `prefs.js` (dossiers
+  renommés) ; lecture de `Data/Tor/state` (dernière écriture = dernier usage de Tor, nœuds
+  de garde, version de Tor) et de `torrc` (directives, ponts) ; version du navigateur via
+  `tbb_version.json` ; « Activité Tor » dans la chronologie ; extraction depuis les images
+  E01 (NTFS : Bureau, Téléchargements, Documents, OneDrive, AppData\Local, racine,
+  Program Files ; FAT) et détection automatique en local.
+- **Analyse approfondie** (tout le volume NTFS/ext4/FAT, ou un dossier) : dossiers Tor
+  dissimulés retrouvés par signatures (arborescence, exécutables `tor`, `lyrebird`,
+  `obfs4proxy`, `snowflake`, `prefs.js`, `state`, `torrc`) avec l'indicateur « Dissimulé »
+  et analyse du profil extrait ; liens `.onion` dans tous les fichiers (docx/xlsx/pptx/odt/
+  zip, PDF y compris flux compressés, texte UTF-8/UTF-16) en clair, obfusqués (`[.]`,
+  `(dot)`, `%2E`, `&#46;`, caractères invisibles, adresse découpée), sans suffixe, inversés
+  et en base64, avec validation de la somme de contrôle v3 ; corbeille incluse. Nouvelles
+  catégories « Emplacements Tor » et « Liens .onion (documents) », reprises dans la vue
+  Dark web.
+- **Cas** : fichier `.nfcase` (n° de dossier, examinateur, sources, balises, empreintes
+  SHA-256) ; ajout de sources nommées comme des scellés ; plusieurs images E01 en une fois ;
+  à la réouverture, avertissement si une source est introuvable ou modifiée (les autres se
+  chargent).
+- **Fenêtre de progression** pendant le chargement d'une image : l'interface ne se fige plus
+  (message d'étape, barre, temps écoulé).
+
+### Limites
+- Texte extrait plafonné à 128 Mio par fichier ; un fichier corrompu ou démesuré (zip
+  tronqué, bombe zip, PDF cassé) est ignoré sans lire au-delà des plafonds.
+- Au chargement simple d'une image E01, les dossiers Tor ne sont cherchés qu'aux
+  emplacements habituels ; la recherche partout nécessite l'analyse approfondie.
+- Une adresse `.onion` découpée sans le mot « onion » à proximité n'est pas retenue ; une
+  adresse sans suffixe ou reconstituée n'est retenue que si sa somme de contrôle v3 est
+  valide. Un fichier `state` sans l'en-tête `# Tor state file` est ignoré.
+- Plafonds de l'analyse approfondie : fichier lu entier ≤ 32 Mio (au-delà : ignoré et
+  compté) ; membres de zip ≤ 32 Mio, 2000 au plus, un seul niveau d'imbrication ;
+  profondeur d'arborescence ≤ 64.
+- Dossiers exclus : `Windows`, `Program Files`, `Program Files (x86)`, `ProgramData/Microsoft`,
+  `System Volume Information`, et `proc`, `sys`, `system` à la racine ext4.
+- Extensions exclues de la recherche .onion : `exe dll sys mui cat msi cab jpg jpeg png gif
+  bmp ico webp heic tif tiff mp3 mp4 m4a avi mkv mov wmv wav flac ogg iso vmdk vhd vhdx pf
+  etl evtx` ; `pagefile.sys`, `hiberfil.sys` et `swapfile.sys` sont exclus.
+- La corbeille (`$Recycle.Bin`) n'est pas exclue. Les signatures Tor sur les noms
+  (`tor.exe`…) sont testées avant l'exclusion par extension.
+- Hors périmètre : bouton Annuler ; ROT13 et autres chiffrements ; OCR d'images ; archives
+  7z/rar ; volumes APFS/F2FS ; texte PDF découpé entre opérateurs `Tj`.
+
 ## [2.12.0]
 
 ### Ajouté
