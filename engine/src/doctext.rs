@@ -19,7 +19,7 @@ fn texts_capped(name: &str, data: &[u8], cap: u64) -> Vec<(String, String)> {
 
 /// Invariant : la somme des longueurs des textes renvoyés est <= `total`.
 fn texts_budget(_name: &str, data: &[u8], cap: u64, total: u64) -> Vec<(String, String)> {
-    if data.starts_with(b"PK") {
+    if data.starts_with(b"PK\x03\x04") {
         zip_texts(data, cap, total)
     } else if data.starts_with(b"%PDF") {
         pdf_texts(data, cap, total)
@@ -53,7 +53,11 @@ fn autres(data: &[u8]) -> Vec<String> {
 
 fn zip_texts(data: &[u8], cap: u64, total: u64) -> Vec<(String, String)> {
     let (mut out, mut rem) = (Vec::new(), total);
-    let Ok(mut ar) = zip::ZipArchive::new(std::io::Cursor::new(data)) else { return out };
+    let Ok(mut ar) = zip::ZipArchive::new(std::io::Cursor::new(data)) else {
+        // zip illisible (tronqué...) : on scanne quand même les octets bruts
+        push(&mut out, &mut rem, String::new(), autres(data));
+        return out;
+    };
     for i in 0..ar.len().min(MAX_MEMBRES) {
         let Ok(f) = ar.by_index(i) else { continue };
         // la taille déclarée peut mentir : on borne aussi la lecture réelle
@@ -182,6 +186,11 @@ mod tests {
         let r = texts_budget("x.zip", &zip_of(&files), 1000, 250);
         let somme: usize = r.iter().map(|(_, t)| t.len()).sum();
         assert!(somme <= 250 && somme >= 200, "somme = {somme}");
+    }
+    #[test]
+    fn texte_commencant_par_pk_scanne() {
+        let d = format!("PK notes http://{}.onion", a());
+        assert!(found(&texts("x.txt", d.as_bytes())));
     }
     #[test]
     fn membre_au_dela_du_plafond_ignore() {
