@@ -1145,6 +1145,25 @@ fn autodetect_paths() -> Vec<String> {
             }
         }
     }
+    // Tor Browser dans les dossiers habituels de l'utilisateur.
+    if let Ok(home) = std::env::var("USERPROFILE") {
+        let h = Path::new(&home);
+        for b in ["Desktop", "Downloads", "Documents", "OneDrive/Desktop", "OneDrive/Bureau", "AppData/Local"] {
+            let Ok(rd) = std::fs::read_dir(h.join(b)) else { continue };
+            for e in rd.flatten() {
+                let p = e.path();
+                if !p.is_dir() || !p.file_name().and_then(|x| x.to_str()).is_some_and(nf::e01::is_tor_dir) {
+                    continue;
+                }
+                for f in nf::e01::TOR_FILES {
+                    exists_push(&mut out, p.join(nf::e01::TOR_DATA).join(f));
+                }
+                for f in nf::e01::FIREFOX_FILES {
+                    exists_push(&mut out, p.join(nf::e01::TOR_PROFILE).join(f));
+                }
+            }
+        }
+    }
     out.sort();
     out.dedup();
     out

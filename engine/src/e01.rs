@@ -308,7 +308,7 @@ const CHROMIUM_FILES: &[&str] = &[
     "History", "Cookies", "Web Data", "Login Data", "Bookmarks", "Favicons", "Top Sites",
     "Shortcuts", "Preferences", "Secure Preferences",
 ];
-const FIREFOX_FILES: &[&str] = &[
+pub const FIREFOX_FILES: &[&str] = &[
     "places.sqlite",
     "cookies.sqlite",
     "formhistory.sqlite",
@@ -380,7 +380,55 @@ const PROFILE_LEGACY: &[&str] = &[
 ];
 
 /// Extrait tous les fichiers de profil de navigateur d'un volume NTFS.
+/// Tor Browser : profil Firefox, données Tor (state, torrc) et fichiers copiés.
+pub const TOR_PROFILE: &str = "Browser/TorBrowser/Data/Browser/profile.default";
+pub const TOR_DATA: &str = "Browser/TorBrowser/Data/Tor";
+pub const TOR_FILES: &[&str] = &["state", "torrc", "torrc-defaults"];
+
+/// Nom de dossier d'installation de Tor Browser (« Tor Browser », « tor-browser_fr », « TorBrowser »).
+pub fn is_tor_dir(name: &str) -> bool {
+    let n = name.to_ascii_lowercase();
+    n.starts_with("tor browser") || n.starts_with("tor-browser") || n == "torbrowser"
+}
+
+/// Tor Browser aux emplacements habituels : sous-dossiers `is_tor_dir` de chaque base.
+fn extract_tor_ntfs(fs: &NtfsFs<OffsetReaderAny>, out: &Path, extracted: &mut Vec<PathBuf>) {
+    const USER_BASES: &[&str] =
+        &["Desktop", "Downloads", "Documents", "OneDrive/Desktop", "OneDrive/Bureau", "AppData/Local"];
+    const VOL_BASES: &[&str] = &["", "Program Files", "Program Files (x86)"];
+    let mut bases: Vec<(String, String)> =
+        VOL_BASES.iter().map(|b| (b.to_string(), "_racine".to_string())).collect();
+    for (user, is_dir) in list_dir(fs, "Users") {
+        let Some(u) = safe_name(&user).filter(|_| is_dir) else { continue };
+        bases.extend(USER_BASES.iter().map(|b| (format!("Users/{user}/{b}"), u.clone())));
+    }
+    for (base, owner) in bases {
+        for (dir, is_dir) in list_dir(fs, &base) {
+            let Some(d_out) = safe_name(&dir).filter(|n| is_dir && is_tor_dir(n)) else { continue };
+            let root = if base.is_empty() { dir.clone() } else { format!("{base}/{dir}") };
+            let dest_root = out.join(&owner).join(&d_out);
+            let mut files = vec![];
+            for f in FIREFOX_FILES {
+                files.push(format!("{TOR_PROFILE}/{f}"));
+            }
+            for f in TOR_FILES {
+                files.push(format!("{TOR_DATA}/{f}"));
+            }
+            for rel in files {
+                let dest = dest_root.join(&rel);
+                if grab_with_sidecars(fs, &format!("{root}/{rel}"), &dest) {
+                    extracted.push(dest);
+                }
+            }
+            // Version de Tor Browser : copiée pour mémoire, sans devenir un artefact.
+            let rel = "Browser/tbb_version.json";
+            grab(fs, &format!("{root}/{rel}"), &dest_root.join(rel));
+        }
+    }
+}
+
 fn extract_volume(fs: &NtfsFs<OffsetReaderAny>, out: &Path, extracted: &mut Vec<PathBuf>) {
+    extract_tor_ntfs(fs, out, extracted);
     let users = list_dir(fs, "Users");
     for (user, is_dir) in users {
         let Some(user_out) = safe_name(&user).filter(|_| is_dir) else { continue };
@@ -528,6 +576,19 @@ fn extract_fat<T: Read + Seek>(
                 if copy(fs, c, dest.clone()) {
                     extracted.push(dest);
                 }
+            }
+        }
+    }
+    // Données Tor : `state` reconnaissable ou `torrc*`.
+    let tor_state = find("state").filter(|e| !e.is_dir).is_some_and(|e| {
+        fs.read(&e, 64).is_ok_and(|d| crate::tor::is_tor_state(&d))
+    });
+    if tor_state || entries.iter().any(|e| !e.is_dir && e.name.to_ascii_lowercase().starts_with("torrc")) {
+        for f in TOR_FILES {
+            let Some(e) = find(f).filter(|e| !e.is_dir) else { continue };
+            let dest = dest_dir.join(f);
+            if copy(fs, &e, dest.clone()) {
+                extracted.push(dest);
             }
         }
     }
@@ -742,7 +803,17 @@ pub fn load_e01(image_path: &str) -> R<Vec<Artifact>> {
 
 #[cfg(test)]
 mod tests {
-    use super::safe_name;
+    use super::{is_tor_dir, safe_name};
+
+    #[test]
+    fn is_tor_dir_variantes() {
+        for n in ["Tor Browser", "tor browser (2)", "Tor-Browser_fr", "TorBrowser"] {
+            assert!(is_tor_dir(n), "{n}");
+        }
+        for n in ["Torrent", "Tor", "Browser", "Mozilla"] {
+            assert!(!is_tor_dir(n), "{n}");
+        }
+    }
 
     #[test]
     fn safe_name_neutralise_la_traversee() {
