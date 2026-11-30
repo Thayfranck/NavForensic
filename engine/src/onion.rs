@@ -76,7 +76,8 @@ fn re(cell: &'static OnceLock<Regex>, pat: &str) -> &'static Regex {
 
 fn strict_re() -> &'static Regex {
     static R: OnceLock<Regex> = OnceLock::new();
-    re(&R, r"(?i)\b(?:[a-z0-9-]+\.)*([a-z2-7]{56}|[a-z2-7]{16})\.onion\b")
+    // classes ASCII explicites : sous (?i), [a-z] accepte aussi U+212A et U+017F
+    re(&R, r"\b(?:[a-zA-Z0-9-]+\.)*([a-zA-Z2-7]{56}|[a-zA-Z2-7]{16})\.(?i:onion)\b")
 }
 
 fn normalize(text: &str) -> String {
@@ -119,7 +120,7 @@ impl Scan<'_> {
         self.strict(text, forced.unwrap_or("En clair"));
         let norm = normalize(text);
         self.strict(&norm, forced.unwrap_or("Obfusque"));
-        for m in re(&CHUNK, r"(?i)(?:[a-z2-7][\s\-_.]{0,2}){56,}").find_iter(&norm) {
+        for m in re(&CHUNK, r"(?:[a-zA-Z2-7][\s\-_.]{0,2}){56,}").find_iter(&norm) {
             // caractères utiles et leur position d'octet dans le texte normalisé
             let chars: Vec<(usize, u8)> = m
                 .as_str()
@@ -127,6 +128,9 @@ impl Scan<'_> {
                 .filter(|(_, c)| c.is_ascii_alphanumeric())
                 .map(|(i, c)| (m.start() + i, c.to_ascii_lowercase() as u8))
                 .collect();
+            // la prose ordinaire produit des fenêtres fragmentées : on exige alors « onion » à proximité
+            let tail_end = norm[m.end()..].char_indices().nth(64).map_or(norm.len(), |(i, _)| m.end() + i);
+            let near_onion = norm[m.start()..tail_end].to_ascii_lowercase().contains("onion");
             for w in chars.windows(56) {
                 if w[55].1 != b'd' {
                     continue;
@@ -135,6 +139,9 @@ impl Scan<'_> {
                 if v3_valid(&addr) {
                     // « Obfusque » seulement si la fenêtre elle-même enjambe des séparateurs
                     let spread = w[55].0 - w[0].0 > 55;
+                    if spread && !near_onion {
+                        continue;
+                    }
                     let form = forced.unwrap_or(if spread { "Obfusque" } else { "Sans suffixe" });
                     self.push(addr, form, &norm, w[0].0);
                 }
@@ -230,6 +237,20 @@ mod tests {
         // base64("http://" + A + ".onion")
         let enc = "aHR0cDovL2E0ZHFvYnloYTRkcW9ieWhhNGRxb2J5aGE0ZHFvYnloYTRkcW9ieWhhNGRxb2J5aGE0ZHdjNmFkLm9uaW9u";
         assert_eq!(forms(&format!("data={enc}")), vec![(format!("{a}.onion"), "Base64")]);
+    }
+
+    #[test]
+    fn prose_fragmentee_sans_onion_ignoree() {
+        let a = a();
+        let spaced = a.as_bytes().chunks(8).map(|c| std::str::from_utf8(c).unwrap()).collect::<Vec<_>>().join(" ");
+        assert!(find_onions(&spaced).is_empty());
+        assert_eq!(forms(&format!("{spaced} .onion")), vec![(format!("{a}.onion"), "Obfusque")]);
+    }
+
+    #[test]
+    fn kelvin_non_ascii_exclu() {
+        let a = a();
+        assert!(find_onions(&format!("{}\u{212A}{}.onion", &a[..27], &a[28..])).iter().all(|h| h.address.is_ascii()));
     }
 
     #[test]
