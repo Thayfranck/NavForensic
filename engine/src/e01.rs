@@ -427,11 +427,18 @@ fn extract_tor_ntfs(fs: &NtfsFs<OffsetReaderAny>, out: &Path, extracted: &mut Ve
     }
 }
 
-fn extract_volume(fs: &NtfsFs<OffsetReaderAny>, out: &Path, extracted: &mut Vec<PathBuf>) {
+fn extract_volume(
+    fs: &NtfsFs<OffsetReaderAny>,
+    out: &Path,
+    extracted: &mut Vec<PathBuf>,
+    progress: &dyn Fn(&str),
+    vol: (usize, usize),
+) {
     extract_tor_ntfs(fs, out, extracted);
     let users = list_dir(fs, "Users");
     for (user, is_dir) in users {
         let Some(user_out) = safe_name(&user).filter(|_| is_dir) else { continue };
+        progress(&format!("Volume NTFS {}/{} — utilisateur « {user} »…", vol.0, vol.1));
         let la = format!("Users/{user}/AppData/Local");
         let ra = format!("Users/{user}/AppData/Roaming");
 
@@ -719,23 +726,35 @@ fn extract_android(ext: &Ext4, out: &Path, extracted: &mut Vec<PathBuf>) {
 /// (Android récent) sont détectés mais non lus : un message explicite est
 /// renvoyé lorsque rien n'a pu être extrait.
 pub fn extract_browser_files(image_path: &str, out_dir: &Path) -> R<Vec<PathBuf>> {
+    extract_browser_files_with(image_path, out_dir, &|_| {})
+}
+
+/// Comme `extract_browser_files`, en signalant l'avancement via `progress`.
+pub fn extract_browser_files_with(
+    image_path: &str,
+    out_dir: &Path,
+    progress: &dyn Fn(&str),
+) -> R<Vec<PathBuf>> {
+    progress("Ouverture de l'image…");
     let img = Image::open(Path::new(image_path))?;
+    progress("Recherche des partitions…");
     let ntfs = partitions_where(&img, is_ntfs);
     let ext = partitions_where(&img, is_ext4);
     let apfs = partitions_where(&img, is_apfs);
     let f2fs = partitions_where(&img, is_f2fs);
     let fat = partitions_where(&img, is_fat);
     let mut extracted = Vec::new();
-    for (base, len) in ntfs.iter().copied() {
+    for (i, (base, len)) in ntfs.iter().copied().enumerate() {
         // Longueur inconnue (image de partition) -> fenêtre très large.
         let len = if len == 0 { u64::MAX / 2 } else { len };
         if let Ok(fs) = open_ntfs(&img, base, len) {
-            extract_volume(&fs, out_dir, &mut extracted);
+            extract_volume(&fs, out_dir, &mut extracted, progress, (i + 1, ntfs.len()));
         }
     }
-    for (base, len) in ext.iter().copied() {
+    for (i, (base, len)) in ext.iter().copied().enumerate() {
         let len = if len == 0 { u64::MAX / 2 } else { len };
         if let Ok(fs) = open_ext4(&img, base, len) {
+            progress(&format!("Volume ext4 {}/{} (Android)…", i + 1, ext.len()));
             extract_android(&fs, out_dir, &mut extracted);
         }
     }
@@ -743,6 +762,7 @@ pub fn extract_browser_files(image_path: &str, out_dir: &Path) -> R<Vec<PathBuf>
         let len = if len == 0 { u64::MAX / 2 } else { len };
         let Ok(reader) = open_window(&img, base, len) else { continue };
         let Ok(mut fs) = FatFs::open(reader) else { continue };
+        progress(&format!("Volume FAT {}/{}…", i + 1, fat.len()));
         let root = fs.root().unwrap_or_default();
         let mut seen = std::collections::HashSet::new();
         extract_fat(&mut fs, root, Path::new(&format!("vol{i}")), out_dir, &mut extracted, 0, &mut seen);
@@ -766,6 +786,7 @@ pub fn extract_browser_files(image_path: &str, out_dir: &Path) -> R<Vec<PathBuf>
             return Err("Aucun volume NTFS, ext4, FAT ou exFAT reconnu dans l'image.".into());
         }
     }
+    progress(&format!("{} fichier(s) de navigateur extrait(s).", extracted.len()));
     Ok(extracted)
 }
 
@@ -803,7 +824,20 @@ pub fn load_e01(image_path: &str) -> R<Vec<Artifact>> {
 
 #[cfg(test)]
 mod tests {
-    use super::{is_tor_dir, safe_name};
+    use super::{extract_browser_files_with, is_tor_dir, safe_name};
+
+    #[test]
+    fn progression_signale_ouverture_meme_en_erreur() {
+        let dir = tempfile::tempdir().unwrap();
+        let img = dir.path().join("x.E01");
+        std::fs::write(&img, b"pas une image").unwrap();
+        let msgs = std::cell::RefCell::new(Vec::<String>::new());
+        let r = extract_browser_files_with(img.to_str().unwrap(), dir.path(), &|m| {
+            msgs.borrow_mut().push(m.to_string())
+        });
+        assert!(r.is_err());
+        assert_eq!(msgs.borrow().first().map(String::as_str), Some("Ouverture de l'image…"));
+    }
 
     #[test]
     fn is_tor_dir_variantes() {
