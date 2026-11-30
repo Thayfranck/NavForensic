@@ -9,6 +9,7 @@ pub mod db;
 pub mod deepscan;
 pub mod ese;
 pub mod model;
+pub mod onion;
 pub mod carve;
 pub mod chromium_login;
 pub mod crypto;
