@@ -11,7 +11,8 @@ pub fn is_tor_state(head: &[u8]) -> bool {
 
 /// Au moins 2 directives torrc reconnaissables (evite les faux positifs sur un fichier texte quelconque).
 pub fn is_torrc_text(text: &str) -> bool {
-    Regex::new(TORRC_RE).map_or(false, |re| re.find_iter(text).count() >= 2)
+    static RE: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
+    RE.get_or_init(|| Regex::new(TORRC_RE).unwrap()).find_iter(text).count() >= 2
 }
 
 /// Date UTC `YYYY-MM-DD HH:MM:SS` ou `YYYY-MM-DDTHH:MM:SS` -> ms epoch.

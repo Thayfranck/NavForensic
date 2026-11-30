@@ -101,7 +101,11 @@ pub fn browser_version_install(path: &str) -> (Option<String>, Option<i64>) {
         }
     }
     // Tor Browser : tbb_version.json (prime sur compatibility.ini), cherche dans les 6 dossiers parents
-    for dir in profile.ancestors().take(7) {
+    // d'un profil de la famille Firefox seulement (évite des lectures inutiles pour Chromium).
+    let firefox_like = profile.join("compatibility.ini").exists()
+        || profile.join("prefs.js").exists()
+        || path.to_ascii_lowercase().contains("torbrowser");
+    for dir in profile.ancestors().take(if firefox_like { 7 } else { 0 }) {
         let found = [dir.join("tbb_version.json"), dir.join("Browser/tbb_version.json")]
             .iter()
             .find_map(|f| std::fs::read_to_string(f).ok())
