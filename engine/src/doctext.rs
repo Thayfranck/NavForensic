@@ -5,20 +5,40 @@ use std::io::Read;
 
 const CAP: u64 = 32 << 20;
 const MAX_MEMBRES: usize = 2000;
+/// Budget cumulé de texte produit par fichier (les plafonds par membre ne bornent pas la somme).
+const TOTAL_MAX_BYTES: u64 = 128 << 20;
 
 /// Textes `(sous-partie, texte)` ; sous-partie vide = le fichier lui-même.
 pub fn texts(name: &str, data: &[u8]) -> Vec<(String, String)> {
     texts_capped(name, data, CAP)
 }
 
-fn texts_capped(_name: &str, data: &[u8], cap: u64) -> Vec<(String, String)> {
-    if data.starts_with(b"PK\x03\x04") {
-        zip_texts(data, cap)
+fn texts_capped(name: &str, data: &[u8], cap: u64) -> Vec<(String, String)> {
+    texts_budget(name, data, cap, TOTAL_MAX_BYTES)
+}
+
+/// Invariant : la somme des longueurs des textes renvoyés est <= `total`.
+fn texts_budget(_name: &str, data: &[u8], cap: u64, total: u64) -> Vec<(String, String)> {
+    if data.starts_with(b"PK") {
+        zip_texts(data, cap, total)
     } else if data.starts_with(b"%PDF") {
-        pdf_texts(data, cap)
+        pdf_texts(data, cap, total)
     } else {
-        autres(data).into_iter().map(|t| (String::new(), t)).collect()
+        let mut out = Vec::new();
+        push(&mut out, &mut { total }, String::new(), autres(data));
+        out
     }
+}
+
+/// Ajoute les textes d'une unité s'ils tiennent tous dans le budget restant ; sinon rien.
+fn push(out: &mut Vec<(String, String)>, rem: &mut u64, sub: String, ts: Vec<String>) -> bool {
+    let n: u64 = ts.iter().map(|t| t.len() as u64).sum();
+    if n > *rem {
+        return false;
+    }
+    *rem -= n;
+    out.extend(ts.into_iter().map(|t| (sub.clone(), t)));
+    true
 }
 
 fn autres(data: &[u8]) -> Vec<String> {
@@ -31,18 +51,22 @@ fn autres(data: &[u8]) -> Vec<String> {
     v
 }
 
-fn zip_texts(data: &[u8], cap: u64) -> Vec<(String, String)> {
-    let mut out = Vec::new();
+fn zip_texts(data: &[u8], cap: u64, total: u64) -> Vec<(String, String)> {
+    let (mut out, mut rem) = (Vec::new(), total);
     let Ok(mut ar) = zip::ZipArchive::new(std::io::Cursor::new(data)) else { return out };
     for i in 0..ar.len().min(MAX_MEMBRES) {
         let Ok(f) = ar.by_index(i) else { continue };
         // la taille déclarée peut mentir : on borne aussi la lecture réelle
-        if f.is_dir() || f.size() > cap {
+        let lim = cap.min(rem);
+        if rem == 0 {
+            break;
+        }
+        if f.is_dir() || f.size() > lim {
             continue;
         }
         let nom = f.name().to_string();
         let mut buf = Vec::new();
-        if f.take(cap + 1).read_to_end(&mut buf).is_err() || buf.len() as u64 > cap {
+        if f.take(lim + 1).read_to_end(&mut buf).is_err() || buf.len() as u64 > lim {
             continue;
         }
         let ext = nom.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
@@ -50,9 +74,9 @@ fn zip_texts(data: &[u8], cap: u64) -> Vec<(String, String)> {
             let brut = String::from_utf8_lossy(&buf).into_owned();
             // sans balise (runs Word collés) puis avec espace (mots séparés)
             let (collé, espacé) = (strip(&brut, ""), strip(&brut, " "));
-            out.extend([brut, collé, espacé].map(|t| (nom.clone(), t)));
+            push(&mut out, &mut rem, nom, vec![brut, collé, espacé]);
         } else {
-            out.extend(autres(&buf).into_iter().map(|t| (nom.clone(), t)));
+            push(&mut out, &mut rem, nom, autres(&buf));
         }
     }
     out
@@ -63,9 +87,12 @@ fn strip(s: &str, by: &str) -> String {
     RE.get_or_init(|| regex::Regex::new(r"<[^>]*>").unwrap()).replace_all(s, by).into_owned()
 }
 
-fn pdf_texts(data: &[u8], cap: u64) -> Vec<(String, String)> {
+fn pdf_texts(data: &[u8], cap: u64, total: u64) -> Vec<(String, String)> {
     let latin1 = |b: &[u8]| b.iter().map(|&c| c as char).collect::<String>();
-    let mut out = vec![(String::new(), latin1(data))];
+    let (mut out, mut rem) = (Vec::new(), total);
+    if !push(&mut out, &mut rem, String::new(), vec![latin1(data)]) {
+        return out;
+    }
     let find = |from: usize, pat: &[u8]| data[from..].windows(pat.len()).position(|w| w == pat).map(|p| p + from);
     let mut pos = 0;
     while let Some(s) = find(pos, b"stream") {
@@ -80,11 +107,15 @@ fn pdf_texts(data: &[u8], cap: u64) -> Vec<(String, String)> {
         }
         let Some(end) = find(start, b"endstream") else { break };
         pos = end + 9;
+        let lim = cap.min(rem);
+        if rem == 0 {
+            break;
+        }
         let mut buf = Vec::new();
-        if flate2::read::ZlibDecoder::new(&data[start..end]).take(cap + 1).read_to_end(&mut buf).is_ok()
-            && buf.len() as u64 <= cap
+        if flate2::read::ZlibDecoder::new(&data[start..end]).take(lim + 1).read_to_end(&mut buf).is_ok()
+            && buf.len() as u64 <= lim
         {
-            out.push((format!("flux@{start}"), latin1(&buf)));
+            push(&mut out, &mut rem, format!("flux@{start}"), vec![latin1(&buf)]);
         }
     }
     out
@@ -141,6 +172,16 @@ mod tests {
     fn zip_corrompu_sans_panique() {
         let z = zip_of(&[("word/document.xml", b"<w:t>abc</w:t>")]);
         let _ = texts("x.docx", &z[..z.len() / 2]);
+    }
+    #[test]
+    fn budget_total_plafonne() {
+        let m = [b'x'; 100];
+        let names: Vec<String> = (0..10).map(|i| format!("{i}.bin")).collect();
+        let files: Vec<(&str, &[u8])> = names.iter().map(|n| (n.as_str(), &m[..])).collect();
+        // invariant : somme des longueurs des textes renvoyés <= budget total (ici 2 membres de 100)
+        let r = texts_budget("x.zip", &zip_of(&files), 1000, 250);
+        let somme: usize = r.iter().map(|(_, t)| t.len()).sum();
+        assert!(somme <= 250 && somme >= 200, "somme = {somme}");
     }
     #[test]
     fn membre_au_dela_du_plafond_ignore() {
