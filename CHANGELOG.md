@@ -37,6 +37,16 @@ le versionnement suit [SemVer](https://semver.org/lang/fr/) à partir de 2.x.
 - Une adresse `.onion` découpée sans le mot « onion » à proximité n'est pas retenue ; une
   adresse sans suffixe ou reconstituée n'est retenue que si sa somme de contrôle v3 est
   valide. Un fichier `state` sans l'en-tête `# Tor state file` est ignoré.
+- Plafonds de l'analyse approfondie : fichier lu entier ≤ 32 Mio (au-delà : ignoré et
+  compté) ; membres de zip ≤ 32 Mio, 2000 au plus, un seul niveau d'imbrication ;
+  profondeur d'arborescence ≤ 64.
+- Dossiers exclus : `Windows`, `Program Files`, `Program Files (x86)`, `ProgramData/Microsoft`,
+  `System Volume Information`, et `proc`, `sys`, `system` à la racine ext4.
+- Extensions exclues de la recherche .onion : `exe dll sys mui cat msi cab jpg jpeg png gif
+  bmp ico webp heic tif tiff mp3 mp4 m4a avi mkv mov wmv wav flac ogg iso vmdk vhd vhdx pf
+  etl evtx` ; `pagefile.sys`, `hiberfil.sys` et `swapfile.sys` sont exclus.
+- La corbeille (`$Recycle.Bin`) n'est pas exclue. Les signatures Tor sur les noms
+  (`tor.exe`…) sont testées avant l'exclusion par extension.
 - Hors périmètre : bouton Annuler ; ROT13 et autres chiffrements ; OCR d'images ; archives
   7z/rar ; volumes APFS/F2FS ; texte PDF découpé entre opérateurs `Tj`.
 
