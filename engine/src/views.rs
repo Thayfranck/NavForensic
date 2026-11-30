@@ -40,6 +40,7 @@ pub const TIMELINE_CORE: &[&str] = &[
     "Saisie omnibox",
     "Marque-page",
     "Identifiant",
+    "Activite Tor",
 ];
 pub const TIMELINE_NOISY: &[&str] = &["Cookie", "Autofill", "Formulaire"];
 
@@ -72,6 +73,7 @@ fn timeline_cfg(cat: &str) -> Option<(&'static str, &'static str, Vec<&'static s
             "Derniere utilisation",
             vec!["Hote", "URL origine", "Nom utilisateur"],
         )),
+        "Activite Tor (state)" => Some(("Activite Tor", "Date", vec!["Element", "Valeur"])),
         _ => None,
     }
 }

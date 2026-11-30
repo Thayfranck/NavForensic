@@ -23,6 +23,7 @@ pub mod report;
 pub mod sessions;
 pub mod taxonomy;
 pub mod time;
+pub mod tor;
 pub mod views;
 
 pub use model::{Artifact, Category, Cell, Row};
@@ -93,6 +94,18 @@ pub fn browser_version_install(path: &str) -> (Option<String>, Option<i64>) {
             if let Ok(ms) = digits.parse::<i64>() {
                 installed = Some(ms);
             }
+        }
+    }
+    // Tor Browser : tbb_version.json (prime sur compatibility.ini), cherche dans les 6 dossiers parents
+    for dir in profile.ancestors().take(7) {
+        let found = [dir.join("tbb_version.json"), dir.join("Browser/tbb_version.json")]
+            .iter()
+            .find_map(|f| std::fs::read_to_string(f).ok())
+            .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+            .and_then(|j| j["version"].as_str().map(str::to_string));
+        if found.is_some() {
+            version = found;
+            break;
         }
     }
     // Chromium : <User Data>/Last Version (parent du dossier de profil)
@@ -180,11 +193,24 @@ pub fn detect(path: &Path) -> Option<&'static str> {
         if n.starts_with("webcachev") && n.ends_with(".dat") {
             return Some("ie_webcache");
         }
+        // torrc : nom torrc* et contenu reconnaissable (lecture bornee a 64 Ko)
+        if n.starts_with("torrc") {
+            let mut buf = Vec::new();
+            if let Ok(f) = std::fs::File::open(path) {
+                let _ = f.take(65536).read_to_end(&mut buf);
+            }
+            if tor::is_torrc_text(&String::from_utf8_lossy(&buf)) {
+                return Some("tor_torrc");
+            }
+        }
     }
     let mut f = std::fs::File::open(path).ok()?;
     let mut head = [0u8; 16];
     let n = f.read(&mut head).ok()?;
     let head = &head[..n];
+    if tor::is_tor_state(head) {
+        return Some("tor_state");
+    }
     if head.starts_with(b"SNSS") {
         return Some("chromium_session");
     }
@@ -323,6 +349,7 @@ fn labels(kind: &str) -> (&'static str, String) {
         k if k.starts_with("firefox_") => "Firefox",
         k if k.starts_with("safari_") => "Safari",
         "ie_webcache" => "Internet Explorer / Edge Legacy",
+        k if k.starts_with("tor_") => TOR_BROWSER,
         _ => "?",
     };
     let kindlbl = match kind {
@@ -346,6 +373,8 @@ fn labels(kind: &str) -> (&'static str, String) {
         "safari_downloads" => "Downloads.plist",
         "safari_bookmarks" => "Bookmarks.plist",
         "ie_webcache" => "WebCacheV01.dat (ESE)",
+        "tor_state" => "Tor state",
+        "tor_torrc" => "torrc",
         other => other,
     };
     (browser, kindlbl.to_string())
@@ -377,6 +406,8 @@ pub fn load_artifact(path_str: &str, evidence: Option<String>) -> Result<Artifac
         "safari_downloads" => parsers::safari_downloads(path)?,
         "safari_bookmarks" => parsers::safari_bookmarks(path)?,
         "ie_webcache" => ese::parse_ie_webcache(path)?,
+        "tor_state" => tor::tor_state(path)?,
+        "tor_torrc" => tor::tor_torrc(path)?,
         _ => {
             let dbh = db::ReadOnlyDb::open(path)?;
             match kind {
