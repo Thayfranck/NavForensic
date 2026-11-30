@@ -93,6 +93,15 @@ fn normalize(text: &str) -> String {
     re(&SUF, r"(?i)(?:\s*\.\s*|\s+(?:dot|point)\s+)onion\b").replace_all(&s, ".onion").into_owned()
 }
 
+/// `text[start..end]` est un jeton [A-Za-z0-9] entier (bornes non alphanumériques) et d'une seule casse.
+fn standalone_token(text: &str, start: usize, end: usize) -> bool {
+    let b = text.as_bytes();
+    let tok = &b[start..end];
+    (start == 0 || !b[start - 1].is_ascii_alphanumeric())
+        && b.get(end).map_or(true, |c| !c.is_ascii_alphanumeric())
+        && (!tok.iter().any(u8::is_ascii_uppercase) || !tok.iter().any(u8::is_ascii_lowercase))
+}
+
 struct Scan<'a> {
     seen: HashSet<String>,
     out: &'a mut Vec<OnionHit>,
@@ -140,6 +149,11 @@ impl Scan<'_> {
                     // « Obfusque » seulement si la fenêtre elle-même enjambe des séparateurs
                     let spread = w[55].0 - w[0].0 > 55;
                     if spread && !near_onion {
+                        continue;
+                    }
+                    // sans séparateur : jeton isolé d'exactement 56 caractères, d'une seule casse
+                    // (sinon tout texte base64 d'un disque finit par produire une fenêtre valide)
+                    if !spread && !standalone_token(&norm, w[0].0, w[55].0 + 1) {
                         continue;
                     }
                     let form = forced.unwrap_or(if spread { "Obfusque" } else { "Sans suffixe" });
@@ -222,6 +236,28 @@ mod tests {
     fn sans_suffixe() {
         let a = a();
         assert_eq!(forms(&format!("clé: {a} fin")), vec![(format!("{a}.onion"), "Sans suffixe")]);
+    }
+
+    #[test]
+    fn base64_aleatoire_sans_faux_positif() {
+        const ALPH: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        let mut x: u64 = 7;
+        let mut text = String::with_capacity(4 << 20);
+        while text.len() < 4 << 20 {
+            x = x.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            text.push(if (x >> 20) % 77 == 0 { '\n' } else { ALPH[((x >> 33) % 64) as usize] as char });
+        }
+        let bad: Vec<_> = forms(&text).into_iter().filter(|(_, f)| matches!(*f, "Sans suffixe" | "Obfusque")).collect();
+        assert!(bad.is_empty(), "{bad:?}");
+    }
+
+    #[test]
+    fn sans_suffixe_dans_un_jeton_plus_long_ignore() {
+        let a = a();
+        assert!(find_onions(&format!("x{a}")).is_empty());
+        let mixed: String = a.chars().enumerate().map(|(i, c)| if i % 2 == 0 { c.to_ascii_uppercase() } else { c }).collect();
+        assert!(find_onions(&format!("clé: {mixed} fin")).is_empty());
+        assert_eq!(forms(&format!("clé: {} fin", a.to_ascii_uppercase())), vec![(format!("{a}.onion"), "Sans suffixe")]);
     }
 
     #[test]
