@@ -200,16 +200,47 @@ fn label_for(p: &str) -> String {
 }
 
 fn load_into(arts: &mut Vec<Artifact>, paths: Vec<String>) -> LoadSummary {
+    load_into_with(arts, paths, None, &|_, _, _| {})
+}
+
+/// Avancement envoyé à l'interface pendant un chargement long.
+#[derive(Clone, Serialize)]
+struct LoadProgress {
+    message: String,
+    done: u32,
+    total: u32,
+}
+
+/// Émet `load-progress` (total 0 = avancement indéterminé). Erreurs d'émission ignorées.
+fn emitter(app: &tauri::AppHandle) -> impl Fn(&str, u32, u32) + Sync + '_ {
+    move |message, done, total| {
+        let _ = tauri::Emitter::emit(app, "load-progress", LoadProgress { message: message.to_string(), done, total });
+    }
+}
+
+/// `on(i, n, fichier)` est appelé avant chaque fichier ; `scelle` préfixe l'évidence.
+fn load_into_with(
+    arts: &mut Vec<Artifact>,
+    paths: Vec<String>,
+    scelle: Option<&str>,
+    on: &dyn Fn(usize, usize, &str),
+) -> LoadSummary {
     let mut loaded = 0;
     let mut errors = Vec::new();
-    for p in paths {
+    let n = paths.len();
+    for (i, p) in paths.into_iter().enumerate() {
         let fname = Path::new(&p)
             .file_name()
             .and_then(|x| x.to_str())
             .unwrap_or("?")
             .to_string();
+        on(i, n, &fname);
+        let evidence = match scelle {
+            Some(s) => format!("{s} / {}", label_for(&p)),
+            None => label_for(&p),
+        };
         // chaque fichier est isole : une panique sur l'un n'empeche pas les autres
-        let res = catch_unwind(AssertUnwindSafe(|| nf::load_artifact(&p, Some(label_for(&p)))));
+        let res = catch_unwind(AssertUnwindSafe(|| nf::load_artifact(&p, Some(evidence.clone()))));
         match res {
             Ok(Ok(a)) => {
                 arts.push(a);
@@ -232,8 +263,22 @@ fn add_paths(state: tauri::State<AppState>, paths: Vec<String>) -> Result<LoadSu
 }
 
 #[tauri::command]
-fn load_e01(state: tauri::State<AppState>, path: String) -> Result<LoadSummary, String> {
-    let arts = &state.arts;
+async fn load_e01(app: tauri::AppHandle, path: String) -> Result<LoadSummary, String> {
+    // Hors du thread principal : la fenêtre reste réactive et affiche l'avancement.
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = tauri::Manager::state::<AppState>(&app);
+        let emit = emitter(&app);
+        load_e01_job(&state.arts, &path, &emit)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+fn load_e01_job(
+    arts: &Mutex<Vec<Artifact>>,
+    path: &str,
+    emit: &(dyn Fn(&str, u32, u32) + Sync),
+) -> Result<LoadSummary, String> {
     run(move || -> Result<LoadSummary, String> {
         let ts = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -241,7 +286,7 @@ fn load_e01(state: tauri::State<AppState>, path: String) -> Result<LoadSummary, 
             .unwrap_or(0);
         let tmp = std::env::temp_dir().join(format!("navforensics_e01_{ts}"));
         std::fs::create_dir_all(&tmp).map_err(|e| e.to_string())?;
-        let files = nf::e01::extract_browser_files(&path, &tmp)?;
+        let files = nf::e01::extract_browser_files_with(path, &tmp, &|m| emit(m, 0, 0))?;
         // Les bases SQLite sont chargées ; les sidecars -wal/-shm restent sur
         // disque à côté et sont repris automatiquement à la lecture.
         let paths: Vec<String> = files
@@ -253,7 +298,8 @@ fn load_e01(state: tauri::State<AppState>, path: String) -> Result<LoadSummary, 
             .map(|f| f.to_string_lossy().to_string())
             .collect();
         let mut a = lock(arts);
-        Ok(load_into(&mut a, paths))
+        let on = |i: usize, n: usize, f: &str| emit(&format!("Analyse {}/{n} : {f}", i + 1), i as u32, n as u32);
+        Ok(load_into_with(&mut a, paths, None, &on))
     })?
 }
 
