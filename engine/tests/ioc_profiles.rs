@@ -94,3 +94,39 @@ fn sync_accounts_and_extensions() {
 
     std::fs::remove_dir_all(&dir).ok();
 }
+
+#[test]
+fn extensions_tor_browser() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("extensions.json"),
+        r#"{"addons":[{"id":"x@y","version":"1.0","location":"app-profile","defaultLocale":{"name":"NoScript"},"userPermissions":{"permissions":["tabs"]}}]}"#,
+    )
+    .unwrap();
+    let db = dir.path().join("places.sqlite");
+    std::fs::write(&db, b"placeholder").unwrap();
+    let arts = vec![art_with(db.to_str().unwrap(), "Tor Browser", vec![])];
+    assert!(!nf::build_extensions(&arts).is_empty(), "extensions Tor non lues");
+}
+
+fn places_with_prefs(prefs: &str) -> tempfile::TempDir {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("compta").join("2019");
+    std::fs::create_dir_all(&dir).unwrap();
+    let c = rusqlite::Connection::open(dir.join("places.sqlite")).unwrap();
+    c.execute_batch("CREATE TABLE moz_places(id INTEGER PRIMARY KEY, url TEXT, title TEXT, visit_count INTEGER, last_visit_date INTEGER); CREATE TABLE moz_historyvisits(id INTEGER PRIMARY KEY, place_id INT, visit_date INT, visit_type INT, from_visit INT);").unwrap();
+    drop(c);
+    std::fs::write(dir.join("prefs.js"), prefs).unwrap();
+    tmp
+}
+
+#[test]
+fn tor_renomme_reconnu_par_prefs() {
+    let tor = places_with_prefs("user_pref(\"extensions.torlauncher.prompt_at_startup\", false);\n");
+    let p = tor.path().join("compta/2019/places.sqlite");
+    assert_eq!(nf::load_artifact(p.to_str().unwrap(), None).unwrap().browser, "Tor Browser");
+
+    let ff = places_with_prefs("user_pref(\"browser.startup.page\", 3);\n");
+    let p = ff.path().join("compta/2019/places.sqlite");
+    assert_eq!(nf::load_artifact(p.to_str().unwrap(), None).unwrap().browser, "Firefox");
+}

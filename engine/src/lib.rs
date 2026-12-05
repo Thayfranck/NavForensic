@@ -248,6 +248,21 @@ pub fn detect(path: &Path) -> Option<&'static str> {
 }
 
 const CHROMIUM: &str = "Chromium (Chrome/Edge/Brave/Opera/Vivaldi)";
+pub const TOR_BROWSER: &str = "Tor Browser";
+
+/// Firefox et ses dérivés (Tor Browser) : mêmes fichiers de profil.
+pub fn is_firefox_family(browser: &str) -> bool {
+    browser == "Firefox" || browser == TOR_BROWSER
+}
+
+/// `prefs.js` d'un Tor Browser : reconnaît un dossier Tor renommé.
+pub fn is_tor_prefs(text: &str) -> bool {
+    static RE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    RE.get_or_init(|| {
+        regex::Regex::new(r#"(?i)user_pref\("(?:extensions\.torlauncher|extensions\.torbutton|torbrowser\.)"#).unwrap()
+    })
+    .is_match(text)
+}
 
 /// Signatures de chemin (desktop + conteneurs/paquets mobiles) → navigateur.
 /// Reconnaît les éditeurs Chromium au-delà des cinq de bureau : Samsung
@@ -283,6 +298,12 @@ const BROWSER_PATH_SIGS: &[(&[&str], &str)] = &[
 /// paquet/conteneur mobile). S'applique quand la détection par contenu a rendu
 /// l'étiquette Chromium générique.
 fn refine_browser(browser: &str, path: &str) -> String {
+    if browser == "Firefox" {
+        let p = path.to_ascii_lowercase().replace('\\', "/");
+        if ["torbrowser", "tor browser", "tor-browser"].iter().any(|s| p.contains(s)) {
+            return TOR_BROWSER.to_string();
+        }
+    }
     if browser == CHROMIUM {
         let p = path.to_ascii_lowercase().replace('\\', "/");
         for (sigs, name) in BROWSER_PATH_SIGS {
@@ -333,7 +354,13 @@ pub fn load_artifact(path_str: &str, evidence: Option<String>) -> Result<Artifac
     let kind = detect(path)
         .ok_or_else(|| format!("Type de base non reconnu : {}", path.display()))?;
     let (browser, kindlbl) = labels(kind);
-    let browser = refine_browser(browser, path_str);
+    let mut browser = refine_browser(browser, path_str);
+    if browser == "Firefox" {
+        let prefs = path.with_file_name("prefs.js");
+        if std::fs::read_to_string(prefs).is_ok_and(|t| is_tor_prefs(&t)) {
+            browser = TOR_BROWSER.to_string();
+        }
+    }
     let sha = sha256_file(path)?;
     let evidence = evidence.unwrap_or_else(|| {
         path.file_name().and_then(|n| n.to_str()).unwrap_or("?").to_string()
@@ -442,5 +469,10 @@ mod browser_tests {
         assert_eq!(refine_browser(CHROMIUM, "%APPDATA%/Opera Software/Opera GX Stable/History"), "Opera GX");
         assert_eq!(refine_browser(CHROMIUM, "E:/extraction/History"), CHROMIUM); // inconnu -> generique
         assert_eq!(refine_browser("Firefox", "/x/places.sqlite"), "Firefox");
+        assert_eq!(refine_browser("Firefox", r"C:\Users\x\Desktop\Tor Browser\Browser\TorBrowser\Data\Browser\profile.default\places.sqlite"), "Tor Browser");
+        assert_eq!(refine_browser("Firefox", "/home/x/tor-browser/Browser/TorBrowser/Data/Browser/profile.default/places.sqlite"), "Tor Browser");
+        assert_eq!(refine_browser("Firefox", "/Users/x/Library/Application Support/TorBrowser-Data/Browser/abc.default/places.sqlite"), "Tor Browser");
+        assert_eq!(refine_browser("Firefox", "C:/Users/x/AppData/Roaming/Mozilla/Firefox/Profiles/a.default/places.sqlite"), "Firefox");
+        assert_eq!(refine_browser(CHROMIUM, "D:/Tor Browser/History"), CHROMIUM);
     }
 }

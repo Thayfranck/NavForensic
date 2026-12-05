@@ -798,7 +798,7 @@ fn firefox_passwords(
         } else {
             let a = lock(arts);
             for art in a.iter() {
-                if art.browser.to_lowercase().contains("firefox") {
+                if nf::is_firefox_family(&art.browser) {
                     if let Some(p) = std::path::Path::new(&art.path).parent() {
                         let pb = p.to_path_buf();
                         if !dirs.contains(&pb) {
