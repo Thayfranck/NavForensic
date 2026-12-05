@@ -457,6 +457,7 @@ const BROWSER_PRESETS = [
   "Chromium",
   "Firefox",
   "Tor Browser",
+  "Mi Browser",
   "Safari",
   "Internet Explorer / Edge Legacy",
 ];
@@ -590,6 +591,11 @@ const HELP_LOCATIONS: { b: string; win: string; other: string }[] = [
     b: "Tor Browser",
     win: "<installation>\\Tor Browser\\Browser\\TorBrowser\\Data\\Browser\\profile.default (+ Data\\Tor\\state, torrc)",
     other: "Linux : tor-browser/Browser/TorBrowser/Data/… · macOS : ~/Library/Application Support/TorBrowser-Data",
+  },
+  {
+    b: "Mi Browser",
+    win: "— (Android uniquement)",
+    other: "Android : /data/data/com.mi.globalbrowser/databases/browser2.db (ou com.android.browser, com.miui.browser)",
   },
   {
     b: "Safari",

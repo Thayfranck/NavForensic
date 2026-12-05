@@ -4,6 +4,16 @@ Toutes les modifications notables de NavForensics sont consignées ici.
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) ;
 le versionnement suit [SemVer](https://semver.org/lang/fr/) à partir de 2.x.
 
+## [2.14.0]
+
+### Ajouté
+- **Mi Browser (Xiaomi)** : base `browser2.db` (paquets `com.mi.globalbrowser`,
+  `com.android.browser`, `com.miui.browser`, `com.xiaomi.browser`), reconnue par son contenu.
+  Visites (première et dernière date, nombre, saisie manuelle), marque-pages (dont supprimés),
+  **journal des suppressions d'historique**, sites les plus visités (dont retirés).
+  Schéma relevé dans l'APK 14.68.1 ; ancienne table MIUI `history` également lue.
+  Extraction depuis les images Android (ext4).
+
 ## [2.13.1]
 
 ### Corrigé

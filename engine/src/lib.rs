@@ -24,6 +24,7 @@ pub mod sessions;
 pub mod taxonomy;
 pub mod time;
 pub mod tor;
+pub mod mibrowser;
 pub mod views;
 
 pub use model::{Artifact, Category, Cell, Row};
@@ -235,7 +236,9 @@ pub fn detect(path: &Path) -> Option<&'static str> {
     let dbh = db::ReadOnlyDb::open(path).ok()?;
     let t = dbh.table_names();
     let has = |n: &str| t.contains(n);
-    if has("moz_places") {
+    if mibrowser::history_table(&dbh).is_some() {
+        Some("mibrowser")
+    } else if has("moz_places") {
         Some("firefox_places")
     } else if has("moz_cookies") {
         Some("firefox_cookies")
@@ -339,6 +342,7 @@ fn labels(kind: &str) -> (&'static str, String) {
         k if k.starts_with("safari_") => "Safari",
         "ie_webcache" => "Internet Explorer / Edge Legacy",
         "tor_state" | "tor_torrc" => TOR_BROWSER,
+        "mibrowser" => mibrowser::MI_BROWSER,
         _ => "?",
     };
     let kindlbl = match kind {
@@ -363,6 +367,7 @@ fn labels(kind: &str) -> (&'static str, String) {
         "safari_bookmarks" => "Bookmarks.plist",
         "ie_webcache" => "WebCacheV01.dat (ESE)",
         "tor_state" => "Tor state",
+        "mibrowser" => "browser2.db",
         "tor_torrc" => "torrc",
         other => other,
     };
@@ -412,6 +417,7 @@ pub fn load_artifact(path_str: &str, evidence: Option<String>) -> Result<Artifac
                 "firefox_formhistory" => parsers::firefox_formhistory(&dbh)?,
                 "firefox_favicons" => parsers::firefox_favicons(&dbh)?,
                 "safari_history" => parsers::safari_history(&dbh)?,
+                "mibrowser" => mibrowser::mi_browser(&dbh)?,
                 _ => vec![],
             }
         }

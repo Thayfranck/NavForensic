@@ -707,6 +707,17 @@ fn extract_android(ext: &Ext4, out: &Path, extracted: &mut Vec<PathBuf>) {
         }
     }
 
+    // Mi Browser (Xiaomi) : databases/browser2.db, selon la variante du paquet.
+    for pkg in ["com.mi.globalbrowser", "com.android.browser", "com.miui.browser", "com.xiaomi.browser"] {
+        for root in ANDROID_ROOTS {
+            let dest = out.join("android").join(pkg).join("browser2.db");
+            if grab_ext4_with_sidecars(ext, &format!("{root}/{pkg}/databases/browser2.db"), &dest) {
+                extracted.push(dest);
+                break;
+            }
+        }
+    }
+
     // Firefox Android : files/mozilla/<profil>/.
     for root in ANDROID_ROOTS {
         let before = extracted.len();
