@@ -4,6 +4,13 @@ Toutes les modifications notables de NavForensics sont consignées ici.
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) ;
 le versionnement suit [SemVer](https://semver.org/lang/fr/) à partir de 2.x.
 
+## [2.13.1]
+
+### Corrigé
+- Détection automatique : les sessions (Chromium `Sessions/`, Firefox/Tor
+  `sessionstore-backups/`) sont désormais chargées ; la vue « Derniers onglets ouverts »
+  n'était pas alimentée.
+
 ## [2.13.0]
 
 ### Ajouté

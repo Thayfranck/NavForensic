@@ -1147,6 +1147,14 @@ fn chromium_profile_files(out: &mut Vec<String>, profile: &Path) {
     }
     // Chromium recent : cookies dans Network/
     exists_push(out, profile.join("Network").join("Cookies"));
+    dir_files_push(out, &profile.join("Sessions"));
+}
+
+/// Fichiers d'un dossier de sessions (derniers onglets ouverts).
+fn dir_files_push(out: &mut Vec<String>, dir: &Path) {
+    for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        exists_push(out, e.path());
+    }
 }
 
 fn scan_chromium_root(out: &mut Vec<String>, root: &Path) {
@@ -1197,6 +1205,7 @@ fn autodetect_paths() -> Vec<String> {
                     ] {
                         exists_push(&mut out, p.join(f));
                     }
+                    dir_files_push(&mut out, &p.join("sessionstore-backups"));
                 }
             }
         }
@@ -1215,6 +1224,7 @@ fn autodetect_paths() -> Vec<String> {
                 for f in ["places.sqlite", "cookies.sqlite", "formhistory.sqlite", "logins.json", "favicons.sqlite", "sessionstore.jsonlz4"] {
                     exists_push(&mut out, prof.join(f));
                 }
+                dir_files_push(&mut out, &prof.join("sessionstore-backups"));
                 for f in nf::e01::TOR_FILES {
                     exists_push(&mut out, tor.join(nf::e01::TOR_DATA).join(f));
                 }
