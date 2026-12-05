@@ -212,6 +212,14 @@ tbody tr.selected td { background: rgba(56,189,248,.22); }
   width: 720px; max-width: 92vw; max-height: 82vh; overflow: auto; padding: 16px 18px;
 }
 .modal h3 { margin: 0 0 10px; }
+.overlay.busy progress { width: 100%; margin: 10px 0 6px; }
+.spinner {
+  width: 28px; height: 28px; margin: 4px 0 10px; border-radius: 50%;
+  border: 3px solid var(--border); border-top-color: var(--accent);
+  animation: spin 0.9s linear infinite;
+}
+@keyframes spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .spinner { animation: none; } }
 .modal .field { margin-bottom: 8px; }
 .modal .k { color: var(--muted); font-size: 12px; }
 .modal .v { white-space: pre-wrap; word-break: break-word; }

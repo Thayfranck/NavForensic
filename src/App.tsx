@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { open, save, message, ask } from "@tauri-apps/plugin-dialog";
+import { listen } from "@tauri-apps/api/event";
 import {
   api,
   cellSortKey,
@@ -1308,6 +1309,29 @@ export function App() {
     await message(txt, { title: "NavForensics — erreur", kind: "error" });
   };
 
+  // Fenêtre de progression des chargements longs (événement "load-progress" du backend).
+  const [progress, setProgress] = useState<
+    { title: string; message: string; done: number; total: number; start: number } | null
+  >(null);
+  const [, setTick] = useState(0);
+  useEffect(() => {
+    if (!progress) return;
+    const id = setInterval(() => setTick((t) => t + 1), 1000);
+    return () => clearInterval(id);
+  }, [progress !== null]);
+  const withProgress = async <T,>(title: string, job: () => Promise<T>): Promise<T> => {
+    setProgress({ title, message: "", done: 0, total: 0, start: Date.now() });
+    const unlisten = await listen<{ message: string; done: number; total: number }>("load-progress", (e) =>
+      setProgress((p) => (p ? { ...p, ...e.payload } : p)),
+    );
+    try {
+      return await job();
+    } finally {
+      unlisten();
+      setProgress(null);
+    }
+  };
+
   const summary = async (s: { loaded: number; errors: string[] }) => {
     let msg = `${s.loaded} base(s) chargée(s).`;
     if (s.errors.length) {
@@ -1339,7 +1363,8 @@ export function App() {
       });
       if (!picked) return;
       const path = Array.isArray(picked) ? picked[0] : picked;
-      await summary(await api.loadE01(path));
+      const s = await withProgress("Chargement de l'image…", () => api.loadE01(path));
+      await summary(s);
       await refreshOverview();
     } catch (e) {
       await reportError(e);
@@ -2892,6 +2917,25 @@ export function App() {
               </div>
             ))}
             <button className="btn" onClick={() => setShowCase(false)}>Enregistrer</button>
+          </div>
+        </div>
+      )}
+
+      {progress && (
+        <div className="overlay busy" role="dialog" aria-live="polite">
+          <div className="modal">
+            <h3>{progress.title}</h3>
+            <div className="spinner" aria-hidden="true" />
+            <div className="v">{progress.message || "…"}</div>
+            {progress.total > 0 ? <progress value={progress.done} max={progress.total} /> : <progress />}
+            <div className="k">
+              Temps écoulé :{" "}
+              {(() => {
+                const s = Math.floor((Date.now() - progress.start) / 1000);
+                return `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
+              })()}
+            </div>
+            <div className="k">Une grosse image peut prendre plusieurs minutes ; le compteur prouve que le traitement continue.</div>
           </div>
         </div>
       )}

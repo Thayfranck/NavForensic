@@ -165,11 +165,11 @@ Comportement :
   3. `"Volume NTFS {i}/{n} — utilisateur « {user} »…"`, `"Volume ext4 {i}/{n} (Android)…"`, `"Volume FAT {i}/{n}…"`
   4. `"{k} fichier(s) de navigateur extrait(s)."`
 
-- [ ] **Step 1 : test en échec** `progression_signale_ouverture_meme_en_erreur` : un fichier `x.E01` contenant `b"pas une image"` donne `Err`, et le premier message reçu (collecté dans un `RefCell<Vec<String>>`) vaut `"Ouverture de l'image…"`.
-- [ ] **Step 2 :** `cargo test -p navforensics-engine progression_signale`. Attendu : échec de compilation.
-- [ ] **Step 3 :** faire passer `progress: &dyn Fn(&str)` aux fonctions `extract_*`.
-- [ ] **Step 4 :** `cargo test -p navforensics-engine`. Attendu : tout passe.
-- [ ] **Step 5 :** `git commit -m "feat(e01): callback de progression pendant l'extraction"`
+- [x] **Step 1 : test en échec** `progression_signale_ouverture_meme_en_erreur` : un fichier `x.E01` contenant `b"pas une image"` donne `Err`, et le premier message reçu (collecté dans un `RefCell<Vec<String>>`) vaut `"Ouverture de l'image…"`.
+- [x] **Step 2 :** `cargo test -p navforensics-engine progression_signale`. Attendu : échec de compilation.
+- [x] **Step 3 :** faire passer `progress: &dyn Fn(&str)` aux fonctions `extract_*`.
+- [x] **Step 4 :** `cargo test -p navforensics-engine`. Attendu : tout passe.
+- [x] **Step 5 :** `git commit -m "feat(e01): callback de progression pendant l'extraction"`
 
 ### Task 5 : Commandes asynchrones et événement `load-progress`
 
@@ -182,9 +182,9 @@ Comportement :
 - Produces: `async fn load_e01(app: tauri::AppHandle, path: String) -> Result<LoadSummary, String>`, qui exécute le travail dans `tauri::async_runtime::spawn_blocking` puis `run(...)`. Le nom d'invocation et les arguments restent ceux d'aujourd'hui.
 - Pendant l'extraction, les messages partent avec `done = total = 0`. Pendant l'analyse, le message est `"Analyse {i}/{n} : {fichier}"`.
 
-- [ ] **Step 1 :** implémenter. C'est de la plomberie Tauri : elle est vérifiée par la compilation et en Task 6.
-- [ ] **Step 2 :** `cargo build` dans `src-tauri` et `cargo test --workspace`. Attendu : compilation sans nouvel avertissement, tests verts.
-- [ ] **Step 3 :** `git commit -m "feat(e01): load_e01 asynchrone, émission de load-progress"`
+- [x] **Step 1 :** implémenter. C'est de la plomberie Tauri : elle est vérifiée par la compilation et en Task 6.
+- [x] **Step 2 :** `cargo build` dans `src-tauri` et `cargo test --workspace`. Attendu : compilation sans nouvel avertissement, tests verts.
+- [x] **Step 3 :** `git commit -m "feat(e01): load_e01 asynchrone, émission de load-progress"`
 
 ### Task 6 : Modale de progression
 
@@ -204,11 +204,11 @@ Modale : `<div className="overlay busy" role="dialog" aria-live="polite">`, sans
 
 Le résumé ou l'erreur ne s'affiche qu'après la fermeture de la modale.
 
-- [ ] **Step 1 :** implémenter, avec `loadE01` qui passe par `withProgress("Chargement de l'image…", …)`.
-- [ ] **Step 2 :** `npx tsc --noEmit`. Attendu : aucune erreur.
-- [ ] **Step 3 :** `npm run tauri dev`, puis « 💽 Image E01 » sur une grosse image. Attendu : le spinner tourne, le compteur avance, les messages « Volume NTFS… » défilent, puis la barre se remplit pendant « Analyse i/n ». Un clic sur le fond ne ferme rien.
-- [ ] **Step 4 :** charger un `.E01` qui est un texte renommé. Attendu : la modale disparaît, puis la boîte d'erreur s'affiche.
-- [ ] **Step 5 :** `git commit -m "feat(ui): fenêtre de progression du chargement"`
+- [x] **Step 1 :** implémenter, avec `loadE01` qui passe par `withProgress("Chargement de l'image…", …)`.
+- [x] **Step 2 :** `npx tsc --noEmit`. Attendu : aucune erreur.
+- [ ] **Step 3 (à faire par l'utilisateur, aucune image E01 disponible le 2026-12-05) :** `npm run tauri dev`, puis « 💽 Image E01 » sur une grosse image. Attendu : le spinner tourne, le compteur avance, les messages « Volume NTFS… » défilent, puis la barre se remplit pendant « Analyse i/n ». Un clic sur le fond ne ferme rien.
+- [ ] **Step 4 (idem) :** charger un `.E01` qui est un texte renommé. Attendu : la modale disparaît, puis la boîte d'erreur s'affiche.
+- [x] **Step 5 :** `git commit -m "feat(ui): fenêtre de progression du chargement"`
 
 ---
 
