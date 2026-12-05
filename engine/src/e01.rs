@@ -381,6 +381,7 @@ const PROFILE_LEGACY: &[&str] = &[
 
 /// Extrait tous les fichiers de profil de navigateur d'un volume NTFS.
 fn extract_volume(fs: &NtfsFs<OffsetReaderAny>, out: &Path, extracted: &mut Vec<PathBuf>) {
+    extract_tor_ntfs(fs, out, extracted);
     let users = list_dir(fs, "Users");
     for (user, is_dir) in users {
         let Some(user_out) = safe_name(&user).filter(|_| is_dir) else { continue };
@@ -450,6 +451,43 @@ fn extract_volume(fs: &NtfsFs<OffsetReaderAny>, out: &Path, extracted: &mut Vec<
                 let src = format!("{ff}/{profile}/{f}");
                 let dest = out.join(&user_out).join("Firefox").join(&prof_out).join(f);
                 if grab_with_sidecars(fs, &src, &dest) {
+                    extracted.push(dest);
+                }
+            }
+        }
+    }
+}
+
+/// Dossier d'installation de Tor Browser (portable : pas de chemin fixe).
+fn is_tor_dir(name: &str) -> bool {
+    let n = name.to_ascii_lowercase();
+    n.starts_with("tor browser") || n.starts_with("tor-browser") || n == "torbrowser"
+}
+
+const TOR_PROFILE: &str = "Browser/TorBrowser/Data/Browser/profile.default";
+
+/// Tor Browser aux emplacements habituels : Bureau, Téléchargements, Documents,
+/// OneDrive et AppData/Local de chaque utilisateur ; racine et Program Files.
+/// shortcut: un dossier Tor rangé ailleurs n'est pas trouvé, cf. analyse approfondie (Task 8 du plan).
+fn extract_tor_ntfs(fs: &NtfsFs<OffsetReaderAny>, out: &Path, extracted: &mut Vec<PathBuf>) {
+    let mut parents: Vec<(String, String)> = Vec::new(); // (chemin parent, dossier de sortie)
+    for (user, is_dir) in list_dir(fs, "Users") {
+        let Some(user_out) = safe_name(&user).filter(|_| is_dir) else { continue };
+        for sub in ["Desktop", "Downloads", "Documents", "OneDrive/Desktop", "OneDrive/Bureau", "AppData/Local"] {
+            parents.push((format!("Users/{user}/{sub}"), user_out.clone()));
+        }
+    }
+    for p in ["", "Program Files", "Program Files (x86)"] {
+        parents.push((p.to_string(), "_racine".to_string()));
+    }
+    for (parent, who) in parents {
+        for (name, is_dir) in list_dir(fs, &parent) {
+            let Some(name_out) = safe_name(&name).filter(|_| is_dir && is_tor_dir(&name)) else { continue };
+            let base = if parent.is_empty() { name.clone() } else { format!("{parent}/{name}") };
+            let dir = out.join(&who).join(&name_out).join(TOR_PROFILE);
+            for f in FIREFOX_FILES {
+                let dest = dir.join(f);
+                if grab_with_sidecars(fs, &format!("{base}/{TOR_PROFILE}/{f}"), &dest) {
                     extracted.push(dest);
                 }
             }
@@ -742,7 +780,17 @@ pub fn load_e01(image_path: &str) -> R<Vec<Artifact>> {
 
 #[cfg(test)]
 mod tests {
-    use super::safe_name;
+    use super::{is_tor_dir, safe_name};
+
+    #[test]
+    fn is_tor_dir_variantes() {
+        for n in ["Tor Browser", "tor browser (2)", "Tor-Browser_fr", "TorBrowser"] {
+            assert!(is_tor_dir(n), "{n}");
+        }
+        for n in ["Torrent", "Tor", "Browser", "Mozilla"] {
+            assert!(!is_tor_dir(n), "{n}");
+        }
+    }
 
     #[test]
     fn safe_name_neutralise_la_traversee() {
