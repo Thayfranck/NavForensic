@@ -4,6 +4,19 @@ Toutes les modifications notables de NavForensics sont consignées ici.
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) ;
 le versionnement suit [SemVer](https://semver.org/lang/fr/) à partir de 2.x.
 
+## [2.13.0]
+
+### Ajouté
+- **Tor Browser** : reconnu par son chemin et par `prefs.js` (dossier renommé) ; extraction
+  depuis les images E01 (Bureau, Téléchargements, Documents, OneDrive, AppData/Local,
+  racine, Program Files) et les supports FAT ; détection automatique sur le poste.
+- **Activité Tor (state)** : dernier usage de Tor, nœuds de garde, version ; **Configuration
+  Tor (torrc)** ; version de Tor Browser lue dans `tbb_version.json` ; chronologie.
+- **Résultats › Derniers onglets ouverts** : onglets des sessions de tous les navigateurs,
+  avec titre et date, du plus récent au plus ancien.
+- Sessions Chromium (SNSS) : titre et date de chaque onglet ; sessions extraites des images E01.
+- Fenêtre de progression pendant le chargement d'une image E01 (la fenêtre ne se fige plus).
+
 ## [2.12.0]
 
 ### Ajouté

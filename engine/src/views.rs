@@ -716,6 +716,47 @@ pub fn build_top_domains(arts: &[Artifact]) -> Vec<Row> {
         .collect()
 }
 
+// --- Derniers onglets ouverts ----------------------------------------------------
+
+pub const OPEN_TABS_COLUMNS: &[&str] = &["Date", "Navigateur", "URL", "Titre", "Source"];
+
+/// Onglets des sessions de tous les navigateurs, du plus récent au plus ancien.
+/// Une même page vue dans plusieurs sauvegardes de session n'apparaît qu'une fois.
+pub fn build_open_tabs(arts: &[Artifact]) -> Vec<Row> {
+    use std::collections::BTreeMap;
+    let mut map: BTreeMap<(String, String, String), (Option<i64>, String)> = BTreeMap::new();
+    for art in arts {
+        let browser = browser_label(art);
+        for cat in art.categories.iter().filter(|c| c.name.starts_with("Onglets ouverts") || c.name.starts_with("Session / onglets")) {
+            for r in &cat.rows {
+                let url = r.get("URL").map(|c| c.as_search()).unwrap_or_default();
+                if url.is_empty() {
+                    continue;
+                }
+                let title = r.get("Titre").map(|c| c.as_search()).unwrap_or_default();
+                let date = r.get("Date").and_then(|c| c.time_ms());
+                let e = map.entry((browser.clone(), url, title)).or_insert((None, art.path.clone()));
+                if date > e.0 {
+                    *e = (date, art.path.clone());
+                }
+            }
+        }
+    }
+    let mut v: Vec<_> = map.into_iter().collect();
+    v.sort_by(|a, b| b.1 .0.cmp(&a.1 .0));
+    v.into_iter()
+        .map(|((browser, url, title), (date, src))| {
+            let mut r = Row::new();
+            r.set("Date", Cell::opt_time(date));
+            r.set("Navigateur", Cell::text(browser));
+            r.set("URL", Cell::text(url));
+            r.set("Titre", Cell::text(title));
+            r.set("Source", Cell::text(src));
+            r
+        })
+        .collect()
+}
+
 // --- Dark web (.onion / .i2p) --------------------------------------------------
 
 pub const DARKWEB_COLUMNS: &[&str] = &[

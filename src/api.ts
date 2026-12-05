@@ -199,6 +199,7 @@ export const api = {
   castDevices: () => invoke<ViewData>("cast_devices"),
   topDomains: () => invoke<ViewData>("top_domains"),
   darkweb: () => invoke<ViewData>("darkweb"),
+  openTabs: () => invoke<ViewData>("open_tabs"),
   extensions: () => invoke<ViewData>("extensions"),
   geopoints: () => invoke<ViewData>("geopoints"),
   heatmap: (tz: string) => invoke<ViewData>("heatmap", { tz }),

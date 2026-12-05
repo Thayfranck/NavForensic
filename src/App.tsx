@@ -435,6 +435,7 @@ type Selection =
   | { kind: "cast" }
   | { kind: "topdomains" }
   | { kind: "darkweb" }
+  | { kind: "opentabs" }
   | { kind: "extensions" }
   | { kind: "geopoints" }
   | { kind: "heatmap" }
@@ -1253,6 +1254,9 @@ export function App() {
       } else if (sel.kind === "topdomains") {
         const v = await api.topDomains();
         setView({ title: "Top des domaines visités (tous navigateurs)", sha: "—", ...v });
+      } else if (sel.kind === "opentabs") {
+        const v = await api.openTabs();
+        setView({ title: "Derniers onglets ouverts (sessions, tous navigateurs)", sha: "—", ...v });
       } else if (sel.kind === "darkweb") {
         const v = await api.darkweb();
         setView({ title: "Dark web — adresses .onion / .i2p", sha: "—", ...v });
@@ -2327,6 +2331,11 @@ export function App() {
                 onClick={() => setSel({ kind: "darkweb" })}
                 title="Adresses .onion / .i2p trouvées, navigateur utilisé et dates"
               >🧅 Dark web (.onion) ({resCounts.darkweb ?? 0})</div>
+              <div
+                className={"node top" + (sel?.kind === "opentabs" ? " sel" : "")}
+                onClick={() => setSel({ kind: "opentabs" })}
+                title="Onglets des sessions enregistrées (Chromium, Firefox), du plus récent au plus ancien"
+              >🗂️ Derniers onglets ouverts ({resCounts.opentabs ?? 0})</div>
               {(
                 [
                   ["social", "👥 Réseaux sociaux / messageries", ["Reseau social", "Messagerie"]],

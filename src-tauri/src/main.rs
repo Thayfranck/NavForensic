@@ -793,6 +793,7 @@ fn results_counts(
         m.insert("cast".to_string(), nf::build_cast_devices(&a).len());
         m.insert("topdomains".to_string(), nf::build_top_domains(&a).len());
         m.insert("darkweb".to_string(), nf::build_darkweb(&a).len());
+        m.insert("opentabs".to_string(), nf::build_open_tabs(&a).len());
         m.insert("medias".to_string(), nf::build_viewed_media(&a).len());
         for r in nf::build_online_services(&a) {
             let k = match r.get("Type").map(|c| c.as_search()).as_deref() {
@@ -1021,6 +1022,15 @@ fn top_domains(state: tauri::State<AppState>) -> Result<ViewData, String> {
     run(move || {
         let a = lock(arts);
         ViewData { columns: cols_vec(nf::TOP_DOMAIN_COLUMNS), rows: nf::build_top_domains(&a) }
+    })
+}
+
+#[tauri::command]
+fn open_tabs(state: tauri::State<AppState>) -> Result<ViewData, String> {
+    let arts = &state.arts;
+    run(move || {
+        let a = lock(arts);
+        ViewData { columns: cols_vec(nf::OPEN_TABS_COLUMNS), rows: nf::build_open_tabs(&a) }
     })
 }
 
@@ -1433,6 +1443,7 @@ fn export_view(
             "cast" => (cols_vec(nf::CAST_COLUMNS), nf::build_cast_devices(&a), "Appareils Cast"),
             "topdomains" => (cols_vec(nf::TOP_DOMAIN_COLUMNS), nf::build_top_domains(&a), "Top domaines"),
             "darkweb" => (cols_vec(nf::DARKWEB_COLUMNS), nf::build_darkweb(&a), "Dark web"),
+            "opentabs" => (cols_vec(nf::OPEN_TABS_COLUMNS), nf::build_open_tabs(&a), "Derniers onglets ouverts"),
             "geopoints" => (cols_vec(nf::GEOPOINT_COLUMNS), nf::build_geopoints(&a), "Points geolocalises"),
             "heatmap" => (cols_vec(nf::HEATMAP_COLUMNS), nf::build_heatmap(&a, &tz), "Pattern of life"),
             _ => return Err("Vue inconnue".into()),
@@ -1636,6 +1647,7 @@ fn main() {
             cast_devices,
             top_domains,
             darkweb,
+            open_tabs,
             extensions,
             geopoints,
             heatmap,
