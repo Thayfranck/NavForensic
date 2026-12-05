@@ -459,12 +459,14 @@ fn extract_volume(fs: &NtfsFs<OffsetReaderAny>, out: &Path, extracted: &mut Vec<
 }
 
 /// Dossier d'installation de Tor Browser (portable : pas de chemin fixe).
-fn is_tor_dir(name: &str) -> bool {
+pub fn is_tor_dir(name: &str) -> bool {
     let n = name.to_ascii_lowercase();
     n.starts_with("tor browser") || n.starts_with("tor-browser") || n == "torbrowser"
 }
 
-const TOR_PROFILE: &str = "Browser/TorBrowser/Data/Browser/profile.default";
+pub const TOR_PROFILE: &str = "Browser/TorBrowser/Data/Browser/profile.default";
+pub const TOR_DATA: &str = "Browser/TorBrowser/Data/Tor";
+pub const TOR_FILES: &[&str] = &["state", "torrc", "torrc-defaults"];
 
 /// Tor Browser aux emplacements habituels : Bureau, Téléchargements, Documents,
 /// OneDrive et AppData/Local de chaque utilisateur ; racine et Program Files.
@@ -484,13 +486,21 @@ fn extract_tor_ntfs(fs: &NtfsFs<OffsetReaderAny>, out: &Path, extracted: &mut Ve
         for (name, is_dir) in list_dir(fs, &parent) {
             let Some(name_out) = safe_name(&name).filter(|_| is_dir && is_tor_dir(&name)) else { continue };
             let base = if parent.is_empty() { name.clone() } else { format!("{parent}/{name}") };
-            let dir = out.join(&who).join(&name_out).join(TOR_PROFILE);
+            let root = out.join(&who).join(&name_out);
             for f in FIREFOX_FILES {
-                let dest = dir.join(f);
+                let dest = root.join(TOR_PROFILE).join(f);
                 if grab_with_sidecars(fs, &format!("{base}/{TOR_PROFILE}/{f}"), &dest) {
                     extracted.push(dest);
                 }
             }
+            for f in TOR_FILES {
+                let dest = root.join(TOR_DATA).join(f);
+                if grab(fs, &format!("{base}/{TOR_DATA}/{f}"), &dest) {
+                    extracted.push(dest);
+                }
+            }
+            // Version de Tor Browser (lue par browser_version_install), pas un artefact.
+            grab(fs, &format!("{base}/Browser/tbb_version.json"), &root.join("Browser/tbb_version.json"));
         }
     }
 }
@@ -566,6 +576,18 @@ fn extract_fat<T: Read + Seek>(
                 if copy(fs, c, dest.clone()) {
                     extracted.push(dest);
                 }
+            }
+        }
+    }
+    let tor_state = find("state").filter(|e| !e.is_dir).is_some_and(|e| {
+        fs.read(&e, 64).is_ok_and(|d| crate::tor::is_tor_state(&d))
+    });
+    if tor_state || entries.iter().any(|e| !e.is_dir && e.name.to_ascii_lowercase().starts_with("torrc")) {
+        for f in TOR_FILES {
+            let Some(e) = find(f).filter(|e| !e.is_dir && (*f != "state" || tor_state)) else { continue };
+            let dest = dest_dir.join(f);
+            if copy(fs, &e, dest.clone()) {
+                extracted.push(dest);
             }
         }
     }

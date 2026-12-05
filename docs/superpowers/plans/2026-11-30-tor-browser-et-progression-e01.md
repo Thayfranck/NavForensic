@@ -108,7 +108,7 @@ Lignes de `state` (dates UTC au format `YYYY-MM-DD HH:MM:SS` ou `YYYY-MM-DDTHH:M
 
 Pour `torrc`, on ignore les lignes vides et les commentaires `#` ; Directive = premier mot, Valeur = reste de la ligne.
 
-- [ ] **Step 1 : tests en échec** (`engine/tests/tor.rs`, fichiers créés dans `tempfile::tempdir()`, sous `Tor Browser/Browser/TorBrowser/Data/Tor/`) :
+- [x] **Step 1 : tests en échec** (`engine/tests/tor.rs`, fichiers créés dans `tempfile::tempdir()`, sous `Tor Browser/Browser/TorBrowser/Data/Tor/`) :
 
 ```rust
 const STATE: &str = "# Tor state file last generated on 2026-11-02 10:22:33 local time\n# Other times below are in UTC\n\nGuard in=default rsa_id=AAAABBBB nickname=relayX sampled_on=2026-10-01T12:00:00 sampled_idx=0 listed=1 confirmed_on=2026-10-03T08:00:00 confirmed_idx=0\nGuard in=default rsa_id=CCCCDDDD nickname=relayY sampled_on=2026-10-05T09:30:00 listed=1\nTorVersion Tor 0.4.8.13\nLastWritten 2026-11-02 09:22:33\nTotalBuildTimes 120\n";
@@ -120,10 +120,10 @@ const STATE: &str = "# Tor state file last generated on 2026-11-02 10:22:33 loca
 // version_tor_via_tbb_version_json : Browser/tbb_version.json {"version":"14.0.3"} -> browser_version_install(<profil>/places.sqlite).0 == Some("14.0.3")
 ```
 
-- [ ] **Step 2 :** `cargo test -p navforensics-engine --test tor`. Attendu : échec.
-- [ ] **Step 3 : implémenter.** Ne pas ajouter les genres Tor à `carve_target`. Dans `browser_version_install`, remonter jusqu'à 6 dossiers parents pour trouver `tbb_version.json` ou `Browser/tbb_version.json` (clé `"version"`) ; cette version prime sur celle de `compatibility.ini`. Dans `views.rs`, ajouter `"Activite Tor (state)" => Some(("Activite Tor", "Date", vec!["Element", "Valeur"]))` et `"Activite Tor"` à `TIMELINE_CORE`. Si `App.tsx` liste les types en dur (`grep -n "Saisie omnibox" src/App.tsx`), l'y ajouter aussi.
-- [ ] **Step 4 :** `cargo test -p navforensics-engine`. Attendu : tout passe.
-- [ ] **Step 5 :** `git commit -m "feat(tor): parsing de state et torrc, version tbb, chronologie"`
+- [x] **Step 2 :** `cargo test -p navforensics-engine --test tor`. Attendu : échec.
+- [x] **Step 3 : implémenter.** Ne pas ajouter les genres Tor à `carve_target`. Dans `browser_version_install`, remonter jusqu'à 6 dossiers parents pour trouver `tbb_version.json` ou `Browser/tbb_version.json` (clé `"version"`) ; cette version prime sur celle de `compatibility.ini`. Dans `views.rs`, ajouter `"Activite Tor (state)" => Some(("Activite Tor", "Date", vec!["Element", "Valeur"]))` et `"Activite Tor"` à `TIMELINE_CORE`. Si `App.tsx` liste les types en dur (`grep -n "Saisie omnibox" src/App.tsx`), l'y ajouter aussi.
+- [x] **Step 4 :** `cargo test -p navforensics-engine`. Attendu : tout passe.
+- [x] **Step 5 :** `git commit -m "feat(tor): parsing de state et torrc, version tbb, chronologie"`
 
 ### Task 3 : Tor aux emplacements habituels (E01, FAT, détection auto)
 
@@ -145,7 +145,7 @@ Comportement :
 - [x] **Step 2 :** `cargo test -p navforensics-engine is_tor_dir`. Attendu : échec de compilation.
 - [x] **Step 3 :** implémenter `extract_tor_ntfs(fs, out, extracted)` (appelée depuis `extract_volume`), compléter `extract_fat` et `autodetect_paths`.
 - [x] **Step 4 :** `cargo test -p navforensics-engine`. Attendu : tout passe.
-> Réalisé le 2026-12-05 sur la partie NTFS seulement : le profil Firefox du dossier Tor est extrait. Non faits : copie de `state`/`torrc`/`tbb_version.json` (inutiles sans la Task 2), FAT (déjà couvert, le parcours récursif trouve `places.sqlite`), détection auto locale.
+> Réalisé le 2026-12-05 : NTFS (profil, `state`/`torrc`, `tbb_version.json`), FAT (`state`/`torrc`) et détection auto locale.
 
 - [x] **Step 5 :** `git commit -m "feat(tor): extraction de Tor Browser depuis E01/FAT et détection auto"`
 

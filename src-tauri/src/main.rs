@@ -1145,6 +1145,26 @@ fn autodetect_paths() -> Vec<String> {
             }
         }
     }
+    // Tor Browser (portable) aux emplacements habituels du profil utilisateur.
+    if let Ok(home) = std::env::var("USERPROFILE") {
+        let h = Path::new(&home);
+        for sub in ["Desktop", "Downloads", "Documents", "OneDrive/Desktop", "OneDrive/Bureau", "AppData/Local"] {
+            let Ok(rd) = std::fs::read_dir(h.join(sub)) else { continue };
+            for e in rd.flatten() {
+                let tor = e.path();
+                if !tor.is_dir() || !nf::e01::is_tor_dir(&e.file_name().to_string_lossy()) {
+                    continue;
+                }
+                let prof = tor.join(nf::e01::TOR_PROFILE);
+                for f in ["places.sqlite", "cookies.sqlite", "formhistory.sqlite", "logins.json", "favicons.sqlite", "sessionstore.jsonlz4"] {
+                    exists_push(&mut out, prof.join(f));
+                }
+                for f in nf::e01::TOR_FILES {
+                    exists_push(&mut out, tor.join(nf::e01::TOR_DATA).join(f));
+                }
+            }
+        }
+    }
     out.sort();
     out.dedup();
     out
