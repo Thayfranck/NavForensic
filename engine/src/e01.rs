@@ -317,7 +317,20 @@ const FIREFOX_FILES: &[&str] = &[
     "prefs.js",
     "signedInUser.json",
     "extensions.json",
+    "sessionstore.jsonlz4",
 ];
+
+/// Copie les fichiers d'un sous-dossier de session (Chromium `Sessions`, Firefox
+/// `sessionstore-backups`) : ce sont les derniers onglets ouverts.
+fn grab_session_dir(fs: &NtfsFs<OffsetReaderAny>, src: &str, dest: &Path, extracted: &mut Vec<PathBuf>) {
+    for (name, is_dir) in list_dir(fs, src) {
+        let Some(n) = safe_name(&name).filter(|_| !is_dir) else { continue };
+        let d = dest.join(n);
+        if grab(fs, &format!("{src}/{name}"), &d) {
+            extracted.push(d);
+        }
+    }
+}
 /// (dossier éditeur, produit) sous AppData/Local pour les navigateurs Chromium
 /// qui suivent le schéma `.../User Data/<profil>/`.
 const CHROMIUM_VENDORS: &[(&str, &str)] = &[
@@ -415,6 +428,7 @@ fn extract_volume(
                     }
                 }
                 grab_leveldb(fs, &format!("{udata}/{profile}"), &out.join(&user_out).join(product).join(&prof_out));
+                grab_session_dir(fs, &format!("{udata}/{profile}/Sessions"), &out.join(&user_out).join(product).join(&prof_out).join("Sessions"), extracted);
                 // Cookies récents (sous Network/).
                 let src = format!("{udata}/{profile}/Network/Cookies");
                 let dest = out.join(&user_out).join(product).join(&prof_out).join("Cookies-Network");
@@ -461,6 +475,7 @@ fn extract_volume(
                     extracted.push(dest);
                 }
             }
+            grab_session_dir(fs, &format!("{ff}/{profile}/sessionstore-backups"), &out.join(&user_out).join("Firefox").join(&prof_out).join("sessionstore-backups"), extracted);
         }
     }
 }
