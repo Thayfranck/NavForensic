@@ -189,6 +189,10 @@ struct SubGroup {
 struct BrowserGroup {
     browser: String,
     subs: Vec<SubGroup>,
+    /// Logiciel P2P (bloc « P2P » du volet) : version et date d'installation.
+    p2p: bool,
+    version: Option<String>,
+    installed: Option<i64>,
 }
 
 fn cols_vec(cols: &[&str]) -> Vec<String> {
@@ -634,11 +638,12 @@ fn set_browser(state: tauri::State<AppState>, ai: usize, browser: String) -> Res
 fn overview(state: tauri::State<AppState>) -> Result<Vec<Overview>, String> {
     let arts = &state.arts;
     run(move || {
-        lock(arts)
+        let all = lock(arts);
+        all
             .iter()
             .map(|a| {
                 let (size, modified) = file_meta(&a.path);
-                let (version, installed) = nf::browser_version_install(&a.path);
+                let (version, installed) = nf::source_version_install(&all, a);
                 Overview {
                 evidence: a.evidence.clone(),
                 browser: a.browser.clone(),
@@ -726,6 +731,30 @@ fn browser_groups(state: tauri::State<AppState>) -> Result<Vec<BrowserGroup>, St
         }
         let mut groups: Vec<BrowserGroup> = Vec::new();
         for b in &browsers {
+            if nf::p2p::is_p2p(b) {
+                // P2P : un sous-onglet par artefact (catégorie), Installation d'abord.
+                let mut subs: Vec<SubGroup> = Vec::new();
+                for (ai, art) in a.iter().enumerate().filter(|(_, x)| &x.browser == b) {
+                    for (ci, cat) in art.categories.iter().enumerate() {
+                        let item = SubItem {
+                            label: art.evidence.clone(),
+                            count: cat.rows.len(),
+                            kind: "cat".to_string(),
+                            ai: Some(ai),
+                            ci: Some(ci),
+                            browser: None,
+                        };
+                        match subs.iter_mut().find(|s| s.name == cat.name) {
+                            Some(s) => s.items.push(item),
+                            None => subs.push(SubGroup { name: cat.name.clone(), items: vec![item] }),
+                        }
+                    }
+                }
+                subs.sort_by_key(|s| s.name != nf::p2p::CAT_INSTALL);
+                let (version, installed) = nf::p2p::version_install(&a, b);
+                groups.push(BrowserGroup { browser: b.clone(), subs, p2p: true, version, installed });
+                continue;
+            }
             let mut buckets: Vec<(String, Vec<SubItem>)> = nf::SUBCATEGORY_ORDER
                 .iter()
                 .map(|n| (n.to_string(), Vec::new()))
@@ -770,6 +799,9 @@ fn browser_groups(state: tauri::State<AppState>) -> Result<Vec<BrowserGroup>, St
             groups.push(BrowserGroup {
                 browser: b.clone(),
                 subs,
+                p2p: false,
+                version: None,
+                installed: None,
             });
         }
         groups
@@ -1066,6 +1098,7 @@ fn results_counts(
         m.insert("opentabs".to_string(), nf::build_open_tabs(&a).len());
         m.insert("opentabs_live".to_string(), nf::build_still_open_tabs(&a).len());
         m.insert("uploads".to_string(), nf::uploads::build_uploads(&a).len());
+        m.insert("p2p".to_string(), nf::p2p::build_p2p(&a).len());
         for (k, _, _, _) in nf::social::SOCIAL_APPS {
             m.insert(format!("social_{k}"), nf::social::build_social_app(&a, k).len());
         }
@@ -1334,6 +1367,13 @@ fn extensions(state: tauri::State<AppState>) -> Result<ViewData, String> {
 fn uploads_view(state: tauri::State<AppState>) -> Result<ViewData, String> {
     let arts = &state.arts;
     run(move || ViewData { columns: cols_vec(nf::uploads::UPLOADS_COLUMNS), rows: nf::uploads::build_uploads(&lock(arts)) })
+}
+
+/// Logiciels P2P : une ligne par élément, tous logiciels confondus.
+#[tauri::command]
+fn p2p_view(state: tauri::State<AppState>) -> Result<ViewData, String> {
+    let arts = &state.arts;
+    run(move || ViewData { columns: cols_vec(nf::p2p::P2P_COLUMNS), rows: nf::p2p::build_p2p(&lock(arts)) })
 }
 
 /// Réseau social / messagerie : éléments d'une application (`nf::social::SOCIAL_APPS`).
@@ -1826,6 +1866,7 @@ fn export_view(
             "opentabs" => (cols_vec(nf::OPEN_TABS_COLUMNS), nf::build_open_tabs(&a), "Derniers onglets ouverts"),
             "opentabs_live" => (cols_vec(nf::OPEN_TABS_COLUMNS), nf::build_still_open_tabs(&a), "Onglets encore ouverts"),
             "uploads" => (cols_vec(nf::uploads::UPLOADS_COLUMNS), nf::uploads::build_uploads(&a), "Envois de fichiers"),
+            "p2p" => (cols_vec(nf::p2p::P2P_COLUMNS), nf::p2p::build_p2p(&a), "Logiciels P2P"),
             "social" => {
                 let key = term.clone().unwrap_or_default();
                 let name = nf::social::SOCIAL_APPS.iter().find(|a| a.0 == key).map_or("Reseau social", |a| a.1);
@@ -2052,6 +2093,7 @@ fn main() {
             merged_view,
             social_view,
             uploads_view,
+            p2p_view,
             export_results_xlsx,
             export_view_choices,
             quit,

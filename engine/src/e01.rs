@@ -268,7 +268,7 @@ pub(crate) fn safe_name(name: &str) -> Option<String> {
 
 /// Enfants d'un répertoire : (nom, est_répertoire). Noms Win32 dédoublonnés.
 fn list_dir(fs: &NtfsFs<OffsetReaderAny>, path: &str) -> Vec<(String, bool)> {
-    list_dir_sized(fs, path, |_, n| !n.starts_with('$')).into_iter().map(|(n, d, _)| (n, d)).collect()
+    list_dir_sized(fs, path, |_, n| !n.starts_with('$')).into_iter().map(|(n, d, _, _)| (n, d)).collect()
 }
 
 /// Les métafichiers `$MFT`, `$Extend`… n'existent qu'à la racine ; `$Recycle.Bin` y reste visible.
@@ -277,7 +277,7 @@ fn keep_ntfs_name(dir: &str, name: &str) -> bool {
 }
 
 /// Comme `list_dir`, avec la taille (attribut $FILE_NAME, indicative) ; `keep(dossier, nom)` filtre.
-fn list_dir_sized(fs: &NtfsFs<OffsetReaderAny>, path: &str, keep: fn(&str, &str) -> bool) -> Vec<(String, bool, u64)> {
+fn list_dir_sized(fs: &NtfsFs<OffsetReaderAny>, path: &str, keep: fn(&str, &str) -> bool) -> Vec<(String, bool, u64, Option<i64>)> {
     let rec = match fs.resolve_path(path) {
         Ok(n) => n,
         Err(_) => return vec![],
@@ -290,7 +290,7 @@ fn list_dir_sized(fs: &NtfsFs<OffsetReaderAny>, path: &str, keep: fn(&str, &str)
         Ok(e) => e,
         Err(_) => return vec![],
     };
-    let mut map: std::collections::BTreeMap<String, (String, bool, u64)> =
+    let mut map: std::collections::BTreeMap<String, (String, bool, u64, Option<i64>)> =
         std::collections::BTreeMap::new();
     for e in entries {
         if let Some(fnm) = e.file_name {
@@ -302,13 +302,15 @@ fn list_dir_sized(fs: &NtfsFs<OffsetReaderAny>, path: &str, keep: fn(&str, &str)
             let key = name.to_ascii_lowercase();
             // Garde le nom le plus long (Win32 plutôt que 8.3).
             let size = fnm.real_size;
+            // $FILE_NAME de l'index : date de création / modification à l'écriture du fichier.
+            let mt = (!fnm.modified.is_zero()).then(|| fnm.modified.to_unix_seconds() * 1000);
             map.entry(key)
                 .and_modify(|v| {
                     if name.len() > v.0.len() {
-                        *v = (name.clone(), is_dir, size.max(v.2));
+                        *v = (name.clone(), is_dir, size.max(v.2), mt);
                     }
                 })
-                .or_insert((name.clone(), is_dir, size));
+                .or_insert((name.clone(), is_dir, size, mt));
         }
     }
     map.into_values().collect()
@@ -441,7 +443,7 @@ fn zone_ntfs(fs: &NtfsFs<OffsetReaderAny>, out: &Path, extracted: &mut Vec<PathB
     let mut stack: Vec<(String, usize)> = vec![("Users".into(), 0)];
     let mut seen = 0usize;
     while let Some((dir, depth)) = stack.pop() {
-        for (name, is_dir, size) in list_dir_sized(fs, &dir, |_, n| !n.starts_with('$')) {
+        for (name, is_dir, size, _) in list_dir_sized(fs, &dir, |_, n| !n.starts_with('$')) {
             let rel = format!("{dir}/{name}");
             if is_dir {
                 if depth < 16 && !name.eq_ignore_ascii_case("AppData") {
@@ -859,7 +861,7 @@ struct NtfsVol(NtfsFs<OffsetReaderAny>);
 
 impl VolumeFs for NtfsVol {
     fn list(&mut self, rel: &str) -> Vec<FsEntry> {
-        list_dir_sized(&self.0, rel, keep_ntfs_name).into_iter().map(|(name, is_dir, size)| FsEntry { name, is_dir, size }).collect()
+        list_dir_sized(&self.0, rel, keep_ntfs_name).into_iter().map(|(name, is_dir, size, modified)| FsEntry { name, is_dir, size, modified }).collect()
     }
     fn read(&mut self, rel: &str, cap: u64) -> Option<Vec<u8>> {
         // La taille de l'index peut être périmée : on lit au plus cap+1 octets.
@@ -878,7 +880,7 @@ impl VolumeFs for Ext4Vol {
                 let name = e.file_name().as_str().ok()?.to_string();
                 let is_dir = e.file_type().ok()?.is_dir();
                 let size = if is_dir { 0 } else { e.metadata().map(|m| m.len()).unwrap_or(0) };
-                Some(FsEntry { name, is_dir, size })
+                Some(FsEntry { name, is_dir, size, modified: None })
             })
             .collect()
     }
@@ -911,7 +913,7 @@ impl VolumeFs for FatVol {
         let mut out = Vec::new();
         for e in entries {
             let child = if rel.is_empty() { e.name.clone() } else { format!("{rel}/{}", e.name) };
-            out.push(FsEntry { name: e.name.clone(), is_dir: e.is_dir, size: e.size });
+            out.push(FsEntry { name: e.name.clone(), is_dir: e.is_dir, size: e.size, modified: None });
             self.known.insert(child, e);
         }
         out
@@ -1008,6 +1010,9 @@ pub fn extract_browser_files_with(image_path: &str, out_dir: &Path, progress: &d
         let mut seen = std::collections::HashSet::new();
         extract_fat(&mut fs, root, Path::new(&format!("vol{i}")), out_dir, &mut extracted, 0, &mut seen);
     }
+    if !(ntfs.is_empty() && ext.is_empty() && fat.is_empty()) {
+        crate::p2p::collect_image(image_path, out_dir, &mut extracted, progress);
+    }
     if extracted.is_empty() && ntfs.is_empty() && fat.is_empty() {
         if !apfs.is_empty() {
             return Err(
@@ -1030,7 +1035,7 @@ pub fn extract_browser_files_with(image_path: &str, out_dir: &Path, progress: &d
     if crate::cancel::requested() {
         return Err(crate::cancel::MSG.into());
     }
-    progress(&format!("{} fichier(s) de navigateur extrait(s).", extracted.len()));
+    progress(&format!("{} fichier(s) de navigateur ou P2P extrait(s).", extracted.len()));
     Ok(extracted)
 }
 

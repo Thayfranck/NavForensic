@@ -1,6 +1,6 @@
-# NavForensics 2.25.1 (Tauri + React)
+# NavForensics 2.26.0 (Tauri + React)
 
-NavForensics est une application de bureau forensique écrite en Rust (Tauri 2) + React/TypeScript. Elle lit **en lecture seule** les bases de données des navigateurs extraites via X-Ways ou d'une image E01 (Chromium, Firefox, Safari, Internet Explorer / Edge Legacy, sur bureau comme sur mobile), en tire des vues d'analyse (chronologie interactive, domaines, identité, géolocalisations, téléchargements, VPN, crypto-actifs, mots de passe Firefox, etc.), **récupère les enregistrements supprimés** par carving SQLite, et génère un rapport horodaté — **HTML ou PDF** — avec empreinte **SHA-256** pour chaque export.
+NavForensics est une application de bureau forensique écrite en Rust (Tauri 2) + React/TypeScript. Elle lit **en lecture seule** les bases de données des navigateurs extraites via X-Ways ou d'une image E01 (Chromium, Firefox, Safari, Internet Explorer / Edge Legacy, sur bureau comme sur mobile) ainsi que les artefacts des **logiciels P2P** (eMule, Shareaza, clients BitTorrent…), en tire des vues d'analyse (chronologie interactive, domaines, identité, géolocalisations, téléchargements, VPN, crypto-actifs, mots de passe Firefox, etc.), **récupère les enregistrements supprimés** par carving SQLite, et génère un rapport horodaté — **HTML ou PDF** — avec empreinte **SHA-256** pour chaque export.
 
 Historique détaillé des versions : voir [CHANGELOG.md](CHANGELOG.md).
 
@@ -18,6 +18,7 @@ navforensics-tauri/
 │   │   ├── e01.rs           image E01 / brute / VHD : partitions, NTFS en lecture seule, profils
 │   │   ├── vhd.rs           disques virtuels VHD / VHDX (fixes, dynamiques, différenciation)
 │   │   ├── ad1.rs           images logiques AD1 (FTK Imager), crate `ad1-core`
+│   │   ├── p2p.rs           logiciels P2P : eMule/aMule (.met), Shareaza (CArchive), BitTorrent (bencode)
 │   │   ├── carve.rs         carving SQLite : récupération des enregistrements supprimés
 │   │   ├── crypto.rs        crypto-actifs (adresses, plateformes, phrases mnémoniques)
 │   │   ├── firefox_login.rs déchiffrement des identifiants Firefox (NSS : key4.db, logins.json)
@@ -145,6 +146,17 @@ Plusieurs images peuvent être chargées en une fois. **Fichier › Ajouter une 
 
 Limites : une image E01 est lue pour ses volumes NTFS (Windows), ext4 (Android, données applicatives) et FAT12/16/32/exFAT (clés USB, cartes SD : tout dossier contenant un profil de navigateur est extrait, y compris les navigateurs portables). Les volumes **APFS** (iOS, macOS) et **F2FS** (Android récent) sont détectés mais ne sont pas lus : pour ces artefacts, extraire le système de fichiers (Cellebrite FFS, GrayKey, checkm8…) puis l'ouvrir avec « Dossier ». Le panneau d'aide liste les chemins à extraire.
 
+### Logiciels P2P
+
+Bloc **« P2P »** dans la colonne de gauche, sous les navigateurs, affiché dès qu'un logiciel est trouvé (image E01 / VHD / AD1 ou dossier) : un nœud par logiciel avec sa **version** et sa **date d'installation**, puis un sous-onglet par artefact.
+
+- **Version / installation** : ressource de version de l'exécutable principal (`emule.exe`, `Shareaza.exe`, `qbittorrent.exe`…) et date de modification du désinstalleur (`Uninstall.exe`, `unins000.exe`, `uninst.exe`, écrit à l'installation ; date conservée à l'extraction depuis l'image) ; à défaut `AppVersion` + `statsDateTimeLastReset` (eMule), journal qBittorrent, `born_on` (µTorrent `settings.dat`).
+- **eMule / aMule** : `known.met` (fichiers téléchargés ou partagés, conservés après suppression ; liens ed2k), `*.part.met` et `downloads.txt` (téléchargements en cours), `AC_SearchStrings.dat` et `StoredSearches.met` (recherches et résultats, pairs), `shareddir.dat` / `sharedfiles.dat`, `server.met`, `clients.met`, `emfriends.met`, `preferences.ini` / `amule.conf` (pseudo, dossiers), `preferences.dat` (hash utilisateur), `statistics.ini`, `*.emulecollection`.
+- **Shareaza** (conversion en Rust de ShareazaParser, F. M. Pfeifer) : `Library1/2.dat` (bibliothèque partagée avec SHA1 / Tiger / MD5 / ED2K / BTH, fichiers récents, fichiers fantômes retirés, dernier torrent partagé), `Searches.dat` (recherches, résultats par pair : adresse, logiciel, pseudo), `Profile.xml` (pseudo, GUID), `Incomplete/*.sd`, collections.
+- **BitTorrent** : `*.torrent` (contenu, info-hash calculé, trackers, lien magnet), `*.fastresume` (qBittorrent / libtorrent), `*.resume` (Transmission), `resume.dat`, `settings.dat`, `dht.dat` (µTorrent / BitTorrent : pairs, nœuds DHT, IP externe), `qBittorrent.ini`, `qbittorrent.log` ; FrostWire / LimeWire (`*.props`).
+- **Synthèse P2P** : une vue regroupant tout (logiciel, version, installation, artefact, élément, date), exportable en CSV / XLSX et proposée dans les rapports HTML / PDF / XLSX ; la base SQLite contient tous les artefacts et 10 requêtes P2P dans sa bibliothèque.
+- Limites : registre Windows non lu (recherches Shareaza du registre, démarrage automatique) ; fichiers chiffrés d'Ares non pris en charge ; dates du journal qBittorrent en heure locale du poste ; « Ce poste » (auto-détection) ne cherche pas les logiciels P2P.
+
 ### Chemins de profils (aide intégrée)
 
 Le panneau d'aide donne le référentiel des chemins de profils :
@@ -220,10 +232,10 @@ Extraction des adresses (Bitcoin legacy/P2SH/bech32, Ethereum/EVM, Litecoin, Tro
 
 ### Base SQLite unique
 
-Bibliothèque de requêtes (table `bibliotheque`) couvrant aussi les ajouts récents : effacements détectés, sites présents dans les traces persistantes mais absents de l'historique, URLs saisies, autorisations, HSTS, origine des téléchargements (Zone.Identifier) et fichiers sans trace dans l'historique, cache, IndexedDB (contacts, textes), comptes de réseaux sociaux connectés, liens wa.me, invitations de groupes, profils Facebook consultés, activité par réseau social, onglets encore ouverts, .onion. La vue `v_lignes` expose chaque ligne avec son navigateur, sa source et sa catégorie (`json_extract(valeurs, '$."Colonne"')`).
+Bibliothèque de requêtes (table `bibliotheque`) couvrant aussi les ajouts récents : effacements détectés, sites présents dans les traces persistantes mais absents de l'historique, URLs saisies, autorisations, HSTS, origine des téléchargements (Zone.Identifier) et fichiers sans trace dans l'historique, cache, IndexedDB (contacts, textes), comptes de réseaux sociaux connectés, liens wa.me, invitations de groupes, profils Facebook consultés, activité par réseau social, onglets encore ouverts, .onion, logiciels P2P (installation et version, known.met, téléchargements en cours, recherches, bibliothèque Shareaza, torrents, recherche d'un hash, identité réseau). La vue `v_lignes` expose chaque ligne avec son navigateur, sa source et sa catégorie (`json_extract(valeurs, '$."Colonne"')`).
 
 - Menu **Export › Base SQLite (tous navigateurs)** : tous les artefacts chargés dans un seul fichier SQLite.
-- Tables `artefacts`, `categories` et `lignes` (contenu brut, JSON), reliées par clés étrangères ; tables de synthèse `chronologie`, `telechargements`, `domaines`, `medias_consultes` reliées aux sources par la colonne `navigateur` ; table `bibliotheque` avec 10 requêtes prêtes à l'emploi ; table `meta`.
+- Tables `artefacts`, `categories` et `lignes` (contenu brut, JSON), reliées par clés étrangères ; tables de synthèse `chronologie`, `telechargements`, `domaines`, `medias_consultes` reliées aux sources par la colonne `navigateur` ; table `bibliotheque` de requêtes prêtes à l'emploi ; table `meta`.
 - Le schéma illustré se trouve dans **Aide › SQLite**.
 
 ### Médias consultés

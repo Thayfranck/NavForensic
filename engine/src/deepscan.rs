@@ -18,6 +18,8 @@ pub struct FsEntry {
     pub name: String,
     pub is_dir: bool,
     pub size: u64,
+    /// Date de modification (ms Unix) quand le système de fichiers la fournit.
+    pub modified: Option<i64>,
 }
 
 /// Système de fichiers parcouru. `rel` : "" = racine, séparateur "/".
@@ -36,7 +38,8 @@ impl VolumeFs for LocalDir {
         rd.flatten()
             .filter_map(|e| {
                 let m = e.metadata().ok()?;
-                Some(FsEntry { name: e.file_name().to_string_lossy().into_owned(), is_dir: m.is_dir(), size: m.len() })
+                let modified = m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_millis() as i64);
+                Some(FsEntry { name: e.file_name().to_string_lossy().into_owned(), is_dir: m.is_dir(), size: m.len(), modified })
             })
             .collect()
     }

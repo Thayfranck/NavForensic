@@ -6,7 +6,6 @@
 //! les sections du rapport HTML (`report::build_html_report`) en
 //! honorant les mêmes `ReportOptions`, `identity_pick` et `tags`.
 
-use crate::browser_version_install;
 use crate::model::{Artifact, Cell, Row};
 use crate::report::{fmt_cell, CaseInfo, ReportOptions};
 use crate::taxonomy::{build_flagged, FLAGGED_COLUMNS};
@@ -188,7 +187,7 @@ pub fn build_pdf_report(
         0.0,
     );
     for a in arts {
-        let (ver, inst) = browser_version_install(&a.path);
+        let (ver, inst) = crate::source_version_install(arts, a);
         let inst_txt = inst
             .map(|ms| fmt_cell(Some(&Cell::Time(ms)), tz))
             .unwrap_or_else(|| "—".into());

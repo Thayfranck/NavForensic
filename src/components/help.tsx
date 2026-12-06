@@ -84,6 +84,21 @@ export const HELP_LOCATIONS: { b: string; win: string; other: string }[] = [
     win: "%LOCALAPPDATA%\\Microsoft\\Windows\\WebCache\\WebCacheV01.dat",
     other: "—",
   },
+  {
+    b: "P2P — eMule",
+    win: "%LOCALAPPDATA%\\eMule\\config (known.met, StoredSearches.met, AC_SearchStrings.dat, preferences.ini…) ; Téléchargements\\eMule\\Temp (*.part.met) ; Program Files (x86)\\eMule",
+    other: "aMule (Linux) : ~/.aMule (mêmes fichiers .met, amule.conf)",
+  },
+  {
+    b: "P2P — Shareaza",
+    win: "%APPDATA%\\Shareaza\\Data (Library1/2.dat, Searches.dat, Profile.xml) ; %LOCALAPPDATA%\\Shareaza\\Incomplete (*.sd) ; %APPDATA%\\Shareaza\\Collections",
+    other: "—",
+  },
+  {
+    b: "P2P — BitTorrent",
+    win: "qBittorrent : %APPDATA%\\qBittorrent (qBittorrent.ini), %LOCALAPPDATA%\\qBittorrent (BT_backup\\*.fastresume / *.torrent, logs) · µTorrent / BitTorrent : %APPDATA%\\uTorrent ou \\BitTorrent (resume.dat, settings.dat, dht.dat)",
+    other: "Linux : ~/.local/share/qBittorrent, ~/.config/transmission/resume · FrostWire / LimeWire : frostwire.props, limewire.props",
+  },
 ];
 
 // --- Référentiel mobile. iOS 14→27 : conteneurs d'app (GUID aléatoire) sous
@@ -158,6 +173,7 @@ export const HELP_FILES =
   "Chromium (Chrome/Edge/Brave/Opera/Vivaldi/Yandex/Arc/Samsung/UC) : History, Cookies (ou Network\\Cookies), Web Data, Login Data, Bookmarks, Shortcuts, Top Sites, Favicons, Preferences. " +
   "Firefox (bureau & Fenix Android) : places.sqlite, cookies.sqlite, formhistory.sqlite, logins.json, favicons.sqlite, sessionstore.jsonlz4. " +
   "Safari (macOS & iOS) : History.db, Bookmarks.plist/db, Downloads.plist. IE/Edge Legacy : WebCacheV01.dat. " +
+  "P2P : eMule / aMule (known.met, *.part.met, StoredSearches.met, AC_SearchStrings.dat, shareddir.dat, sharedfiles.dat, downloads.txt, server.met, clients.met, emfriends.met, preferences.ini/.dat, statistics.ini, *.emulecollection), Shareaza (Library1/2.dat, Searches.dat, Profile.xml, *.sd), BitTorrent (*.torrent, *.fastresume, Transmission *.resume, resume.dat, settings.dat, dht.dat, qBittorrent.ini, qbittorrent.log), FrostWire / LimeWire (*.props), exécutables et désinstalleurs (version, date d'installation). " +
   "L'auto-détection repose sur le CONTENU (signatures + tables SQLite) : elle reconnaît ces bases quel que soit le chemin, y compris depuis une extraction de système de fichiers mobile montée en dossier.";
 
 // guide d'utilisation affiché en tête du panneau d'aide
@@ -273,6 +289,18 @@ export const HELP_GUIDE: { t: string; items: string[] }[] = [
       "Envois de fichiers (uploads) : ce que l'utilisateur a pu envoyer sur Internet. Fort : dossier ouvert dans le sélecteur de fichiers d'un envoi, par site et daté (Firefox content-prefs.sqlite, Chromium Preferences). Moyen : pages d'envoi ou d'édition de son contenu (YouTube Studio, TikTok Studio, WeTransfer, VirusTotal, GitHub upload, rédaction Gmail / Outlook). Indice : liens de partage (WeTransfer, MEGA, Drive, Dropbox… créés ou reçus), espaces de fichiers personnels, pages « upload ». Le contenu envoyé lui-même n'est pas conservé par le navigateur.",
       "Réseaux sociaux / messageries : une sous-ligne par application (WhatsApp, Snapchat, Discord, Facebook / Messenger, Instagram, Telegram, X, TikTok, LinkedIn, Reddit) regroupe le compte connecté (cookie c_user, ds_user_id, twid… : identifiant utilisateur), les identifiants enregistrés, les contacts (numéros wa.me, comptes …@c.us, e-mails relevés dans IndexedDB), les profils consultés (avec le nom tiré du titre de la page), les conversations, groupes, serveurs et invitations, les fichiers reçus ou téléchargés et les pages visitées ; occurrences, première et dernière date, navigateurs.",
       "Firefox et dérivés : LibreWolf, Waterfox, Floorp, Zen et Mullvad Browser sont reconnus (chemin) ; Safari iOS : onglets ouverts de BrowserState.db, avec la navigation privée.",
+    ],
+  },
+  {
+    t: "2 quater. Logiciels P2P (bloc « P2P » du volet de gauche)",
+    items: [
+      "Détection automatique dans les images E01 / VHD / AD1 et les dossiers : eMule, aMule, Shareaza, qBittorrent, µTorrent, BitTorrent, Transmission, Vuze, Deluge, FrostWire, LimeWire, et fichiers .torrent isolés (Téléchargements, Bureau…). Le bloc « P2P » n'apparaît que si un logiciel est trouvé.",
+      "Chaque logiciel affiche sa version et sa date d'installation : ressource de version de l'exécutable principal, date de modification du désinstalleur (Uninstall.exe, unins000.exe, uninst.exe, écrit à l'installation) ; à défaut AppVersion et statsDateTimeLastReset (eMule, première utilisation), journal qBittorrent, born_on (µTorrent). Les sources sont détaillées dans le sous-onglet « Installation ».",
+      "Sous-onglets par artefact. eMule : fichiers connus (known.met, conservés après suppression du disque), téléchargements en cours (.part.met, downloads.txt), recherches saisies (AC_SearchStrings.dat) et résultats (StoredSearches.met), dossiers partagés, serveurs, pairs ayant échangé des données (clients.met), amis, hash utilisateur, configuration et statistiques.",
+      "Shareaza (conversion du ShareazaParser Python) : bibliothèque partagée avec SHA1 / Tiger / MD5 / ED2K / BTH, fichiers récents, fichiers « fantômes » retirés de la bibliothèque, recherches et résultats (adresse du pair, logiciel, pseudo), profil (pseudo, GUID Gnutella / BitTorrent), téléchargements incomplets (.sd) et collections.",
+      "BitTorrent : fichiers .torrent (contenu, info-hash calculé, tracker, lien magnet), données de reprise (dossier, dates d'ajout et de fin, octets reçus / envoyés, adresses des pairs), nœuds DHT et IP externe (dht.dat), paramètres et journal.",
+      "« Synthèse P2P » : tous les éléments sur une vue (logiciel, version, installation, artefact, élément, date), exportable en CSV / XLSX et cochable dans les rapports HTML / PDF / XLSX. La base SQLite reprend tout et sa bibliothèque propose des requêtes P2P (logiciels installés, known.met, téléchargements, recherches, bibliothèque Shareaza, torrents, recherche d'un hash, identité réseau).",
+      "Limites : registre non lu (recherches Shareaza du registre, clé Run) ; fichiers chiffrés d'Ares non pris en charge ; dates du journal qBittorrent en heure locale du poste.",
     ],
   },
   {

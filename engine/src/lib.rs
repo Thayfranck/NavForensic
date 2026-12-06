@@ -38,6 +38,7 @@ pub mod cache;
 pub mod indexeddb;
 pub mod social;
 pub mod uploads;
+pub mod p2p;
 pub mod case;
 pub mod views;
 
@@ -144,6 +145,15 @@ pub fn browser_version_install(path: &str) -> (Option<String>, Option<i64>) {
     (version, installed)
 }
 
+/// Version et installation de la source `a` : celles du logiciel P2P, sinon du navigateur.
+pub fn source_version_install(arts: &[Artifact], a: &Artifact) -> (Option<String>, Option<i64>) {
+    if p2p::is_p2p(&a.browser) {
+        p2p::version_install(arts, &a.browser)
+    } else {
+        browser_version_install(&a.path)
+    }
+}
+
 pub fn sha256_file(path: &Path) -> Result<String, String> {
     let mut f = std::fs::File::open(path).map_err(|e| e.to_string())?;
     let mut hasher = Sha256::new();
@@ -198,6 +208,9 @@ fn plist_kind(path: &Path) -> Option<&'static str> {
 }
 
 pub fn detect(path: &Path) -> Option<&'static str> {
+    if let Some(k) = p2p::detect(path) {
+        return Some(k);
+    }
     // Reconnaissance par nom : WebCacheV*.dat (base ESE IE/Edge Legacy), souvent
     // verrouillee en live donc parfois illisible — on la reconnait quand meme.
     if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
@@ -432,6 +445,10 @@ pub fn load_artifact(path_str: &str, evidence: Option<String>) -> Result<Artifac
     let path = Path::new(path_str);
     let kind = detect(path)
         .ok_or_else(|| format!("Type de base non reconnu : {}", path.display()))?;
+    if kind.starts_with("p2p_") {
+        let evidence = evidence.unwrap_or_else(|| path.file_name().and_then(|n| n.to_str()).unwrap_or("?").to_string());
+        return p2p::load(kind, path_str, evidence, sha256_file(path)?);
+    }
     let (browser, kindlbl) = labels(kind);
     let mut browser = refine_browser(browser, path_str);
     if browser == "Firefox" {

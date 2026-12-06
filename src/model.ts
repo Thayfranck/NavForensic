@@ -34,6 +34,7 @@ export type Selection =
   | { kind: "merged"; key: string; label: string }
   | { kind: "social"; app: string; label: string }
   | { kind: "uploads" }
+  | { kind: "p2p" }
   | { kind: "heatmap" }
   | { kind: "media" }
   | { kind: "html" }
@@ -272,6 +273,15 @@ export function browserBadge(name: string): { bg: string; ch: string } {
   if (n.includes("vivaldi")) return { bg: "#EF3939", ch: "V" };
   if (n.includes("safari")) return { bg: "#1B88CA", ch: "S" };
   if (n.includes("chromium")) return { bg: "#6E7D8A", ch: "c" };
+  // Logiciels P2P
+  if (n.includes("emule")) return { bg: "#2E6DB4", ch: "e" };
+  if (n.includes("shareaza")) return { bg: "#3C8D2F", ch: "S" };
+  if (n.includes("qbittorrent")) return { bg: "#2F67BA", ch: "q" };
+  if (n.startsWith("fichiers")) return { bg: "#64748b", ch: "t" };
+  if (n.includes("µtorrent")) return { bg: "#76B83F", ch: "µ" };
+  if (n.includes("bittorrent")) return { bg: "#E0483C", ch: "B" };
+  if (n.includes("transmission")) return { bg: "#B5121B", ch: "T" };
+  if (n.includes("wire") || n.includes("vuze") || n.includes("deluge")) return { bg: "#8E44AD", ch: "P" };
   return { bg: "#64748b", ch: "?" };
 }
 // identité d'une ligne pour le marquage : signature réelle portée par la ligne

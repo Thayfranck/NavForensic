@@ -4,6 +4,34 @@ Toutes les modifications notables de NavForensics sont consignées ici.
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) ;
 le versionnement suit [SemVer](https://semver.org/lang/fr/) à partir de 2.x.
 
+## [2.26.0]
+
+### Ajouté
+- **Logiciels P2P** : bloc « P2P » dans la colonne de gauche (sous les navigateurs), affiché
+  dès qu'un logiciel est trouvé ; un nœud par logiciel avec **version et date d'installation**,
+  un sous-onglet par artefact.
+- eMule / aMule : known.met, *.part.met, downloads.txt, AC_SearchStrings.dat,
+  StoredSearches.met, shareddir.dat / sharedfiles.dat, server.met, clients.met, emfriends.met,
+  preferences.ini / amule.conf, preferences.dat (hash utilisateur), statistics.ini,
+  *.emulecollection ; liens ed2k reconstitués.
+- Shareaza : conversion en Rust du parser ShareazaParser (Library1/2.dat, Searches.dat —
+  mêmes 504 résultats que le script Python sur l'image de test), Profile.xml, Incomplete/*.sd,
+  fichiers fantômes retirés de la bibliothèque.
+- BitTorrent : *.torrent (info-hash calculé, lien magnet), *.fastresume (qBittorrent),
+  *.resume (Transmission), resume.dat / settings.dat / dht.dat (µTorrent, BitTorrent),
+  qBittorrent.ini, qbittorrent.log ; FrostWire / LimeWire (*.props).
+- Version et installation : ressource de version de l'exécutable, date du désinstalleur
+  (conservée à l'extraction E01 / AD1), à défaut AppVersion / statsDateTimeLastReset (eMule),
+  journal (qBittorrent), born_on (µTorrent).
+- Vue « Synthèse P2P » exportable (CSV, XLSX) et cochable dans les rapports HTML / PDF / XLSX ;
+  rapport HTML : section « Logiciel P2P : nom — version — installé le » ; base SQLite :
+  10 requêtes P2P dans la bibliothèque.
+- Extraction depuis les images E01 / VHD (NTFS, ext4, FAT : Users, home, Program Files)
+  et AD1 ; aide (guide, emplacements, fichiers reconnus) mise à jour.
+
+### Modifié
+- Une image AD1 ne contenant que des logiciels P2P (aucun navigateur) est désormais acceptée.
+
 ## [2.25.1]
 
 ### Corrigé

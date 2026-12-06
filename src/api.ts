@@ -62,6 +62,10 @@ export interface SubGroup {
 export interface BrowserGroup {
   browser: string;
   subs: SubGroup[];
+  /** Logiciel P2P (bloc « P2P » du volet), avec version et date d'installation. */
+  p2p: boolean;
+  version: string | null;
+  installed: number | null;
 }
 
 export interface TagEntry {
@@ -222,6 +226,7 @@ export const api = {
     invoke<number>("export_results_xlsx", { path, tz, options }),
   exportViewChoices: () => invoke<[string, string][]>("export_view_choices"),
   uploadsView: () => invoke<ViewData>("uploads_view"),
+  p2pView: () => invoke<ViewData>("p2p_view"),
   socialView: (app: string) => invoke<ViewData>("social_view", { app }),
   mergedView: (key: string) => invoke<ViewData>("merged_view", { key }),
   addSource: (spec: SourceSpec) => invoke<LoadSummary>("add_source", { spec }),

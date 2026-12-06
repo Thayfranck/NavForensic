@@ -363,6 +363,9 @@ export function App() {
       } else if (sel.kind === "uploads") {
         const v = await api.uploadsView();
         setView({ title: "Envois de fichiers (uploads) — Fort : dossier choisi pour un envoi ; Moyen : page d'envoi ; Indice : lien de partage, espace personnel", sha: "—", ...v });
+      } else if (sel.kind === "p2p") {
+        const v = await api.p2pView();
+        setView({ title: "Logiciels P2P — synthèse de tous les artefacts (version, installation, élément, date)", sha: "—", ...v });
       } else if (sel.kind === "social") {
         const v = await api.socialView(sel.app);
         setView({ title: `${sel.label} — compte, contacts, profils, conversations, fichiers`, sha: "—", ...v });
@@ -1507,6 +1510,68 @@ export function App() {
     },
   ];
 
+  // Bloc d'un navigateur ou d'un logiciel P2P : sous-onglets (repliables) puis éléments.
+  const renderGroup = (g: BrowserGroup) => {
+            const badge = browserBadge(g.browser);
+            // Blocs navigateurs fermés par défaut : la clé « open: » marque ceux dépliés.
+            const open = collapsed.has("open:" + g.browser);
+            const inst = g.installed != null ? fmtCell({ t: "time", v: g.installed }, tz) : null;
+            const meta = g.p2p && (g.version || inst)
+              ? [g.version ? "version " + g.version : "", inst ? "installé le " + inst : ""].filter(Boolean).join(" · ")
+              : "";
+            return (
+            <div key={g.browser}>
+              <div
+                className="node browser"
+                onClick={() => toggleCollapsed("open:" + g.browser)}
+                title={meta || undefined}
+              >
+                <span className="chev">{open ? "▾" : "▸"}</span>
+                <span className="browbadge" style={{ background: badge.bg }}>{badge.ch}</span>
+                {g.browser}
+                {meta && <div className="count" style={{ marginLeft: 22, fontSize: 11 }}>{meta}</div>}
+              </div>
+              {open && g.subs.map((s, si) => {
+                const subKey = g.browser + "\u0000" + s.name;
+                const subOpen = !collapsed.has(subKey);
+                return (
+                <div key={si}>
+                  <div
+                    className="node subhdr"
+                    onClick={() => toggleCollapsed(subKey)}
+                  >
+                    <span className="chev">{subOpen ? "▾" : "▸"}</span>
+                    {s.name}
+                  </div>
+                  {subOpen && s.items.map((it, ii) => {
+                    const on =
+                      it.kind === "cat"
+                        ? sel?.kind === "cat" && sel.ai === it.ai && sel.ci === it.ci
+                        : sel?.kind === "flagged" && sel.browser === it.browser;
+                    return (
+                      <div
+                        key={ii}
+                        className={
+                          "node child" +
+                          (it.kind === "flagged" ? " flag" : "") +
+                          (on ? " sel" : "")
+                        }
+                        onClick={() => openItem(it)}
+                      >
+                        {it.label}{" "}
+                        {it.kind === "cat" && (
+                          <span className="count">({it.count})</span>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+                );
+              })}
+            </div>
+          );
+  };
+
   // --- Sélection de lignes : plage Maj+clic / Maj+flèches ---
   const selectRange = (a: number, b: number) => {
     if (!view) return;
@@ -1797,61 +1862,19 @@ export function App() {
           {groups.length > 0 && (
             <NavTree groups={navGroups} collapsed={collapsed} toggle={toggleCollapsed} query={navQuery} showEmpty={showEmpty} />
           )}
-          {groups.length > 0 && <div className="navhdr navsub">Navigateurs</div>}
-          {groups.map((g, gi) => {
-            const badge = browserBadge(g.browser);
-            // Blocs navigateurs fermés par défaut : la clé « open: » marque ceux dépliés.
-            const open = collapsed.has("open:" + g.browser);
-            return (
-            <div key={gi}>
+          {groups.some((g) => !g.p2p) && <div className="navhdr navsub">Navigateurs</div>}
+          {groups.filter((g) => !g.p2p).map((g) => renderGroup(g))}
+          {groups.some((g) => g.p2p) && (
+            <>
+              <div className="navhdr navsub" title="Logiciels de partage pair-à-pair détectés : eMule, Shareaza, clients BitTorrent…">P2P</div>
               <div
-                className="node browser"
-                onClick={() => toggleCollapsed("open:" + g.browser)}
-              >
-                <span className="chev">{open ? "▾" : "▸"}</span>
-                <span className="browbadge" style={{ background: badge.bg }}>{badge.ch}</span>
-                {g.browser}
-              </div>
-              {open && g.subs.map((s, si) => {
-                const subKey = g.browser + "\u0000" + s.name;
-                const subOpen = !collapsed.has(subKey);
-                return (
-                <div key={si}>
-                  <div
-                    className="node subhdr"
-                    onClick={() => toggleCollapsed(subKey)}
-                  >
-                    <span className="chev">{subOpen ? "▾" : "▸"}</span>
-                    {s.name}
-                  </div>
-                  {subOpen && s.items.map((it, ii) => {
-                    const on =
-                      it.kind === "cat"
-                        ? sel?.kind === "cat" && sel.ai === it.ai && sel.ci === it.ci
-                        : sel?.kind === "flagged" && sel.browser === it.browser;
-                    return (
-                      <div
-                        key={ii}
-                        className={
-                          "node child" +
-                          (it.kind === "flagged" ? " flag" : "") +
-                          (on ? " sel" : "")
-                        }
-                        onClick={() => openItem(it)}
-                      >
-                        {it.label}{" "}
-                        {it.kind === "cat" && (
-                          <span className="count">({it.count})</span>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-                );
-              })}
-            </div>
-          );
-          })}
+                className={"node child" + (sel?.kind === "p2p" ? " sel" : "")}
+                onClick={() => setSel({ kind: "p2p" })}
+                title="Tous les éléments P2P sur une seule vue exportable (logiciel, version, installation, artefact, élément, date)"
+              >🔗 Synthèse P2P <span className="count">({resCounts.p2p ?? 0})</span></div>
+              {groups.filter((g) => g.p2p).map((g) => renderGroup(g))}
+            </>
+          )}
           {groups.length === 0 && (
             <div className="navhdr">Aucune source chargée : menu Fichier, ou glissez-déposez une image, un dossier ou un cas.</div>
           )}

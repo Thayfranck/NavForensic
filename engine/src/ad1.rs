@@ -91,7 +91,7 @@ impl VolumeFs for Ad1Vol {
             .map(|&i| {
                 let e = &self.r.entries()[i];
                 let name = self.paths[i].rsplit('/').next().unwrap_or_default().to_string();
-                FsEntry { name, is_dir: e.is_dir, size: e.size }
+                FsEntry { name, is_dir: e.is_dir, size: e.size, modified: e.modified.as_deref().and_then(ad1_time) }
             })
             .collect()
     }
@@ -100,6 +100,12 @@ impl VolumeFs for Ad1Vol {
         let e = &self.r.entries()[*self.by_path.get(&norm(rel))?];
         self.read_entry(e, cap)
     }
+}
+
+/// Horodatage AD1 `YYYYMMDDThhmmss[.ffffff]` (UTC) → ms Unix.
+fn ad1_time(s: &str) -> Option<i64> {
+    let t = chrono::NaiveDateTime::parse_from_str(s.get(..15)?, "%Y%m%dT%H%M%S").ok()?;
+    Some(t.and_utc().timestamp_millis())
 }
 
 /// Noms de fichiers de profil reconnus sans lire leur contenu.
@@ -147,22 +153,25 @@ pub fn extract(image_path: &str, out_dir: &Path, progress: &dyn Fn(&str)) -> R<V
         }
         let p = &vol.paths[i];
         let ext = p.rsplit_once('.').map(|(_, x)| x.to_ascii_lowercase()).unwrap_or_default();
-        if e.is_dir || e.size == 0 || crate::deepscan::EXCLUDED_EXT.contains(&ext.as_str()) {
+        // Logiciels P2P : artefacts, exécutable (version) et désinstalleur (date).
+        let p2p = !e.is_dir && e.size > 0 && crate::p2p::wanted(p);
+        if !p2p && (e.is_dir || e.size == 0 || crate::deepscan::EXCLUDED_EXT.contains(&ext.as_str())) {
             continue;
         }
-        if !wanted_by_name(p) && !wanted_by_head(&vol.head(e), e.size) {
+        if !p2p && !wanted_by_name(p) && !wanted_by_head(&vol.head(e), e.size) {
             continue;
         }
         let Some(data) = vol.read_entry(e, crate::e01::MAX_FILE as u64) else { continue };
         let dest = root.join(p);
         if dest.parent().is_some_and(|d| std::fs::create_dir_all(d).is_ok()) && std::fs::write(&dest, data).is_ok() {
+            crate::p2p::set_mtime(&dest, e.modified.as_deref().and_then(ad1_time));
             copied += 1;
         }
     }
     let found: Vec<PathBuf> = crate::scan_folder(&root.to_string_lossy()).into_iter().map(PathBuf::from).collect();
-    progress(&format!("{copied} fichier(s) copié(s), {} base(s) de navigateur reconnue(s).", found.len()));
+    progress(&format!("{copied} fichier(s) copié(s), {} artefact(s) de navigateur ou P2P reconnu(s).", found.len()));
     if found.is_empty() {
-        return Err("Aucun artefact de navigateur dans l'image AD1.".into());
+        return Err("Aucun artefact de navigateur ni de logiciel P2P dans l'image AD1.".into());
     }
     Ok(found)
 }
