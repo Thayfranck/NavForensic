@@ -1,0 +1,454 @@
+import { useState } from "react";
+import { Modal } from "./Modal";
+// --- Référentiel desktop (Windows Vista→11, macOS, Linux). Pour Windows XP,
+//     remplacer %LOCALAPPDATA% par %USERPROFILE%\Local Settings\Application Data
+//     et %APPDATA% par %USERPROFILE%\Application Data. ---
+export const HELP_LOCATIONS: { b: string; win: string; other: string }[] = [
+  {
+    b: "Chrome",
+    win: "%LOCALAPPDATA%\\Google\\Chrome\\User Data\\Default",
+    other: "macOS : ~/Library/Application Support/Google/Chrome/Default · Linux : ~/.config/google-chrome/Default",
+  },
+  {
+    b: "Edge (Chromium)",
+    win: "%LOCALAPPDATA%\\Microsoft\\Edge\\User Data\\Default",
+    other: "macOS : ~/Library/Application Support/Microsoft Edge/Default · Linux : ~/.config/microsoft-edge/Default",
+  },
+  {
+    b: "Brave",
+    win: "%LOCALAPPDATA%\\BraveSoftware\\Brave-Browser\\User Data\\Default",
+    other: "macOS : ~/Library/Application Support/BraveSoftware/Brave-Browser/Default · Linux : ~/.config/BraveSoftware/Brave-Browser/Default",
+  },
+  {
+    b: "Opera",
+    win: "%APPDATA%\\Opera Software\\Opera Stable",
+    other: "macOS : ~/Library/Application Support/com.operasoftware.Opera · Linux : ~/.config/opera",
+  },
+  {
+    b: "Opera GX",
+    win: "%APPDATA%\\Opera Software\\Opera GX Stable",
+    other: "macOS : ~/Library/Application Support/com.operasoftware.OperaGX",
+  },
+  {
+    b: "Vivaldi",
+    win: "%LOCALAPPDATA%\\Vivaldi\\User Data\\Default",
+    other: "macOS : ~/Library/Application Support/Vivaldi/Default · Linux : ~/.config/vivaldi/Default",
+  },
+  {
+    b: "Yandex",
+    win: "%LOCALAPPDATA%\\Yandex\\YandexBrowser\\User Data\\Default",
+    other: "macOS : ~/Library/Application Support/Yandex/YandexBrowser/Default",
+  },
+  {
+    b: "Chromium",
+    win: "%LOCALAPPDATA%\\Chromium\\User Data\\Default",
+    other: "Linux : ~/.config/chromium/Default",
+  },
+  {
+    b: "Arc",
+    win: "%LOCALAPPDATA%\\Packages\\TheBrowserCompany.Arc_*\\LocalCache\\…\\User Data\\Default",
+    other: "macOS : ~/Library/Application Support/Arc/User Data/Default",
+  },
+  {
+    b: "Firefox",
+    win: "%APPDATA%\\Mozilla\\Firefox\\Profiles\\<id>.default-release",
+    other: "macOS : ~/Library/Application Support/Firefox/Profiles · Linux : ~/.mozilla/firefox",
+  },
+  {
+    b: "Tor Browser",
+    win: "<installation>\\Tor Browser\\Browser\\TorBrowser\\Data\\Browser\\profile.default (+ Data\\Tor\\state, torrc)",
+    other: "Linux : tor-browser/Browser/TorBrowser/Data/… · macOS : ~/Library/Application Support/TorBrowser-Data",
+  },
+  {
+    b: "Mi Browser",
+    win: "— (Android uniquement)",
+    other: "Android : /data/data/com.mi.globalbrowser/databases/browser2.db (ou com.android.browser, com.miui.browser)",
+  },
+  {
+    b: "Safari",
+    win: "— (macOS uniquement)",
+    other: "macOS : ~/Library/Safari (History.db, Bookmarks.plist, Downloads.plist)",
+  },
+  {
+    b: "Samsung Internet",
+    win: "— (mobile uniquement — voir tableau Mobile)",
+    other: "—",
+  },
+  {
+    b: "UC Browser",
+    win: "%APPDATA%\\UCBrowser (ancien, surtout mobile)",
+    other: "—",
+  },
+  {
+    b: "IE / Edge Legacy",
+    win: "%LOCALAPPDATA%\\Microsoft\\Windows\\WebCache\\WebCacheV01.dat",
+    other: "—",
+  },
+];
+
+// --- Référentiel mobile. iOS 14→27 : conteneurs d'app (GUID aléatoire) sous
+//     /private/var/mobile/Containers/Data/Application/<GUID>/ (extraction de
+//     système de fichiers complète : Cellebrite FFS, GrayKey, checkm8…).
+//     Android 12→16 : /data/data/<paquet>/ (extraction physique / FFS). ---
+export const HELP_MOBILE: { b: string; ios: string; android: string }[] = [
+  {
+    b: "Safari",
+    ios: "/private/var/mobile/Library/Safari/History.db · …/Bookmarks.db · SuspendState",
+    android: "— (iOS uniquement)",
+  },
+  {
+    b: "Chrome",
+    ios: "com.google.chrome.ios → <GUID>/Library/Application Support/Google/Chrome/Default/History",
+    android: "com.android.chrome → app_chrome/Default/History, Cookies, Login Data",
+  },
+  {
+    b: "Edge",
+    ios: "com.microsoft.msedge → <GUID>/Library/Application Support/.../Default/History",
+    android: "com.microsoft.emmx → app_chrome/Default/History",
+  },
+  {
+    b: "Firefox",
+    ios: "org.mozilla.ios.Firefox → <GUID>/…/profile.profile/places.sqlite (ou browser.db)",
+    android: "org.mozilla.firefox → files/<profil>/places.sqlite, cookies.sqlite",
+  },
+  {
+    b: "Samsung Internet",
+    ios: "— (Android uniquement)",
+    android: "com.sec.android.app.sbrowser → app_sbrowser/Default/History",
+  },
+  {
+    b: "Opera / Opera GX",
+    ios: "com.opera.OperaTouch · com.opera.mini.ios → <GUID>/…/History",
+    android: "com.opera.browser · com.opera.gx → app_opera/.../History",
+  },
+  {
+    b: "Opera Mini",
+    ios: "com.opera.mini.ios",
+    android: "com.opera.mini.native → files/ (format propriétaire)",
+  },
+  {
+    b: "UC Browser",
+    ios: "com.ucweb.iosbrowser",
+    android: "com.UCMobile.intl / com.ucmobile → …/UCDownloads, bases SQLite d'historique",
+  },
+  {
+    b: "Brave",
+    ios: "com.brave.ios.browser → <GUID>/…/Default/History",
+    android: "com.brave.browser → app_chrome/Default/History",
+  },
+  {
+    b: "Vivaldi",
+    ios: "— (surtout Android)",
+    android: "com.vivaldi.browser → app_vivaldi/Default/History",
+  },
+  {
+    b: "Yandex",
+    ios: "ru.yandex.mobile.search",
+    android: "com.yandex.browser → app_yandex/Default/History",
+  },
+  {
+    b: "Arc",
+    ios: "company.thebrowser.arc → <GUID>/…/User Data/Default/History",
+    android: "— (pas d'application Android)",
+  },
+];
+
+// fichiers clés à fournir par navigateur
+export const HELP_FILES =
+  "Chromium (Chrome/Edge/Brave/Opera/Vivaldi/Yandex/Arc/Samsung/UC) : History, Cookies (ou Network\\Cookies), Web Data, Login Data, Bookmarks, Shortcuts, Top Sites, Favicons, Preferences. " +
+  "Firefox (bureau & Fenix Android) : places.sqlite, cookies.sqlite, formhistory.sqlite, logins.json, favicons.sqlite, sessionstore.jsonlz4. " +
+  "Safari (macOS & iOS) : History.db, Bookmarks.plist/db, Downloads.plist. IE/Edge Legacy : WebCacheV01.dat. " +
+  "L'auto-détection repose sur le CONTENU (signatures + tables SQLite) : elle reconnaît ces bases quel que soit le chemin, y compris depuis une extraction de système de fichiers mobile montée en dossier.";
+
+// guide d'utilisation affiché en tête du panneau d'aide
+export function SqliteBox({ x, y, title, fields, dashed }: { x: number; y: number; title: string; fields: string[]; dashed?: boolean }) {
+  const w = 200;
+  const h = 28 + fields.length * 15 + 8;
+  return (
+    <g>
+      <rect x={x} y={y} width={w} height={h} rx={6} fill="none" stroke="currentColor" strokeWidth={1.2} strokeDasharray={dashed ? "4 3" : undefined} />
+      <text x={x + 10} y={y + 18} fontSize={13} fontWeight="bold" fill="currentColor">{title}</text>
+      <line x1={x} x2={x + w} y1={y + 24} y2={y + 24} stroke="currentColor" strokeOpacity={0.4} />
+      {fields.map((f, i) => (
+        <text key={f} x={x + 10} y={y + 40 + i * 15} fontSize={11} fill="currentColor">{f}</text>
+      ))}
+    </g>
+  );
+}
+
+export function SqliteHelp() {
+  return (
+    <div>
+      <p style={{ fontSize: 12 }}>
+        L'export SQLite produit une seule base contenant tous les artefacts chargés. Les flèches indiquent les clés étrangères ;
+        les tables de synthèse se relient aux sources par la colonne <code>navigateur</code>.
+      </p>
+      <svg viewBox="0 0 760 560" width="100%" style={{ color: "inherit", maxWidth: 760 }}>
+        <defs>
+          <marker id="sqlarr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+            <path d="M0,0 L10,5 L0,10 z" fill="currentColor" />
+          </marker>
+        </defs>
+        <rect x={10} y={200} width={740} height={340} rx={10} fill="none" stroke="currentColor" strokeOpacity={0.35} strokeDasharray="6 4" />
+        <text x={24} y={218} fontSize={11} fill="currentColor" fillOpacity={0.7}>Tables de synthèse, tous navigateurs (liées par la colonne navigateur)</text>
+        <SqliteBox x={20} y={30} title="artefacts" fields={["id (PK)", "navigateur", "preuve", "chemin", "sha256", "nature"]} />
+        <SqliteBox x={280} y={30} title="categories" fields={["id (PK)", "artefact_id (FK)", "nom", "colonnes", "nb_lignes"]} />
+        <SqliteBox x={540} y={30} title="lignes" fields={["id (PK)", "categorie_id (FK)", "artefact_id (FK)", "valeurs (JSON)"]} />
+        <line x1={220} y1={90} x2={278} y2={90} stroke="currentColor" strokeWidth={1.2} markerEnd="url(#sqlarr)" />
+        <line x1={480} y1={90} x2={538} y2={90} stroke="currentColor" strokeWidth={1.2} markerEnd="url(#sqlarr)" />
+        <text x={236} y={82} fontSize={10} fill="currentColor">1 → n</text>
+        <text x={496} y={82} fontSize={10} fill="currentColor">1 → n</text>
+        <line x1={120} y1={156} x2={120} y2={200} stroke="currentColor" strokeDasharray="4 3" markerEnd="url(#sqlarr)" />
+        <SqliteBox x={20} y={230} title="chronologie" fields={["date (ms)", "navigateur", "type", "detail", "source"]} />
+        <SqliteBox x={280} y={230} title="telechargements" fields={["navigateur", "date (ms)", "fichier", "url", "taille_o"]} />
+        <SqliteBox x={540} y={230} title="domaines" fields={["domaine", "visites", "premier", "dernier"]} />
+        <SqliteBox x={20} y={400} title="medias_consultes" fields={["date (ms)", "navigateur", "type", "domaine", "url"]} />
+        <SqliteBox x={280} y={400} title="bibliotheque" fields={["id (PK)", "categorie", "titre", "description", "requete"]} />
+        <text x={540} y={420} fontSize={11} fill="currentColor">Requêtes prêtes à l'emploi :</text>
+        <text x={540} y={436} fontSize={11} fill="currentColor">lisent les tables de synthèse</text>
+        <text x={540} y={452} fontSize={11} fill="currentColor">et lignes / artefacts / categories.</text>
+      </svg>
+      <div className="field">
+        <div className="k">Lecture</div>
+        <div className="v">
+          <div>• <code>lignes.valeurs</code> contient chaque ligne d'origine au format JSON, pour interroger sans perte.</div>
+          <div>• Les dates sont stockées en millisecondes Unix : <code>datetime(date / 1000, 'unixepoch')</code>.</div>
+          <div>• Les 10 requêtes de la table <code>bibliotheque</code> s'exécutent telles quelles dans DB Browser for SQLite.</div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export const HELP_KEYS: [string, string][] = [
+  ["Ctrl+F", "Aller au filtre de la vue"],
+  ["Ctrl+O / Ctrl+S", "Ouvrir / enregistrer le cas"],
+  ["↑ ↓, Pg↑ Pg↓, Début Fin", "Se déplacer dans le tableau"],
+  ["Maj+↑ ↓, Maj+clic", "Étendre la sélection"],
+  ["Ctrl+clic, Ctrl+A", "Ajouter une ligne / tout sélectionner"],
+  ["Ctrl+C", "Copier les lignes sélectionnées (en-têtes + tabulations)"],
+  ["Entrée", "Ouvrir le détail de la ligne courante"],
+  ["← →", "Ligne précédente / suivante dans le détail"],
+  ["M", "Marquer la sélection"],
+  ["Échap", "Fermer la fenêtre, le menu, ou vider la sélection"],
+];
+
+export const HELP_GUIDE: { t: string; items: string[] }[] = [
+  {
+    t: "1. Charger les artefacts (menu Fichier)",
+    items: [
+      "Les commandes sont regroupées en menus : Fichier (chargement, cas, Quitter), Analyse (mots-clés, IOC, sources), Cas (informations du dossier, marquages), Affichage (thème, cookies / autofill, résultats vides) et Export. Le fuseau (UTC ou heure locale) reste visible dans la barre d'outils.",
+      "Écran d'accueil (aucune source chargée) : quatre boutons — Image, Dossier, Ouvrir un cas, Ce poste — et la liste des derniers cas ouverts ou enregistrés.",
+      "Glisser-déposer dans la fenêtre : une image (E01, brute, VHD / VHDX, AD1), un dossier, des bases ou un cas .nfcase sont chargés directement.",
+      "La barre de titre de la fenêtre indique le cas et le nom des images chargées.",
+      "Un chargement long peut être interrompu par « Annuler » dans la fenêtre de progression : rien de ce chargement n'est conservé.",
+      "Auto-détection : profils des navigateurs installés sur ce poste (fermez-les d'abord).",
+      "Dossier : scan récursif d'un dossier de profils extraits (X-Ways, Cellebrite…).",
+      "Fichiers : une ou plusieurs bases précises.",
+      "Image(s) E01, brutes, VHD / VHDX ou AD1 (FTK Imager, image logique : segments .ad2… dans le même dossier ; AD1 chiffré non lu) : une ou plusieurs images à la fois (disques de différenciation et instantanés .avhdx : laisser les disques parents dans le même dossier) ; lecture des volumes NTFS (Windows), ext4 (Android) et FAT/exFAT (clés USB, cartes SD). APFS (iOS, macOS) et F2FS (Android récent) ne sont pas lus. Une fenêtre indique la progression.",
+      "Ajouter une source (scellé) : nom du scellé, type (images, dossiers, fichiers, cache), plusieurs éléments. Option « Analyse approfondie » : parcourt tout le volume (hors Windows / Program Files) pour retrouver un Tor Browser déplacé ou renommé et les liens .onion (en clair, obfusqués, inversés, base64) dans les documents (docx, xlsx, odt, pdf, txt…). Résultats dans le navigateur « Analyse approfondie ».",
+      "Cas (.nfcase) : Fichier › Enregistrer le cas conserve les sources, les informations du dossier, les marquages et les empreintes SHA-256 ; Ouvrir un cas recharge tout et signale les sources introuvables ou dont l'empreinte a changé.",
+    ],
+  },
+  {
+    t: "2. Naviguer",
+    items: [
+      "Colonne gauche : un bloc par navigateur, avec ses sous-onglets (historique, favoris, cookies, téléchargements…). Chaque entrée affiche son nombre entre parenthèses.",
+      "Colonne Résultats : éléments d'identité (par catégories dépliantes : paiement, téléphones, emails, adresses, identité civile, sécurité sociale, véhicules), téléchargements, géolocalisations (adresses saisies, recherches cartographiques et coordonnées GPS sur carte, sans doublons), derniers onglets ouverts (état Ouvert / Fermé / Session précédente) avec la sous-partie « Onglets encore ouverts », VPN, éléments récupérés, crypto-actifs, top des domaines, dark web (.onion), réseaux sociaux, stockage cloud, synchronisation, appareils synchronisés, appareils Cast (Media Router), extensions, IOC, mots de passe Firefox, recherches / mots-clés, éléments marqués.",
+      "Colonne Résultats : les entrées sont rangées en groupes repliables — Vue d'ensemble, Activité, Identité et comptes, Fichiers et envois, Anonymisation et risques, Technique, Recherches et marquages. Les entrées vides sont masquées (case « vides » ou menu Affichage pour les montrer, grisées). Le champ « chercher une vue… » filtre la liste (sans tenir compte des accents).",
+      "Les blocs qui ont des sous-lignes (onglets, URLs saisies, engagement, réseaux sociaux, identité, mots de passe) sont fermés par défaut ; cliquez sur le chevron ▸ pour les déplier. Les blocs navigateurs sont aussi fermés par défaut : un clic sur le nom du navigateur les déplie. L'état déplié, le thème, le fuseau et la largeur de la colonne sont mémorisés d'une session à l'autre.",
+      "Les colonnes d'affichage s'adaptent automatiquement au contenu. Double-clic sur la poignée à droite d'un en-tête : la colonne s'ajuste à la largeur de son texte le plus long.",
+      "Tailles affichées en octets, Ko, Mo ou Go (base 1024) ; la valeur exacte en octets apparaît au survol et dans le détail. Le tri reste numérique et les exports conservent les octets.",
+    ],
+  },
+  {
+    t: "2 bis. Traces qui survivent à l'effacement (Résultats)",
+    items: [
+      "URLs saisies au clavier : visites dont l'adresse a été tapée (transition « Saisie URL », Chromium et Firefox). Sous-partie « Saisies barre d'adresse » : début de saisie et page choisie (Network Action Predictor, moz_inputhistory).",
+      "Effacements détectés : identifiants manquants dans les tables de visites et de téléchargements (et compteur sqlite_sequence) ; les dates des lignes voisines bornent la période effacée. Un trou en début de table peut venir de l'expiration automatique (90 jours sous Chromium) : à recouper.",
+      "Engagement par site et lecture de médias (Preferences Chromium), autorisations par site (permissions.sqlite) et sites HTTPS mémorisés (SiteSecurityServiceState) : conservés le plus souvent après « Effacer l'historique ».",
+      "Origine des téléchargements : flux NTFS Zone.Identifier (zone, URL du fichier, page d'origine) des fichiers de Users (hors AppData) d'une image E01, ou de Téléchargements / Bureau / Documents en auto-détection.",
+      "Cache (index) : cache HTTP Chromium lu par son index (blockfile ou Simple cache) — URL, date de réponse, statut, type, serveur, fichier de contenu.",
+      "Applications web (IndexedDB) : e-mails, numéros / comptes (WhatsApp …@c.us), URL et textes extraits des bases IndexedDB de chaque site (Chromium et Firefox).",
+      "Envois de fichiers (uploads) : ce que l'utilisateur a pu envoyer sur Internet. Fort : dossier ouvert dans le sélecteur de fichiers d'un envoi, par site et daté (Firefox content-prefs.sqlite, Chromium Preferences). Moyen : pages d'envoi ou d'édition de son contenu (YouTube Studio, TikTok Studio, WeTransfer, VirusTotal, GitHub upload, rédaction Gmail / Outlook). Indice : liens de partage (WeTransfer, MEGA, Drive, Dropbox… créés ou reçus), espaces de fichiers personnels, pages « upload ». Le contenu envoyé lui-même n'est pas conservé par le navigateur.",
+      "Réseaux sociaux / messageries : une sous-ligne par application (WhatsApp, Snapchat, Discord, Facebook / Messenger, Instagram, Telegram, X, TikTok, LinkedIn, Reddit) regroupe le compte connecté (cookie c_user, ds_user_id, twid… : identifiant utilisateur), les identifiants enregistrés, les contacts (numéros wa.me, comptes …@c.us, e-mails relevés dans IndexedDB), les profils consultés (avec le nom tiré du titre de la page), les conversations, groupes, serveurs et invitations, les fichiers reçus ou téléchargés et les pages visitées ; occurrences, première et dernière date, navigateurs.",
+      "Firefox et dérivés : LibreWolf, Waterfox, Floorp, Zen et Mullvad Browser sont reconnus (chemin) ; Safari iOS : onglets ouverts de BrowserState.db, avec la navigation privée.",
+    ],
+  },
+  {
+    t: "2 ter. Clavier",
+    items: HELP_KEYS.map(([k, v]) => `${k} : ${v}.`).concat([
+      "Les fenêtres ne se ferment plus par un clic à côté : bouton ou Échap. Si une saisie est en cours (source, annotation), une confirmation est demandée.",
+      "Détail d'une ligne : boutons ◀ ▶ pour passer à la précédente ou la suivante, 📋 pour copier une valeur, liens cliquables.",
+    ]),
+  },
+  {
+    t: "3. Chronologie",
+    items: [
+      "Frise sous chaque vue datée : sélectionnez une période pour filtrer le tableau.",
+      "Clic droit maintenu et déplacement : déplacement dans la frise.",
+      "Survol : infobulle avec la date et le nombre d'éléments.",
+      "Au zoom sur 3 jours ou moins, la frise passe en barres verticales.",
+      "Dates affichées au format jj-mm-aaaa.",
+    ],
+  },
+  {
+    t: "4. Marquer et rechercher",
+    items: [
+      "Marquer : attribuez un marqueur, une couleur et une note à une ligne. Les éléments marqués sont regroupés dans Résultats › Éléments marqués.",
+      "Clic droit sur une ligne (ou une sélection Ctrl+clic) : « Copier la ligne / les lignes » place en-têtes et valeurs (séparées par tabulations) dans le presse-papiers, collables dans Excel ou un rapport.",
+      "Recherche globale : cherche un terme dans tous les artefacts chargés.",
+      "Résultats › Recherches / mots-clés : n'affiche que les éléments marqués issus des recherches, avec le nombre de tagués et de trouvés.",
+    ],
+  },
+  {
+    t: "5. Carte et fuseaux",
+    items: [
+      "Géolocalisations : carte Leaflet, liens OpenStreetMap cliquables.",
+      "Heatmap : répartition horaire selon le fuseau choisi (24 h).",
+    ],
+  },
+  {
+    t: "6. Rapport et exports",
+    items: [
+      "Rapport HTML ou PDF horodaté, avec les éléments marqués et les recherches par mots-clés.",
+      "Export › Rapport HTML / PDF, classeur XLSX, base SQLite : une seule fenêtre de choix pour tous ces formats. Chaque section et chaque résultat (onglets, URLs saisies, effacements, traces persistantes, origine des téléchargements, cache, IndexedDB, et chaque réseau social / messagerie) a sa case ; « Tout cocher / tout décocher » en tête. Le rapport HTML / PDF reprend au plus 5 000 lignes par résultat supplémentaire ; le classeur XLSX (une feuille par résultat) et la base SQLite (une table res_… par résultat) contiennent tout.",
+      "Chaque export porte son empreinte SHA-256. Les vues « Éléments marqués » et « Recherches / mots-clés » s'exportent via le rapport.",
+    ],
+  },
+  {
+    t: "7. Fonctions particulières",
+    items: [
+      "Mots de passe Firefox : déchiffrement de key4.db et logins.json, sur copie uniquement. Mot de passe maître optionnel. Un champ affiché « <erreur : …> » indique un échec.",
+      "Mots de passe Chromium : liste des identifiants (URL, identifiant, état du mot de passe) par navigateur. Les mots de passe ne sont pas déchiffrés : Chrome et Edge récents utilisent un chiffrement lié au service du navigateur.",
+      "Carving SQLite : récupération de lignes supprimées dans les bases chargées.",
+      "IOC : chargement d'une liste d'indicateurs à croiser avec les artefacts.",
+    ],
+  },
+  {
+    t: "8. Principes",
+    items: [
+      "Lecture seule : les sources ne sont jamais modifiées. Les fichiers -wal et -shm sont copiés avec leur base.",
+      "Empreintes SHA-256 pour les sources et les exports. Horodatages convertis depuis le référentiel de chaque navigateur.",
+    ],
+  },
+  {
+    t: "8. Base SQLite et médias consultés",
+    items: [
+      "Menu ⬇ Export › Base SQLite (tous navigateurs) : une seule base contenant tous les artefacts chargés. Les tables artefacts, categories et lignes sont reliées par clés étrangères ; l'onglet Aide › SQLite montre le schéma.",
+      "La table bibliotheque contient 10 requêtes prêtes à l'emploi, exécutables dans DB Browser for SQLite.",
+      "Résultats › Médias consultés : images et vidéos dont l'URL figure dans l'historique, classées par date.",
+      "« Charger les vignettes » associe les médias d'un dossier de cache à leur URL d'historique et affiche une vignette quand elle existe. Sans vignette, le type (Image ou Vidéo) est indiqué.",
+    ],
+  },
+  {
+    t: "9. Organiser les tableaux",
+    items: [
+      "Déplacer une colonne : maintenez le bouton gauche sur son en-tête et glissez-la à la position voulue ; un trait bleu indique l'emplacement de dépôt.",
+      "L'ordre des colonnes est mémorisé pour chaque type de vue et reste en place jusqu'à un nouveau déplacement.",
+      "Filtrer par colonne : tapez dans la case « filtrer… » sous l'en-tête. Les filtres se cumulent et sont remis à zéro au changement de vue.",
+      "Le filtre texte et la plage de dates, eux, restent appliqués d'une vue à l'autre : un bandeau « Filtres actifs » les rappelle au-dessus du tableau, avec un bouton « Tout effacer ». La plage de dates suit le fuseau choisi (UTC ou heure locale).",
+      "Un clic sur l'en-tête trie toujours la colonne ; le déplacement n'ouvre pas le tri.",
+    ],
+  },
+];
+
+
+/** Fenêtre d'aide : guide d'utilisation, schéma SQLite, emplacements des profils. */
+export function HelpModal({ version, onClose }: { version: string; onClose: () => void }) {
+  const [helpTab, setHelpTab] = useState<"guide" | "sqlite">("guide");
+  return (
+    <Modal wide onClose={onClose} label="Aide">
+      <h3>NavForensics — Aide</h3>
+      <div className="field">
+        <div className="k">Logiciel</div>
+        <div className="v">NavForensics v{version || "?"}</div>
+      </div>
+      <div className="field">
+        <div className="k">Auteur</div>
+        <div className="v">SCHMITT Franck</div>
+      </div>
+      <hr />
+      <div className="tagbtns">
+        <button className="btn" onClick={() => setHelpTab("guide")}>
+          {helpTab === "guide" ? "✓ " : ""}Guide d'utilisation
+        </button>
+        <button className="btn" onClick={() => setHelpTab("sqlite")}>
+          {helpTab === "sqlite" ? "✓ " : ""}SQLite
+        </button>
+      </div>
+      {helpTab === "sqlite" ? (
+        <SqliteHelp />
+      ) : (
+        HELP_GUIDE.map((g) => (
+          <div className="field" key={g.t}>
+            <div className="k">{g.t}</div>
+            <div className="v">
+              {g.items.map((it, i) => (
+                <div key={i}>• {it}</div>
+              ))}
+            </div>
+          </div>
+        ))
+      )}
+      <hr />
+      <div className="field">
+        <div className="k">Principe forensique</div>
+        <div className="v">
+          Lecture seule sur une copie (fichiers -wal/-shm inclus), empreinte SHA-256,
+          horodatages convertis depuis chaque référentiel navigateur. Déchiffrement des
+          identifiants Firefox disponible (key4.db + logins.json, sur copie).
+        </div>
+      </div>
+      <hr />
+      <div className="k">Chargement des artefacts</div>
+      <div className="v">
+        • <b>Auto-détection</b> : charge les profils des navigateurs installés sur <b>cette machine</b> (poste d'analyse) — fermez les navigateurs pour éviter les verrous.<br />
+        • <b>Dossier</b> : analyse récursivement un dossier contenant des profils/artefacts extraits (X-Ways…).<br />
+        • <b>Fichiers</b> : charge une ou plusieurs bases précises.
+      </div>
+      <hr />
+      <div className="k">Emplacements des profils — Bureau (Windows / macOS / Linux)</div>
+      <div className="v" style={{ marginBottom: 6 }}>
+        Windows XP : remplacer <span className="mono">%LOCALAPPDATA%</span> par <span className="mono">%USERPROFILE%\Local Settings\Application Data</span> et <span className="mono">%APPDATA%</span> par <span className="mono">%USERPROFILE%\Application Data</span>. Chemins identiques de Windows Vista à 11 (26H2).
+      </div>
+      <table className="helptab">
+        <thead>
+          <tr><th>Navigateur</th><th>Windows</th><th>macOS / Linux</th></tr>
+        </thead>
+        <tbody>
+          {HELP_LOCATIONS.map((h) => (
+            <tr key={h.b}>
+              <td>{h.b}</td>
+              <td className="mono">{h.win}</td>
+              <td>{h.other}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <div className="k" style={{ marginTop: 10 }}>Emplacements des profils — Mobile (iOS 14→27 / Android 12→16)</div>
+      <div className="v" style={{ marginBottom: 6 }}>
+        Nécessite une extraction de système de fichiers complète (Cellebrite FFS, GrayKey, checkm8 pour iOS ; extraction physique / FFS pour Android), puis « Dossier » pour scanner l'arborescence montée. iOS : conteneur d'app sous <span className="mono">/private/var/mobile/Containers/Data/Application/&lt;GUID&gt;/</span>. Android : <span className="mono">/data/data/&lt;paquet&gt;/</span>.
+      </div>
+      <table className="helptab">
+        <thead>
+          <tr><th>Navigateur</th><th>iOS (bundle → base)</th><th>Android (paquet → base)</th></tr>
+        </thead>
+        <tbody>
+          {HELP_MOBILE.map((h) => (
+            <tr key={h.b}>
+              <td>{h.b}</td>
+              <td className="mono">{h.ios}</td>
+              <td className="mono">{h.android}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <div className="field">
+        <div className="k">Fichiers clés</div>
+        <div className="v">{HELP_FILES}</div>
+      </div>
+      <button className="btn" onClick={() => onClose()}>Fermer</button>
+    </Modal>
+  );
+}

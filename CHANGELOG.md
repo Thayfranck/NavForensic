@@ -4,6 +4,36 @@ Toutes les modifications notables de NavForensics sont consignées ici.
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) ;
 le versionnement suit [SemVer](https://semver.org/lang/fr/) à partir de 2.x.
 
+## [2.25.0]
+
+### Ajouté
+- **Écran d'accueil** : Image, Dossier, Ouvrir un cas, Ce poste, et les derniers cas ouverts.
+- **Glisser-déposer** d'une image (E01, brute, VHD / VHDX, AD1), d'un dossier, de bases ou d'un `.nfcase`.
+- **Barre de titre** : nom du cas et des images chargées.
+- **Annuler** dans la fenêtre de progression : le chargement s'arrête et tout ce qu'il avait
+  ajouté est retiré (pas de cas à moitié chargé).
+- **Colonne Résultats** en groupes repliables, entrées vides masquées (option pour les afficher),
+  champ « chercher une vue… ».
+- **Clavier** : Ctrl+F, Ctrl+O / Ctrl+S, déplacement dans le tableau (flèches, Pg↑ Pg↓,
+  Début / Fin), Maj+flèches et Maj+clic, Ctrl+A, Ctrl+C, Entrée, M, Échap.
+- **Détail** : ligne précédente / suivante (◀ ▶, ← →), copie de chaque valeur, liens cliquables.
+- Bandeau **« Filtres actifs »** avec « Tout effacer » ; barre d'état : sélection, filtres,
+  fuseau, cas.
+- Préférences mémorisées : thème, fuseau, cookies / autofill, dépliage, largeur de la colonne.
+- Galeries chargées au fil du défilement (plus de limite à 300 vignettes).
+
+### Modifié
+- Menu **Affichage** (thème, cookies / autofill, résultats vides) ; le fuseau reste visible.
+- Les fenêtres ne se ferment plus par un clic à côté : bouton ou Échap, avec confirmation si
+  une saisie est en cours.
+- Couleurs liées aux thèmes (filtres de colonne, liens, bordures, sélection) ; libellés
+  « Image(s) » à jour (E01, brute, VHD / VHDX, AD1).
+- Interface découpée en modules (`model.ts`, `components/…`).
+
+### Corrigé
+- Le filtre de dates était toujours en UTC, même avec le fuseau « heure locale » : il suit
+  désormais le fuseau affiché.
+
 ## [2.24.0]
 
 ### Ajouté

@@ -14,6 +14,7 @@ pub mod crypto;
 pub mod e01;
 pub mod vhd;
 pub mod ad1;
+pub mod cancel;
 pub mod fat;
 pub mod firefox_login;
 pub mod ioc;
@@ -534,6 +535,9 @@ pub fn scan_folder(folder: &str) -> Vec<String> {
     while let Some(d) = stack.pop() {
         if let Ok(entries) = std::fs::read_dir(&d) {
             for entry in entries.flatten() {
+                if cancel::requested() {
+                    return found;
+                }
                 let p = entry.path();
                 if p.is_dir() {
                     stack.push(p);

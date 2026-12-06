@@ -139,6 +139,9 @@ pub fn extract(image_path: &str, out_dir: &Path, progress: &dyn Fn(&str)) -> R<V
     let total = entries.len();
     let mut copied = 0;
     for (i, e) in entries.iter().enumerate() {
+        if crate::cancel::requested() {
+            return Err(crate::cancel::MSG.into());
+        }
         if i % 5000 == 0 {
             progress(&format!("AD1 : {i}/{total} éléments parcourus…"));
         }

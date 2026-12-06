@@ -246,6 +246,9 @@ fn load_into_with(
     let mut errors = Vec::new();
     let n = paths.len();
     for (i, p) in paths.into_iter().enumerate() {
+        if nf::cancel::requested() {
+            break;
+        }
         let fname = Path::new(&p)
             .file_name()
             .and_then(|x| x.to_str())
@@ -280,10 +283,37 @@ where
     tauri::async_runtime::spawn_blocking(move || {
         let state = tauri::Manager::state::<AppState>(&app);
         let emit = emitter(&app);
-        job(&state, &emit)
+        guarded(&state, || job(&state, &emit))
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+/// Exécute un chargement annulable : si l'utilisateur annule, tout ce que ce
+/// chargement a ajouté (artefacts, sources) est retiré, rien n'est à moitié chargé.
+fn guarded<T>(state: &AppState, job: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
+    nf::cancel::reset();
+    let (a0, s0) = (lock(&state.arts).len(), lock_src(&state.sources).len());
+    let r = job();
+    if nf::cancel::requested() {
+        lock(&state.arts).truncate(a0);
+        lock_src(&state.sources).truncate(s0);
+        nf::cancel::reset();
+        return Err(nf::cancel::MSG.into());
+    }
+    r
+}
+
+/// Demande l'arrêt du chargement en cours (bouton Annuler de la fenêtre de progression).
+#[tauri::command]
+fn cancel_load() {
+    nf::cancel::request();
+}
+
+/// Vrai si le chemin est un dossier (glisser-déposer).
+#[tauri::command]
+fn path_is_dir(path: String) -> bool {
+    Path::new(&path).is_dir()
 }
 
 /// Charge des fichiers en annonçant « Analyse i/n : fichier ».
@@ -306,7 +336,7 @@ async fn load_e01(app: tauri::AppHandle, path: String) -> Result<LoadSummary, St
     tauri::async_runtime::spawn_blocking(move || {
         let state = tauri::Manager::state::<AppState>(&app);
         let emit = emitter(&app);
-        register(&state.sources, "e01", vec![path.clone()], load_e01_job(&state.arts, &path, &emit))
+        guarded(&state, || register(&state.sources, "e01", vec![path.clone()], load_e01_job(&state.arts, &path, &emit)))
     })
     .await
     .map_err(|e| e.to_string())?
@@ -462,9 +492,11 @@ async fn add_source(app: tauri::AppHandle, spec: SourceSpec) -> Result<LoadSumma
         let emit = emitter(&app);
         let mut spec = spec;
         spec.added_ms = now_ms();
-        let sum = run(|| load_source(&state.arts, &spec, &emit))?;
-        lock_src(&state.sources).push(spec);
-        Ok(sum)
+        guarded(&state, || {
+            let sum = run(|| load_source(&state.arts, &spec, &emit))?;
+            lock_src(&state.sources).push(spec);
+            Ok(sum)
+        })
     })
     .await
     .map_err(|e| e.to_string())?
@@ -501,6 +533,7 @@ async fn open_case(app: tauri::AppHandle, path: String) -> Result<OpenedCase, St
         let state = tauri::Manager::state::<AppState>(&app);
         let emit = emitter(&app);
         let file = nf::case::read_case(Path::new(&path))?;
+        nf::cancel::reset();
         lock(&state.arts).clear();
         lock_kw(&state.kw_results).clear();
         lock_terms(&state.kw_terms).clear();
@@ -514,6 +547,13 @@ async fn open_case(app: tauri::AppHandle, path: String) -> Result<OpenedCase, St
             let s = run(|| load_source(&state.arts, src, &emit))?;
             summary.loaded += s.loaded;
             summary.errors.extend(s.errors.into_iter().filter(|e| !e.starts_with("Source introuvable")));
+        }
+        if nf::cancel::requested() {
+            // Cas à moitié chargé : on repart d'un état vide plutôt que partiel.
+            lock(&state.arts).clear();
+            lock_src(&state.sources).clear();
+            nf::cancel::reset();
+            return Err(nf::cancel::MSG.into());
         }
         *lock_src(&state.sources) = file.sources.clone();
         let (tags, tag_err) = match serde_json::from_value(file.tags.clone()) {
@@ -1962,6 +2002,8 @@ fn main() {
             sources: Mutex::new(Vec::new()),
         })
         .invoke_handler(tauri::generate_handler![
+            cancel_load,
+            path_is_dir,
             add_paths,
             add_folder,
             add_cache,

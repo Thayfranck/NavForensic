@@ -1,4 +1,4 @@
-# NavForensics 2.24.0 (Tauri + React)
+# NavForensics 2.25.0 (Tauri + React)
 
 NavForensics est une application de bureau forensique écrite en Rust (Tauri 2) + React/TypeScript. Elle lit **en lecture seule** les bases de données des navigateurs extraites via X-Ways ou d'une image E01 (Chromium, Firefox, Safari, Internet Explorer / Edge Legacy, sur bureau comme sur mobile), en tire des vues d'analyse (chronologie interactive, domaines, identité, géolocalisations, téléchargements, VPN, crypto-actifs, mots de passe Firefox, etc.), **récupère les enregistrements supprimés** par carving SQLite, et génère un rapport horodaté — **HTML ou PDF** — avec empreinte **SHA-256** pour chaque export.
 
@@ -186,7 +186,11 @@ Chaque entrée affiche son nombre d'éléments entre parenthèses.
 
 ### Navigation et interface
 
-- Barre de menus : **Fichier** (Fichiers, Dossier, Image(s) E01, Cache, Cache média/HTML, Auto-détection, Ajouter une source, Ouvrir / Enregistrer le cas, Vider, Quitter), **Analyse** (mots-clés, IOC, sources), **Cas** (informations du dossier, marquages), **Export**.
+- Barre de menus : **Fichier** (Fichiers, Dossier, Image(s), Cache, Cache média/HTML, Auto-détection, Ajouter une source, Ouvrir / Enregistrer le cas, Vider, Quitter), **Analyse** (mots-clés, IOC, sources), **Cas** (informations du dossier, marquages), **Affichage** (thème, cookies / autofill, résultats vides, raccourcis), **Export** ; le fuseau (UTC / heure locale) reste dans la barre d'outils.
+- Écran d'accueil (quatre boutons, derniers cas), glisser-déposer d'images, dossiers, bases ou cas `.nfcase`, nom du cas et des images dans la barre de titre, bouton **Annuler** pendant un chargement (rien n'est conservé à moitié).
+- Colonne Résultats en groupes repliables (Vue d'ensemble, Activité, Identité et comptes, Fichiers et envois, Anonymisation et risques, Technique, Recherches et marquages), entrées vides masquées, recherche de vue ; préférences mémorisées (thème, fuseau, dépliage, largeur).
+- Bandeau « Filtres actifs » ; plage de dates dans le fuseau affiché ; fenêtres fermées par Échap ou bouton seulement (confirmation si saisie en cours).
+- Clavier : Ctrl+F, Ctrl+O / Ctrl+S, flèches / Pg / Début / Fin, Maj+flèches et Maj+clic, Ctrl+A, Ctrl+C, Entrée (détail), ← → (ligne précédente / suivante dans le détail), M (marquer), Échap.
 - Arborescence repliable des navigateurs trouvés (badges de couleur), sous-catégories dépliantes (historiques, favoris…).
 - Colonne de navigation redimensionnable à la souris.
 - Table virtualisée avec tri par colonne, filtre plein texte, détail par ligne, marquage des éléments probants, colonnes qui s'adaptent à la largeur de la fenêtre.

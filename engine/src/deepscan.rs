@@ -86,6 +86,9 @@ pub fn walk(fs: &mut dyn VolumeFs, visit: &mut Visit, progress: &dyn Fn(&str)) {
     let mut stack = vec![(String::new(), 0usize, false)];
     let (mut n, mut entries): (u64, u64) = (0, 0);
     while let Some((dir, depth, excl_dir)) = stack.pop() {
+        if crate::cancel::requested() {
+            break;
+        }
         for e in fs.list(&dir) {
             if e.name == "." || e.name == ".." {
                 continue;

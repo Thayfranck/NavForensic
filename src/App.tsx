@@ -22,1075 +22,58 @@ import {
 } from "./api";
 
 type MenuItem = "sep" | [string, () => unknown, string?];
-import L from "leaflet";
-import "leaflet/dist/leaflet.css";
-import markerIcon2x from "leaflet/dist/images/marker-icon-2x.png";
-import markerIcon from "leaflet/dist/images/marker-icon.png";
-import markerShadow from "leaflet/dist/images/marker-shadow.png";
-
-// Corrige les icônes de marqueur avec Vite (chemins d'assets bundlés).
-L.Icon.Default.mergeOptions({
-  iconRetinaUrl: markerIcon2x,
-  iconUrl: markerIcon,
-  shadowUrl: markerShadow,
-});
-
-type GeoPoint = { lat: number; lon: number; label: string; url: string };
-
-/** Carte Leaflet (tuiles OpenStreetMap, en ligne) situant tous les points. */
-function GeoMap({ points, onOpen }: { points: GeoPoint[]; onOpen: (u: string) => void }) {
-  const ref = useRef<HTMLDivElement>(null);
-  const mapRef = useRef<L.Map | null>(null);
-  const layerRef = useRef<L.LayerGroup | null>(null);
-  useEffect(() => {
-    if (!ref.current) return;
-    if (!mapRef.current) {
-      mapRef.current = L.map(ref.current);
-      L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
-        maxZoom: 19,
-        attribution: "© OpenStreetMap",
-      }).addTo(mapRef.current);
-      layerRef.current = L.layerGroup().addTo(mapRef.current);
-    }
-    const map = mapRef.current;
-    const layer = layerRef.current!;
-    layer.clearLayers();
-    const latlngs: L.LatLngExpression[] = [];
-    for (const p of points) {
-      const esc = p.label.replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c] as string));
-      const m = L.marker([p.lat, p.lon]);
-      m.bindPopup(
-        `<b>${esc || "Point"}</b><br>${p.lat.toFixed(5)}, ${p.lon.toFixed(5)}` +
-          (p.url ? `<br><a href="#" class="nf-osm">Ouvrir dans le navigateur</a>` : "")
-      );
-      m.on("popupopen", (e) => {
-        const a = (e.popup.getElement() as HTMLElement | null)?.querySelector(".nf-osm");
-        if (a) a.addEventListener("click", (ev) => { ev.preventDefault(); onOpen(p.url); });
-      });
-      m.addTo(layer);
-      latlngs.push([p.lat, p.lon]);
-    }
-    if (latlngs.length) map.fitBounds(latlngs as L.LatLngBoundsExpression, { padding: [30, 30], maxZoom: 14 });
-    else map.setView([20, 0], 2);
-    setTimeout(() => map.invalidateSize(), 60);
-  }, [points, onOpen]);
-  return (
-    <div className="geomapwrap">
-      <div ref={ref} className="geomap" />
-      <div className="geomaphint">
-        {points.length} point(s) · tuiles OpenStreetMap (connexion requise) · clic sur un repère pour le détail
-      </div>
-    </div>
-  );
-}
-
-type TLEvent = { t: number; type: string };
-
-const TL_PALETTE = ["#4285F4", "#DB4437", "#0F9D58", "#F4B400", "#AB47BC", "#00ACC1", "#FF7043", "#795548"];
-const MOIS_FR = ["janv.", "févr.", "mars", "avr.", "mai", "juin", "juil.", "août", "sept.", "oct.", "nov.", "déc."];
-
-/** Graduations de dates adaptées au zoom (années → mois → jours → heures). */
-function genTicks(a: number, b: number, useUTC: boolean): { t: number; label: string }[] {
-  const out: { t: number; label: string }[] = [];
-  const span = b - a;
-  const day = 86400000;
-  const p2 = (n: number) => String(n).padStart(2, "0");
-  const Y = (t: number) => (useUTC ? new Date(t).getUTCFullYear() : new Date(t).getFullYear());
-  const Mo = (t: number) => (useUTC ? new Date(t).getUTCMonth() : new Date(t).getMonth());
-  const Da = (t: number) => (useUTC ? new Date(t).getUTCDate() : new Date(t).getDate());
-  const Ho = (t: number) => (useUTC ? new Date(t).getUTCHours() : new Date(t).getHours());
-  const Mi = (t: number) => (useUTC ? new Date(t).getUTCMinutes() : new Date(t).getMinutes());
-  const mk = (y: number, mo: number, da: number, h = 0, mi = 0) =>
-    useUTC ? Date.UTC(y, mo, da, h, mi) : new Date(y, mo, da, h, mi).getTime();
-
-  if (span > 1095 * day) {
-    const cand = [1, 2, 5, 10, 25, 50, 100];
-    const y0 = Y(a), y1 = Y(b);
-    let step = 1;
-    for (const s of cand) { step = s; if ((y1 - y0) / s <= 8) break; }
-    for (let y = Math.ceil(y0 / step) * step; mk(y, 0, 1) <= b; y += step) {
-      const t = mk(y, 0, 1);
-      if (t >= a) out.push({ t, label: String(y) });
-    }
-  } else if (span > 75 * day) {
-    const cand = [1, 2, 3, 6];
-    let step = 1;
-    const tot = span / (30.44 * day);
-    for (const s of cand) { step = s; if (tot / s <= 8) break; }
-    let y = Y(a), mo = Math.ceil(Mo(a) / step) * step;
-    while (mo > 11) { mo -= 12; y++; }
-    for (let t = mk(y, mo, 1); t <= b; mo += step, (mo > 11 ? ((mo -= 12), y++) : 0), t = mk(y, mo, 1)) {
-      if (t >= a) out.push({ t, label: `${MOIS_FR[((mo % 12) + 12) % 12]} ${y}` });
-    }
-  } else if (span > 2 * day) {
-    const cand = [1, 2, 5, 10];
-    let step = 1;
-    const tot = span / day;
-    for (const s of cand) { step = s; if (tot / s <= 9) break; }
-    const mid = mk(Y(a), Mo(a), Da(a));
-    for (let t = mid; t <= b; t += step * day) {
-      if (t >= a) out.push({ t, label: `${p2(Da(t))}/${p2(Mo(t) + 1)}` });
-    }
-  } else {
-    const cand = [60000, 5 * 60000, 15 * 60000, 30 * 60000, 3600000, 3 * 3600000, 6 * 3600000, 12 * 3600000];
-    let step = 3600000;
-    for (const s of cand) { step = s; if (span / s <= 9) break; }
-    for (let t = Math.ceil(a / step) * step; t <= b; t += step) {
-      const lbl = Ho(t) === 0 && Mi(t) === 0 ? `${p2(Da(t))}/${p2(Mo(t) + 1)}` : `${p2(Ho(t))}:${p2(Mi(t))}`;
-      out.push({ t, label: lbl });
-    }
-  }
-  return out;
-}
-
-/**
- * Timeline interactive (type Cellebrite / Google Trends) : courbes d'activité
- * par type d'évènement, axe de dates adaptatif au zoom, brosse de sélection
- * pour filtrer, zoom molette/boutons/double-clic jusqu'au jour et au-delà.
- */
-function TimelineBrush({
-  events,
-  extent,
-  win,
-  sel,
-  tz,
-  onWin,
-  onSel,
-  onReset,
-}: {
-  events: TLEvent[];
-  extent: [number, number];
-  win: [number, number];
-  sel: [number, number] | null;
-  tz: string;
-  onWin: (w: [number, number]) => void;
-  onSel: (s: [number, number] | null) => void;
-  onReset: () => void;
-}) {
-  const svgRef = useRef<SVGSVGElement>(null);
-  const dragRef = useRef<{ t0: number; moved: boolean } | null>(null);
-  const panRef = useRef<{ x: number; win: [number, number] } | null>(null);
-  const [grab, setGrab] = useState(false);
-  const [hover, setHover] = useState<{ frac: number; t: number; i: number } | null>(null);
-  const N = 120;
-  const [winMin, winMax] = win;
-  const span = Math.max(1, winMax - winMin);
-  const useUTC = tz === "UTC";
-  // Au-delà d'un certain niveau de zoom (fenêtre ≤ 3 jours), on passe des
-  // courbes lissées à des barres verticales, plus précises tranche par tranche.
-  const barMode = span <= 3 * 86400000;
-
-  // Types les plus fréquents (max 7 séries), + comptes par tranche.
-  const { series, total, maxY } = useMemo(() => {
-    const totByType = new Map<string, number>();
-    for (const e of events) {
-      if (e.t < winMin || e.t > winMax) continue;
-      totByType.set(e.type, (totByType.get(e.type) || 0) + 1);
-    }
-    const top = [...totByType.entries()].sort((a, b) => b[1] - a[1]).slice(0, 7).map((x) => x[0]);
-    const idx = new Map(top.map((ty, i) => [ty, i]));
-    const ser = top.map(() => new Array(N).fill(0));
-    const tot = new Array(N).fill(0);
-    for (const e of events) {
-      if (e.t < winMin || e.t > winMax) continue;
-      let i = Math.floor(((e.t - winMin) / span) * N);
-      if (i >= N) i = N - 1;
-      if (i < 0) i = 0;
-      tot[i]++;
-      const si = idx.get(e.type);
-      if (si !== undefined) ser[si][i]++;
-    }
-    let my = 1;
-    for (const v of tot) if (v > my) my = v;
-    return { series: top.map((ty, i) => ({ type: ty, counts: ser[i] })), total: tot, maxY: my };
-  }, [events, winMin, winMax, span]);
-
-  const ticks = useMemo(() => genTicks(winMin, winMax, useUTC), [winMin, winMax, useUTC]);
-
-  const fmt = (ms: number) => {
-    const d = new Date(ms);
-    const p = (n: number) => String(n).padStart(2, "0");
-    return useUTC
-      ? `${p(d.getUTCDate())}-${p(d.getUTCMonth() + 1)}-${d.getUTCFullYear()} ${p(d.getUTCHours())}:${p(d.getUTCMinutes())}Z`
-      : `${p(d.getDate())}-${p(d.getMonth() + 1)}-${d.getFullYear()} ${p(d.getHours())}:${p(d.getMinutes())}`;
-  };
-  const xCenter = (i: number) => (i + 0.5) * (1000 / N);
-  const yOf = (c: number) => 90 - (c / maxY) * 82;
-  const path = (counts: number[]) =>
-    counts.map((c, i) => `${i === 0 ? "M" : "L"}${xCenter(i).toFixed(1)},${yOf(c).toFixed(1)}`).join(" ");
-  const areaPath = (counts: number[]) =>
-    `M0,90 ` + counts.map((c, i) => `L${xCenter(i).toFixed(1)},${yOf(c).toFixed(1)}`).join(" ") + ` L1000,90 Z`;
-
-  const fracFromClientX = (clientX: number) => {
-    const rect = svgRef.current!.getBoundingClientRect();
-    return Math.min(1, Math.max(0, (clientX - rect.left) / rect.width));
-  };
-  const timeAt = (clientX: number) => winMin + fracFromClientX(clientX) * span;
-  const xOf = (t: number) => ((t - winMin) / span) * 1000;
-
-  const updateHover = (clientX: number) => {
-    const rect = svgRef.current?.getBoundingClientRect();
-    if (!rect) return;
-    const frac = Math.min(1, Math.max(0, (clientX - rect.left) / rect.width));
-    let i = Math.floor(frac * N);
-    if (i >= N) i = N - 1;
-    if (i < 0) i = 0;
-    setHover({ frac, t: winMin + frac * span, i });
-  };
-  const onDown = (e: React.PointerEvent) => {
-    (e.target as Element).setPointerCapture?.(e.pointerId);
-    // clic droit (ou molette) = déplacement de la fenêtre (curseur main)
-    if (e.button === 2 || e.button === 1) {
-      panRef.current = { x: e.clientX, win: [winMin, winMax] };
-      setGrab(true);
-      return;
-    }
-    dragRef.current = { t0: timeAt(e.clientX), moved: false };
-  };
-  const onMove = (e: React.PointerEvent) => {
-    if (panRef.current) {
-      const rect = svgRef.current?.getBoundingClientRect();
-      if (!rect) return;
-      const dt = -((e.clientX - panRef.current.x) / rect.width) * span;
-      let a = panRef.current.win[0] + dt;
-      let b = panRef.current.win[1] + dt;
-      if (a < extent[0]) { a = extent[0]; b = a + span; }
-      if (b > extent[1]) { b = extent[1]; a = b - span; }
-      onWin([a, b]);
-      return;
-    }
-    if (dragRef.current) {
-      const t1 = timeAt(e.clientX);
-      dragRef.current.moved = true;
-      onSel([Math.min(dragRef.current.t0, t1), Math.max(dragRef.current.t0, t1)]);
-      return;
-    }
-    updateHover(e.clientX);
-  };
-  const onUp = () => {
-    if (dragRef.current && !dragRef.current.moved) onSel(null);
-    dragRef.current = null;
-    panRef.current = null;
-    setGrab(false);
-  };
-
-  useEffect(() => {
-    const el = svgRef.current;
-    if (!el) return;
-    const onWheel = (e: WheelEvent) => {
-      e.preventDefault();
-      const center = winMin + fracFromClientX(e.clientX) * span;
-      const frac = (center - winMin) / span;
-      const factor = e.deltaY < 0 ? 0.75 : 1.33;
-      const extSpan = extent[1] - extent[0];
-      const newSpan = Math.min(extSpan, Math.max(60000, span * factor));
-      let a = center - frac * newSpan;
-      let b = a + newSpan;
-      if (a < extent[0]) { a = extent[0]; b = a + newSpan; }
-      if (b > extent[1]) { b = extent[1]; a = b - newSpan; }
-      onWin([Math.max(extent[0], a), Math.min(extent[1], b)]);
-    };
-    el.addEventListener("wheel", onWheel, { passive: false });
-    return () => el.removeEventListener("wheel", onWheel);
-  }, [winMin, winMax, span, extent, onWin]);
-
-  const selX1 = sel ? xOf(Math.max(sel[0], winMin)) : 0;
-  const selX2 = sel ? xOf(Math.min(sel[1], winMax)) : 0;
-
-  // barres empilées par série (mode zoom précis)
-  const barW = (1000 / N) * 0.82;
-  const bars: React.ReactNode[] = [];
-  if (barMode) {
-    for (let i = 0; i < N; i++) {
-      const tt = total[i];
-      if (!tt) continue;
-      let acc = 0;
-      const x = xCenter(i) - barW / 2;
-      for (let si = 0; si < series.length; si++) {
-        const c = series[si].counts[i];
-        if (!c) continue;
-        const yTop = yOf(acc + c);
-        const h = Math.max(0.6, yOf(acc) - yTop);
-        bars.push(
-          <rect key={`${i}-${si}`} x={x.toFixed(1)} y={yTop.toFixed(1)} width={barW.toFixed(1)} height={h.toFixed(1)} className="tlbarrect" style={{ fill: TL_PALETTE[si % TL_PALETTE.length] }} />
-        );
-        acc += c;
-      }
-    }
-  }
-
-  // infobulle au survol
-  const hoverInfo = hover
-    ? {
-        t: hover.t,
-        tot: total[hover.i] || 0,
-        parts: series
-          .map((s, si) => ({ type: s.type, c: s.counts[hover.i] || 0, color: TL_PALETTE[si % TL_PALETTE.length] }))
-          .filter((p) => p.c > 0),
-      }
-    : null;
-
-  return (
-    <div className="tlbrush">
-      <div className="tlbar">
-        <button className="btn small" disabled={!sel} onClick={() => { if (sel) { onWin([Math.max(extent[0], sel[0]), Math.min(extent[1], sel[1])]); onSel(null); } }}>🔍 Zoom sélection</button>
-        <button className="btn small" onClick={() => {
-          const c = (winMin + winMax) / 2; const extSpan = extent[1] - extent[0]; const ns = Math.min(extSpan, span * 2);
-          let a = c - ns / 2, b = c + ns / 2;
-          if (a < extent[0]) { a = extent[0]; b = a + ns; } if (b > extent[1]) { b = extent[1]; a = b - ns; }
-          onWin([Math.max(extent[0], a), Math.min(extent[1], b)]);
-        }}>− Dézoomer</button>
-        <button className="btn small" onClick={onReset}>⤢ Tout afficher</button>
-        <span className="tlinfo">Fenêtre : <b>{fmt(winMin)}</b> → <b>{fmt(winMax)}</b></span>
-        {sel && <span className="tlsel">Sélection : {fmt(sel[0])} → {fmt(sel[1])}</span>}
-        <span className="tllegend">
-          {series.map((s, i) => (
-            <span key={i} className="tllg"><i style={{ background: TL_PALETTE[i % TL_PALETTE.length] }} />{s.type}</span>
-          ))}
-        </span>
-      </div>
-      <div className="tlsvgwrap">
-      <svg
-        ref={svgRef}
-        className="tlsvg"
-        viewBox="0 0 1000 100"
-        preserveAspectRatio="none"
-        style={{ cursor: grab ? "grabbing" : "crosshair" }}
-        onPointerDown={onDown}
-        onPointerMove={onMove}
-        onPointerUp={onUp}
-        onPointerLeave={() => setHover(null)}
-        onContextMenu={(e) => e.preventDefault()}
-        onDoubleClick={(e) => {
-          const center = timeAt(e.clientX);
-          const ns = Math.max(60000, span / 4);
-          const a = Math.max(extent[0], center - ns / 2);
-          const b = Math.min(extent[1], a + ns);
-          onWin([a, b]);
-        }}
-      >
-        <rect x={0} y={0} width={1000} height={100} className="tlbg" />
-        {ticks.map((tk, i) => {
-          const x = xOf(tk.t);
-          return <line key={i} x1={x} y1={0} x2={x} y2={90} className="tlgrid" />;
-        })}
-        {sel && selX2 > selX1 && <rect x={selX1} y={0} width={selX2 - selX1} height={90} className="tlselrect" />}
-        {barMode ? (
-          bars
-        ) : (
-          <>
-            <path d={areaPath(total)} className="tlarea" />
-            {series.map((s, i) => (
-              <path key={i} d={path(s.counts)} className="tlline" style={{ stroke: TL_PALETTE[i % TL_PALETTE.length] }} />
-            ))}
-          </>
-        )}
-        {hover && <line x1={(hover.frac * 1000).toFixed(1)} y1={0} x2={(hover.frac * 1000).toFixed(1)} y2={90} className="tlcursor" />}
-        <line x1={0} y1={90} x2={1000} y2={90} className="tlaxis" />
-      </svg>
-      {hoverInfo && (
-        <div
-          className="tltip"
-          style={{ left: `${(hover!.frac * 100).toFixed(1)}%` }}
-        >
-          <div className="tltipd">{fmt(hoverInfo.t)}</div>
-          <div className="tltipn"><b>{hoverInfo.tot}</b> consultation{hoverInfo.tot > 1 ? "s" : ""}</div>
-          {hoverInfo.parts.length > 1 &&
-            hoverInfo.parts.slice(0, 6).map((p, k) => (
-              <div key={k} className="tltipr"><i style={{ background: p.color }} />{p.type} : {p.c}</div>
-            ))}
-        </div>
-      )}
-      </div>
-      <div className="tlticks">
-        {ticks.map((tk, i) => (
-          <span key={i} className="tltick" style={{ left: (xOf(tk.t) / 10).toFixed(2) + "%" }}>{tk.label}</span>
-        ))}
-      </div>
-      <div className="tlhint">glisser = sélectionner · clic droit = déplacer · molette = zoomer · double-clic = affiner{barMode ? " · mode barres (zoom précis)" : ""} · {events.length} évènements</div>
-    </div>
-  );
-}
-
-type Selection =
-  | { kind: "cat"; ai: number; ci: number }
-  | { kind: "timeline" }
-  | { kind: "domains" }
-  | { kind: "search"; term: string }
-  | { kind: "flagged"; browser: string | null }
-  | { kind: "search_terms" }
-  | { kind: "stats" }
-  | { kind: "ga" }
-  | { kind: "histogram" }
-  | { kind: "online"; types?: string[]; label?: string }
-  | { kind: "keywords" }
-  | { kind: "identity"; group?: string; type?: string }
-  | { kind: "downloads" }
-  | { kind: "geolocation" }
-  | { kind: "vpn" }
-  | { kind: "recovered" }
-  | { kind: "crypto" }
-  | { kind: "kwresults" }
-  | { kind: "fxpasswords" }
-  | { kind: "chrpasswords"; browser: string }
-  | { kind: "medias" }
-  | { kind: "ioc" }
-  | { kind: "sync" }
-  | { kind: "syncdevices" }
-  | { kind: "cast" }
-  | { kind: "topdomains" }
-  | { kind: "darkweb" }
-  | { kind: "opentabs" }
-  | { kind: "extensions" }
-  | { kind: "opentabs_live" }
-  | { kind: "merged"; key: string; label: string }
-  | { kind: "social"; app: string; label: string }
-  | { kind: "uploads" }
-  | { kind: "heatmap" }
-  | { kind: "media" }
-  | { kind: "html" }
-  | { kind: "tags" };
-
-interface KwList {
-  name: string;
-  words: string[];
-}
-
-const BROWSER_PRESETS = [
-  "Google Chrome",
-  "Microsoft Edge",
-  "Brave",
-  "Opera",
-  "Vivaldi",
-  "Chromium",
-  "Firefox",
-  "Tor Browser",
-  "Mi Browser",
-  "Safari",
-  "Internet Explorer / Edge Legacy",
-];
-
-// Sections du rapport et des exports (cases à cocher), hors résultats supplémentaires.
-const REPORT_SECTIONS: [Exclude<keyof ReportOptions, "only_tagged" | "include_views">, string][] = [
-  ["include_tags", "Éléments marqués"],
-  ["include_stats", "Statistiques"],
-  ["include_histogram", "Histogramme"],
-  ["include_timeline", "Timeline"],
-  ["include_domains", "Domaines"],
-  ["include_terms", "Termes recherchés"],
-  ["include_online", "Services en ligne"],
-  ["include_ga", "Cookies Google Analytics"],
-  ["include_flagged", "Liens signalés"],
-  ["include_identity", "Éléments d'identité (autofill)"],
-  ["include_downloads", "Téléchargements"],
-  ["include_geolocation", "Géolocalisations"],
-  ["include_vpn", "VPN"],
-  ["include_recovered", "Enregistrements supprimés (récupérés)"],
-  ["include_crypto", "Crypto-actifs"],
-  ["include_ioc", "Correspondances IOC"],
-  ["include_sync", "Comptes synchronisés"],
-  ["include_syncdevices", "Appareils synchronisés"],
-  ["include_cast", "Appareils Cast (Media Router)"],
-  ["include_top_domains", "Top des domaines visités"],
-  ["include_social", "Réseaux sociaux / messageries"],
-  ["include_cloud", "Stockage cloud"],
-  ["include_darkweb", "Dark web (.onion / .i2p)"],
-  ["include_medias", "Médias consultés"],
-  ["include_passwords", "Mots de passe (Firefox déchiffrés, Chromium)"],
-  ["include_kwresults", "Recherches par mots-clés"],
-  ["include_extensions", "Extensions"],
-  ["include_map", "Carte des géolocalisations"],
-  ["include_heatmap", "Pattern of life (heatmap)"],
-  ["include_details", "Détail par navigateur"],
-];
-
-const DEFAULT_REPORT_OPTS: ReportOptions = {
-  only_tagged: false,
-  include_tags: true,
-  include_stats: true,
-  include_histogram: true,
-  include_timeline: true,
-  include_domains: true,
-  include_terms: true,
-  include_ga: true,
-  include_online: true,
-  include_flagged: true,
-  include_details: true,
-  include_identity: true,
-  include_downloads: true,
-  include_geolocation: true,
-  include_vpn: true,
-  include_recovered: true,
-  include_crypto: true,
-  include_ioc: true,
-  include_sync: true,
-  include_social: true,
-  include_cloud: true,
-  include_top_domains: true,
-  include_darkweb: true,
-  include_syncdevices: true,
-  include_cast: true,
-  include_medias: true,
-  include_passwords: true,
-  include_kwresults: true,
-  include_extensions: true,
-  include_heatmap: true,
-  include_map: true,
-  include_views: [],
-};
-
-// listes de mots-clés forensiques par défaut (l'utilisateur peut les éditer)
-const DEFAULT_KW_LISTS: KwList[] = [
-  { name: "Anonymat / Dark web", words: ["onion", "tor browser", "tails", "i2p", "vpn", "proxy", "monero", "mixer", "tumbler", "dread", "hidden service"] },
-  { name: "Stockage & partage", words: ["mega.nz", "dropbox", "wetransfer", "torrent", "magnet:", "utorrent", "qbittorrent", "uptobox", "1fichier", "rapidgator"] },
-  { name: "Piratage / outils", words: ["crack", "keygen", "serial", "warez", "nulled", "exploit", "malware", "keylogger", "phishing", "metasploit", "cobalt strike"] },
-  { name: "Paiement / fraude", words: ["carding", "cvv", "fullz", "bank log", "skimmer", "dumps", "western union"] },
-  { name: "Messageries chiffrées", words: ["signal", "telegram", "wickr", "threema", "session messenger", "protonmail", "tutanota"] },
-  { name: "Armes", words: ["arme", "pistolet", "munition", "silencieux", "glock", "kalachnikov"] },
-  { name: "Stupéfiants", words: ["cannabis", "cocaine", "mdma", "ecstasy", "heroine", "lsd", "amphetamine", "stupefiant"] },
-];
-
-function loadKwLists(): KwList[] {
-  try {
-    const raw = localStorage.getItem("nf_kwlists");
-    if (raw) return JSON.parse(raw);
-  } catch {
-    /* ignore */
-  }
-  return DEFAULT_KW_LISTS;
-}
-
-interface View {
-  title: string;
-  sha: string;
-  columns: string[];
-  rows: Row[];
-}
-
-const THEMES = ["sombre", "clair", "contraste"] as const;
-const TAG_PRESETS: { name: string; color: string }[] = [
-  { name: "À retenir", color: "#f59e0b" },
-  { name: "Preuve", color: "#ef4444" },
-  { name: "Suspect", color: "#a855f7" },
-  { name: "À écarter", color: "#64748b" },
-  { name: "À vérifier", color: "#3b82f6" },
-];
-
-// --- Référentiel desktop (Windows Vista→11, macOS, Linux). Pour Windows XP,
-//     remplacer %LOCALAPPDATA% par %USERPROFILE%\Local Settings\Application Data
-//     et %APPDATA% par %USERPROFILE%\Application Data. ---
-const HELP_LOCATIONS: { b: string; win: string; other: string }[] = [
-  {
-    b: "Chrome",
-    win: "%LOCALAPPDATA%\\Google\\Chrome\\User Data\\Default",
-    other: "macOS : ~/Library/Application Support/Google/Chrome/Default · Linux : ~/.config/google-chrome/Default",
-  },
-  {
-    b: "Edge (Chromium)",
-    win: "%LOCALAPPDATA%\\Microsoft\\Edge\\User Data\\Default",
-    other: "macOS : ~/Library/Application Support/Microsoft Edge/Default · Linux : ~/.config/microsoft-edge/Default",
-  },
-  {
-    b: "Brave",
-    win: "%LOCALAPPDATA%\\BraveSoftware\\Brave-Browser\\User Data\\Default",
-    other: "macOS : ~/Library/Application Support/BraveSoftware/Brave-Browser/Default · Linux : ~/.config/BraveSoftware/Brave-Browser/Default",
-  },
-  {
-    b: "Opera",
-    win: "%APPDATA%\\Opera Software\\Opera Stable",
-    other: "macOS : ~/Library/Application Support/com.operasoftware.Opera · Linux : ~/.config/opera",
-  },
-  {
-    b: "Opera GX",
-    win: "%APPDATA%\\Opera Software\\Opera GX Stable",
-    other: "macOS : ~/Library/Application Support/com.operasoftware.OperaGX",
-  },
-  {
-    b: "Vivaldi",
-    win: "%LOCALAPPDATA%\\Vivaldi\\User Data\\Default",
-    other: "macOS : ~/Library/Application Support/Vivaldi/Default · Linux : ~/.config/vivaldi/Default",
-  },
-  {
-    b: "Yandex",
-    win: "%LOCALAPPDATA%\\Yandex\\YandexBrowser\\User Data\\Default",
-    other: "macOS : ~/Library/Application Support/Yandex/YandexBrowser/Default",
-  },
-  {
-    b: "Chromium",
-    win: "%LOCALAPPDATA%\\Chromium\\User Data\\Default",
-    other: "Linux : ~/.config/chromium/Default",
-  },
-  {
-    b: "Arc",
-    win: "%LOCALAPPDATA%\\Packages\\TheBrowserCompany.Arc_*\\LocalCache\\…\\User Data\\Default",
-    other: "macOS : ~/Library/Application Support/Arc/User Data/Default",
-  },
-  {
-    b: "Firefox",
-    win: "%APPDATA%\\Mozilla\\Firefox\\Profiles\\<id>.default-release",
-    other: "macOS : ~/Library/Application Support/Firefox/Profiles · Linux : ~/.mozilla/firefox",
-  },
-  {
-    b: "Tor Browser",
-    win: "<installation>\\Tor Browser\\Browser\\TorBrowser\\Data\\Browser\\profile.default (+ Data\\Tor\\state, torrc)",
-    other: "Linux : tor-browser/Browser/TorBrowser/Data/… · macOS : ~/Library/Application Support/TorBrowser-Data",
-  },
-  {
-    b: "Mi Browser",
-    win: "— (Android uniquement)",
-    other: "Android : /data/data/com.mi.globalbrowser/databases/browser2.db (ou com.android.browser, com.miui.browser)",
-  },
-  {
-    b: "Safari",
-    win: "— (macOS uniquement)",
-    other: "macOS : ~/Library/Safari (History.db, Bookmarks.plist, Downloads.plist)",
-  },
-  {
-    b: "Samsung Internet",
-    win: "— (mobile uniquement — voir tableau Mobile)",
-    other: "—",
-  },
-  {
-    b: "UC Browser",
-    win: "%APPDATA%\\UCBrowser (ancien, surtout mobile)",
-    other: "—",
-  },
-  {
-    b: "IE / Edge Legacy",
-    win: "%LOCALAPPDATA%\\Microsoft\\Windows\\WebCache\\WebCacheV01.dat",
-    other: "—",
-  },
-];
-
-// --- Référentiel mobile. iOS 14→27 : conteneurs d'app (GUID aléatoire) sous
-//     /private/var/mobile/Containers/Data/Application/<GUID>/ (extraction de
-//     système de fichiers complète : Cellebrite FFS, GrayKey, checkm8…).
-//     Android 12→16 : /data/data/<paquet>/ (extraction physique / FFS). ---
-const HELP_MOBILE: { b: string; ios: string; android: string }[] = [
-  {
-    b: "Safari",
-    ios: "/private/var/mobile/Library/Safari/History.db · …/Bookmarks.db · SuspendState",
-    android: "— (iOS uniquement)",
-  },
-  {
-    b: "Chrome",
-    ios: "com.google.chrome.ios → <GUID>/Library/Application Support/Google/Chrome/Default/History",
-    android: "com.android.chrome → app_chrome/Default/History, Cookies, Login Data",
-  },
-  {
-    b: "Edge",
-    ios: "com.microsoft.msedge → <GUID>/Library/Application Support/.../Default/History",
-    android: "com.microsoft.emmx → app_chrome/Default/History",
-  },
-  {
-    b: "Firefox",
-    ios: "org.mozilla.ios.Firefox → <GUID>/…/profile.profile/places.sqlite (ou browser.db)",
-    android: "org.mozilla.firefox → files/<profil>/places.sqlite, cookies.sqlite",
-  },
-  {
-    b: "Samsung Internet",
-    ios: "— (Android uniquement)",
-    android: "com.sec.android.app.sbrowser → app_sbrowser/Default/History",
-  },
-  {
-    b: "Opera / Opera GX",
-    ios: "com.opera.OperaTouch · com.opera.mini.ios → <GUID>/…/History",
-    android: "com.opera.browser · com.opera.gx → app_opera/.../History",
-  },
-  {
-    b: "Opera Mini",
-    ios: "com.opera.mini.ios",
-    android: "com.opera.mini.native → files/ (format propriétaire)",
-  },
-  {
-    b: "UC Browser",
-    ios: "com.ucweb.iosbrowser",
-    android: "com.UCMobile.intl / com.ucmobile → …/UCDownloads, bases SQLite d'historique",
-  },
-  {
-    b: "Brave",
-    ios: "com.brave.ios.browser → <GUID>/…/Default/History",
-    android: "com.brave.browser → app_chrome/Default/History",
-  },
-  {
-    b: "Vivaldi",
-    ios: "— (surtout Android)",
-    android: "com.vivaldi.browser → app_vivaldi/Default/History",
-  },
-  {
-    b: "Yandex",
-    ios: "ru.yandex.mobile.search",
-    android: "com.yandex.browser → app_yandex/Default/History",
-  },
-  {
-    b: "Arc",
-    ios: "company.thebrowser.arc → <GUID>/…/User Data/Default/History",
-    android: "— (pas d'application Android)",
-  },
-];
-
-// fichiers clés à fournir par navigateur
-const HELP_FILES =
-  "Chromium (Chrome/Edge/Brave/Opera/Vivaldi/Yandex/Arc/Samsung/UC) : History, Cookies (ou Network\\Cookies), Web Data, Login Data, Bookmarks, Shortcuts, Top Sites, Favicons, Preferences. " +
-  "Firefox (bureau & Fenix Android) : places.sqlite, cookies.sqlite, formhistory.sqlite, logins.json, favicons.sqlite, sessionstore.jsonlz4. " +
-  "Safari (macOS & iOS) : History.db, Bookmarks.plist/db, Downloads.plist. IE/Edge Legacy : WebCacheV01.dat. " +
-  "L'auto-détection repose sur le CONTENU (signatures + tables SQLite) : elle reconnaît ces bases quel que soit le chemin, y compris depuis une extraction de système de fichiers mobile montée en dossier.";
-
-// guide d'utilisation affiché en tête du panneau d'aide
-function SqliteBox({ x, y, title, fields, dashed }: { x: number; y: number; title: string; fields: string[]; dashed?: boolean }) {
-  const w = 200;
-  const h = 28 + fields.length * 15 + 8;
-  return (
-    <g>
-      <rect x={x} y={y} width={w} height={h} rx={6} fill="none" stroke="currentColor" strokeWidth={1.2} strokeDasharray={dashed ? "4 3" : undefined} />
-      <text x={x + 10} y={y + 18} fontSize={13} fontWeight="bold" fill="currentColor">{title}</text>
-      <line x1={x} x2={x + w} y1={y + 24} y2={y + 24} stroke="currentColor" strokeOpacity={0.4} />
-      {fields.map((f, i) => (
-        <text key={f} x={x + 10} y={y + 40 + i * 15} fontSize={11} fill="currentColor">{f}</text>
-      ))}
-    </g>
-  );
-}
-
-function SqliteHelp() {
-  return (
-    <div>
-      <p style={{ fontSize: 12 }}>
-        L'export SQLite produit une seule base contenant tous les artefacts chargés. Les flèches indiquent les clés étrangères ;
-        les tables de synthèse se relient aux sources par la colonne <code>navigateur</code>.
-      </p>
-      <svg viewBox="0 0 760 560" width="100%" style={{ color: "inherit", maxWidth: 760 }}>
-        <defs>
-          <marker id="sqlarr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
-            <path d="M0,0 L10,5 L0,10 z" fill="currentColor" />
-          </marker>
-        </defs>
-        <rect x={10} y={200} width={740} height={340} rx={10} fill="none" stroke="currentColor" strokeOpacity={0.35} strokeDasharray="6 4" />
-        <text x={24} y={218} fontSize={11} fill="currentColor" fillOpacity={0.7}>Tables de synthèse, tous navigateurs (liées par la colonne navigateur)</text>
-        <SqliteBox x={20} y={30} title="artefacts" fields={["id (PK)", "navigateur", "preuve", "chemin", "sha256", "nature"]} />
-        <SqliteBox x={280} y={30} title="categories" fields={["id (PK)", "artefact_id (FK)", "nom", "colonnes", "nb_lignes"]} />
-        <SqliteBox x={540} y={30} title="lignes" fields={["id (PK)", "categorie_id (FK)", "artefact_id (FK)", "valeurs (JSON)"]} />
-        <line x1={220} y1={90} x2={278} y2={90} stroke="currentColor" strokeWidth={1.2} markerEnd="url(#sqlarr)" />
-        <line x1={480} y1={90} x2={538} y2={90} stroke="currentColor" strokeWidth={1.2} markerEnd="url(#sqlarr)" />
-        <text x={236} y={82} fontSize={10} fill="currentColor">1 → n</text>
-        <text x={496} y={82} fontSize={10} fill="currentColor">1 → n</text>
-        <line x1={120} y1={156} x2={120} y2={200} stroke="currentColor" strokeDasharray="4 3" markerEnd="url(#sqlarr)" />
-        <SqliteBox x={20} y={230} title="chronologie" fields={["date (ms)", "navigateur", "type", "detail", "source"]} />
-        <SqliteBox x={280} y={230} title="telechargements" fields={["navigateur", "date (ms)", "fichier", "url", "taille_o"]} />
-        <SqliteBox x={540} y={230} title="domaines" fields={["domaine", "visites", "premier", "dernier"]} />
-        <SqliteBox x={20} y={400} title="medias_consultes" fields={["date (ms)", "navigateur", "type", "domaine", "url"]} />
-        <SqliteBox x={280} y={400} title="bibliotheque" fields={["id (PK)", "categorie", "titre", "description", "requete"]} />
-        <text x={540} y={420} fontSize={11} fill="currentColor">Requêtes prêtes à l'emploi :</text>
-        <text x={540} y={436} fontSize={11} fill="currentColor">lisent les tables de synthèse</text>
-        <text x={540} y={452} fontSize={11} fill="currentColor">et lignes / artefacts / categories.</text>
-      </svg>
-      <div className="field">
-        <div className="k">Lecture</div>
-        <div className="v">
-          <div>• <code>lignes.valeurs</code> contient chaque ligne d'origine au format JSON, pour interroger sans perte.</div>
-          <div>• Les dates sont stockées en millisecondes Unix : <code>datetime(date / 1000, 'unixepoch')</code>.</div>
-          <div>• Les 10 requêtes de la table <code>bibliotheque</code> s'exécutent telles quelles dans DB Browser for SQLite.</div>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-const HELP_GUIDE: { t: string; items: string[] }[] = [
-  {
-    t: "1. Charger les artefacts (menu Fichier)",
-    items: [
-      "Les commandes sont regroupées en menus : Fichier (chargement, cas, Quitter), Analyse (mots-clés, IOC, sources), Cas (informations du dossier, marquages) et Export.",
-      "Auto-détection : profils des navigateurs installés sur ce poste (fermez-les d'abord).",
-      "Dossier : scan récursif d'un dossier de profils extraits (X-Ways, Cellebrite…).",
-      "Fichiers : une ou plusieurs bases précises.",
-      "Image(s) E01, brutes, VHD / VHDX ou AD1 (FTK Imager, image logique : segments .ad2… dans le même dossier ; AD1 chiffré non lu) : une ou plusieurs images à la fois (disques de différenciation et instantanés .avhdx : laisser les disques parents dans le même dossier) ; lecture des volumes NTFS (Windows), ext4 (Android) et FAT/exFAT (clés USB, cartes SD). APFS (iOS, macOS) et F2FS (Android récent) ne sont pas lus. Une fenêtre indique la progression.",
-      "Ajouter une source (scellé) : nom du scellé, type (images, dossiers, fichiers, cache), plusieurs éléments. Option « Analyse approfondie » : parcourt tout le volume (hors Windows / Program Files) pour retrouver un Tor Browser déplacé ou renommé et les liens .onion (en clair, obfusqués, inversés, base64) dans les documents (docx, xlsx, odt, pdf, txt…). Résultats dans le navigateur « Analyse approfondie ».",
-      "Cas (.nfcase) : Fichier › Enregistrer le cas conserve les sources, les informations du dossier, les marquages et les empreintes SHA-256 ; Ouvrir un cas recharge tout et signale les sources introuvables ou dont l'empreinte a changé.",
-    ],
-  },
-  {
-    t: "2. Naviguer",
-    items: [
-      "Colonne gauche : un bloc par navigateur, avec ses sous-onglets (historique, favoris, cookies, téléchargements…). Chaque entrée affiche son nombre entre parenthèses.",
-      "Colonne Résultats : éléments d'identité (par catégories dépliantes : paiement, téléphones, emails, adresses, identité civile, sécurité sociale, véhicules), téléchargements, géolocalisations (adresses saisies, recherches cartographiques et coordonnées GPS sur carte, sans doublons), derniers onglets ouverts (état Ouvert / Fermé / Session précédente) avec la sous-partie « Onglets encore ouverts », VPN, éléments récupérés, crypto-actifs, top des domaines, dark web (.onion), réseaux sociaux, stockage cloud, synchronisation, appareils synchronisés, appareils Cast (Media Router), extensions, IOC, mots de passe Firefox, recherches / mots-clés, éléments marqués.",
-      "Colonne Résultats : les blocs qui ont des sous-lignes (onglets, URLs saisies, engagement, réseaux sociaux, identité, mots de passe) sont fermés par défaut ; cliquez sur le chevron ▸ pour les déplier. Les blocs navigateurs de la colonne gauche sont aussi fermés par défaut : un clic sur le nom du navigateur les déplie.",
-      "Les colonnes d'affichage s'adaptent automatiquement au contenu. Double-clic sur la poignée à droite d'un en-tête : la colonne s'ajuste à la largeur de son texte le plus long.",
-      "Tailles affichées en octets, Ko, Mo ou Go (base 1024) ; la valeur exacte en octets apparaît au survol et dans le détail. Le tri reste numérique et les exports conservent les octets.",
-    ],
-  },
-  {
-    t: "2 bis. Traces qui survivent à l'effacement (Résultats)",
-    items: [
-      "URLs saisies au clavier : visites dont l'adresse a été tapée (transition « Saisie URL », Chromium et Firefox). Sous-partie « Saisies barre d'adresse » : début de saisie et page choisie (Network Action Predictor, moz_inputhistory).",
-      "Effacements détectés : identifiants manquants dans les tables de visites et de téléchargements (et compteur sqlite_sequence) ; les dates des lignes voisines bornent la période effacée. Un trou en début de table peut venir de l'expiration automatique (90 jours sous Chromium) : à recouper.",
-      "Engagement par site et lecture de médias (Preferences Chromium), autorisations par site (permissions.sqlite) et sites HTTPS mémorisés (SiteSecurityServiceState) : conservés le plus souvent après « Effacer l'historique ».",
-      "Origine des téléchargements : flux NTFS Zone.Identifier (zone, URL du fichier, page d'origine) des fichiers de Users (hors AppData) d'une image E01, ou de Téléchargements / Bureau / Documents en auto-détection.",
-      "Cache (index) : cache HTTP Chromium lu par son index (blockfile ou Simple cache) — URL, date de réponse, statut, type, serveur, fichier de contenu.",
-      "Applications web (IndexedDB) : e-mails, numéros / comptes (WhatsApp …@c.us), URL et textes extraits des bases IndexedDB de chaque site (Chromium et Firefox).",
-      "Envois de fichiers (uploads) : ce que l'utilisateur a pu envoyer sur Internet. Fort : dossier ouvert dans le sélecteur de fichiers d'un envoi, par site et daté (Firefox content-prefs.sqlite, Chromium Preferences). Moyen : pages d'envoi ou d'édition de son contenu (YouTube Studio, TikTok Studio, WeTransfer, VirusTotal, GitHub upload, rédaction Gmail / Outlook). Indice : liens de partage (WeTransfer, MEGA, Drive, Dropbox… créés ou reçus), espaces de fichiers personnels, pages « upload ». Le contenu envoyé lui-même n'est pas conservé par le navigateur.",
-      "Réseaux sociaux / messageries : une sous-ligne par application (WhatsApp, Snapchat, Discord, Facebook / Messenger, Instagram, Telegram, X, TikTok, LinkedIn, Reddit) regroupe le compte connecté (cookie c_user, ds_user_id, twid… : identifiant utilisateur), les identifiants enregistrés, les contacts (numéros wa.me, comptes …@c.us, e-mails relevés dans IndexedDB), les profils consultés (avec le nom tiré du titre de la page), les conversations, groupes, serveurs et invitations, les fichiers reçus ou téléchargés et les pages visitées ; occurrences, première et dernière date, navigateurs.",
-      "Firefox et dérivés : LibreWolf, Waterfox, Floorp, Zen et Mullvad Browser sont reconnus (chemin) ; Safari iOS : onglets ouverts de BrowserState.db, avec la navigation privée.",
-    ],
-  },
-  {
-    t: "3. Chronologie",
-    items: [
-      "Frise sous chaque vue datée : sélectionnez une période pour filtrer le tableau.",
-      "Clic droit maintenu et déplacement : déplacement dans la frise.",
-      "Survol : infobulle avec la date et le nombre d'éléments.",
-      "Au zoom sur 3 jours ou moins, la frise passe en barres verticales.",
-      "Dates affichées au format jj-mm-aaaa.",
-    ],
-  },
-  {
-    t: "4. Marquer et rechercher",
-    items: [
-      "Marquer : attribuez un marqueur, une couleur et une note à une ligne. Les éléments marqués sont regroupés dans Résultats › Éléments marqués.",
-      "Clic droit sur une ligne (ou une sélection Ctrl+clic) : « Copier la ligne / les lignes » place en-têtes et valeurs (séparées par tabulations) dans le presse-papiers, collables dans Excel ou un rapport.",
-      "Recherche globale : cherche un terme dans tous les artefacts chargés.",
-      "Résultats › Recherches / mots-clés : n'affiche que les éléments marqués issus des recherches, avec le nombre de tagués et de trouvés.",
-    ],
-  },
-  {
-    t: "5. Carte et fuseaux",
-    items: [
-      "Géolocalisations : carte Leaflet, liens OpenStreetMap cliquables.",
-      "Heatmap : répartition horaire selon le fuseau choisi (24 h).",
-    ],
-  },
-  {
-    t: "6. Rapport et exports",
-    items: [
-      "Rapport HTML ou PDF horodaté, avec les éléments marqués et les recherches par mots-clés.",
-      "Export › Rapport HTML / PDF, classeur XLSX, base SQLite : une seule fenêtre de choix pour tous ces formats. Chaque section et chaque résultat (onglets, URLs saisies, effacements, traces persistantes, origine des téléchargements, cache, IndexedDB, et chaque réseau social / messagerie) a sa case ; « Tout cocher / tout décocher » en tête. Le rapport HTML / PDF reprend au plus 5 000 lignes par résultat supplémentaire ; le classeur XLSX (une feuille par résultat) et la base SQLite (une table res_… par résultat) contiennent tout.",
-      "Chaque export porte son empreinte SHA-256. Les vues « Éléments marqués » et « Recherches / mots-clés » s'exportent via le rapport.",
-    ],
-  },
-  {
-    t: "7. Fonctions particulières",
-    items: [
-      "Mots de passe Firefox : déchiffrement de key4.db et logins.json, sur copie uniquement. Mot de passe maître optionnel. Un champ affiché « <erreur : …> » indique un échec.",
-      "Mots de passe Chromium : liste des identifiants (URL, identifiant, état du mot de passe) par navigateur. Les mots de passe ne sont pas déchiffrés : Chrome et Edge récents utilisent un chiffrement lié au service du navigateur.",
-      "Carving SQLite : récupération de lignes supprimées dans les bases chargées.",
-      "IOC : chargement d'une liste d'indicateurs à croiser avec les artefacts.",
-    ],
-  },
-  {
-    t: "8. Principes",
-    items: [
-      "Lecture seule : les sources ne sont jamais modifiées. Les fichiers -wal et -shm sont copiés avec leur base.",
-      "Empreintes SHA-256 pour les sources et les exports. Horodatages convertis depuis le référentiel de chaque navigateur.",
-    ],
-  },
-  {
-    t: "8. Base SQLite et médias consultés",
-    items: [
-      "Menu ⬇ Export › Base SQLite (tous navigateurs) : une seule base contenant tous les artefacts chargés. Les tables artefacts, categories et lignes sont reliées par clés étrangères ; l'onglet Aide › SQLite montre le schéma.",
-      "La table bibliotheque contient 10 requêtes prêtes à l'emploi, exécutables dans DB Browser for SQLite.",
-      "Résultats › Médias consultés : images et vidéos dont l'URL figure dans l'historique, classées par date.",
-      "« Charger les vignettes » associe les médias d'un dossier de cache à leur URL d'historique et affiche une vignette quand elle existe. Sans vignette, le type (Image ou Vidéo) est indiqué.",
-    ],
-  },
-  {
-    t: "9. Organiser les tableaux",
-    items: [
-      "Déplacer une colonne : maintenez le bouton gauche sur son en-tête et glissez-la à la position voulue ; un trait bleu indique l'emplacement de dépôt.",
-      "L'ordre des colonnes est mémorisé pour chaque type de vue et reste en place jusqu'à un nouveau déplacement.",
-      "Filtrer par colonne : tapez dans la case « filtrer… » sous l'en-tête. Les filtres se cumulent et sont remis à zéro au changement de vue.",
-      "Un clic sur l'en-tête trie toujours la colonne ; le déplacement n'ouvre pas le tri.",
-    ],
-  },
-];
-
-// signature stable d'une ligne (independante du fuseau), pour le marquage
-function rowSig(r: Row, columns: string[]): string {
-  return columns
-    .map((c) => {
-      const cell = r.values[c];
-      if (!cell || cell.t === "null") return "";
-      return `${cell.t}:${"v" in cell ? cell.v : ""}`;
-    })
-    .join("␟");
-}
-// colonnes et lignes d'une liste de marquages (vues « Éléments marqués » et
-// « Recherches / mots-clés » restreintes aux éléments marqués)
-const TAG_COLUMNS = [
-  "Marqueur",
-  "Navigateur",
-  "Source (chemin)",
-  "Date fichier",
-  "Taille",
-  "Élément",
-  "Note",
-  "Marqué le",
-];
-// origines de marquage rattachées à la vue Résultats (recherches)
-const KW_ORIGINS = ["kw", "search"];
-// catégories métier des éléments d'identité (types produits par le moteur) ;
-// tout type non listé tombe dans « Autres »
-const IDENT_GROUPS: { key: string; label: string; icon: string; types: string[] }[] = [
-  { key: "paiement", label: "Moyens de paiement", icon: "💳", types: ["Carte bancaire", "IBAN / banque", "Banque"] },
-  { key: "telephone", label: "Téléphones", icon: "📞", types: ["Telephone"] },
-  { key: "email", label: "Emails", icon: "✉️", types: ["Email"] },
-  { key: "adresse", label: "Adresses", icon: "🏠", types: ["Adresse"] },
-  { key: "civil", label: "Identité civile", icon: "🪪", types: ["Nom / Prenom", "Date de naissance"] },
-  { key: "secu", label: "Sécurité sociale", icon: "🛡️", types: ["Securite sociale (NIR)", "Securite sociale"] },
-  { key: "vehicule", label: "Véhicules", icon: "🚗", types: ["Immatriculation", "Vehicule / immatriculation"] },
-];
-const IDENT_OTHER = { key: "autres", label: "Autres", icon: "📁" };
-function identGroupOf(type: string): string {
-  const g = IDENT_GROUPS.find((x) => x.types.includes(type));
-  return g ? g.key : IDENT_OTHER.key;
-}
-// origine d'après la vue où l'on marque (recherche globale, mots-clés, Résultats)
-function viewOrigin(kind: string | undefined): string {
-  if (kind === "keywords" || kind === "kwresults") return "kw";
-  if (kind === "search") return "search";
-  return "";
-}
-// origine d'un marquage : celle enregistrée, sinon déduite du titre de la vue
-// d'origine (marquages faits avant l'enregistrement de l'origine)
-function tagOrigin(t: TagEntry): string {
-  if (t.origin) return t.origin;
-  const c = t.context ?? "";
-  if (c.startsWith("Recherche :")) return "search";
-  if (c.startsWith("Recherche par mots-clés") || c.startsWith("Recherches / mots-clés")) return "kw";
-  return "";
-}
-function tagRows(list: TagEntry[]): { columns: string[]; rows: Row[] } {
-  const rows: Row[] = list.map((t) => ({
-    values: {
-      Marqueur: { t: "text", v: t.label },
-      Navigateur: { t: "text", v: t.browser },
-      "Source (chemin)": { t: "text", v: t.path },
-      "Date fichier": t.modified != null ? { t: "time", v: t.modified } : { t: "null" },
-      Taille: t.size != null ? { t: "int", v: t.size } : { t: "null" },
-      Élément: { t: "text", v: t.summary },
-      Note: { t: "text", v: t.note },
-      "Marqué le": { t: "text", v: t.when },
-      _sig: { t: "text", v: t.sig },
-      _couleur: { t: "text", v: t.color },
-    },
-    raw: [],
-  }));
-  return { columns: TAG_COLUMNS, rows };
-}
-// nombre de correspondances réelles (hors ligne « aucun résultat »)
-function countHits(rows: Row[]): number {
-  return rows.filter((r) => cellText(r.values["Valeur"]) !== "(aucun résultat)").length;
-}
-
-function rowSummary(r: Row, columns: string[], tz: string): string {
-  // Conserve l'intégralité des colonnes visibles de la ligne (et non les 3
-  // premières seulement) afin qu'un marquage retienne tout le résultat —
-  // notamment la valeur et le terme trouvé lors d'une recherche par mots-clés.
-  return columns
-    .filter((c) => !c.startsWith("_"))
-    .map((c) => {
-      const v = fmtCell(r.values[c], tz);
-      return v ? `${c}: ${v}` : "";
-    })
-    .filter(Boolean)
-    .join(" — ")
-    .slice(0, 600);
-}
-function cellText(c: Row["values"][string] | undefined): string {
-  return c && c.t === "text" ? c.v : "";
-}
-// pastille navigateur (couleur de marque + initiale) — pas de logo (droits)
-function browserBadge(name: string): { bg: string; ch: string } {
-  const n = name.toLowerCase();
-  if (n.includes("chrome")) return { bg: "#4285F4", ch: "C" };
-  if (n.includes("edge legacy") || n.includes("internet explorer"))
-    return { bg: "#1EBBEE", ch: "e" };
-  if (n.includes("edge")) return { bg: "#0E7FC1", ch: "E" };
-  if (n.includes("firefox")) return { bg: "#FF7139", ch: "F" };
-  if (n.includes("brave")) return { bg: "#FB542B", ch: "B" };
-  if (n.includes("opera")) return { bg: "#FF1B2D", ch: "O" };
-  if (n.includes("vivaldi")) return { bg: "#EF3939", ch: "V" };
-  if (n.includes("safari")) return { bg: "#1B88CA", ch: "S" };
-  if (n.includes("chromium")) return { bg: "#6E7D8A", ch: "c" };
-  return { bg: "#64748b", ch: "?" };
-}
-// identité d'une ligne pour le marquage : signature réelle portée par la ligne
-// (vue « Éléments marqués ») sinon signature calculée depuis ses valeurs
-// ordre des colonnes mémorisé par jeu de colonnes (persiste entre les sessions)
-function readColOrder(sig: string, n: number): number[] | null {
-  try {
-    const all = JSON.parse(localStorage.getItem("nf_colorder") || "{}") as Record<string, number[]>;
-    const p = all[sig];
-    if (!Array.isArray(p) || p.length !== n) return null;
-    const seen = new Set(p);
-    return seen.size === n && p.every((i) => Number.isInteger(i) && i >= 0 && i < n) ? p : null;
-  } catch {
-    return null;
-  }
-}
-function writeColOrder(sig: string, perm: number[]) {
-  try {
-    const all = JSON.parse(localStorage.getItem("nf_colorder") || "{}") as Record<string, number[]>;
-    all[sig] = perm;
-    localStorage.setItem("nf_colorder", JSON.stringify(all));
-  } catch {
-    /* stockage indisponible : l'ordre reste pour la session */
-  }
-}
-
-function sigOf(r: Row, columns: string[]): string {
-  const s = r.values["_sig"];
-  if (s && s.t === "text") return s.v;
-  return rowSig(r, columns);
-}
-// millisecondes d'une ligne = premiere cellule de type temps
-function rowTimeMs(r: Row): number | null {
-  for (const k in r.values) {
-    const cell = r.values[k];
-    if (cell && cell.t === "time") return cell.v;
-  }
-  return null;
-}
+// Extensions proposées dans les sélecteurs d'images (et reconnues au glisser-déposer).
+const IMAGE_EXTS = ["E01", "Ex01", "L01", "001", "raw", "dd", "img", "vhd", "vhdx", "avhd", "avhdx", "ad1"];
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
+import { NavTree, type NavGroup, type NavNode } from "./components/NavTree";
+import { Welcome } from "./components/Welcome";
+import { MoreSentinel } from "./components/MoreSentinel";
+import { pushRecent, usePref } from "./prefs";
+import { GeoMap } from "./components/GeoMap";
+import { TimelineBrush, type TLEvent } from "./components/TimelineBrush";
+import { HelpModal } from "./components/help";
+import { Modal, modalOpen } from "./components/Modal";
+import {
+  BROWSER_PRESETS, DEFAULT_KW_LISTS, DEFAULT_REPORT_OPTS, IDENT_GROUPS, IDENT_OTHER, KW_ORIGINS, REPORT_SECTIONS,
+  TAG_PRESETS, THEMES, browserBadge, cellText, countHits, identGroupOf, loadKwLists, readColOrder, rowSummary,
+  rowTimeMs, sigOf, tagOrigin, tagRows, viewOrigin, writeColOrder,
+  type KwList, type Selection, type View,
+} from "./model";
 
 export function App() {
   const [over, setOver] = useState<Overview[]>([]);
   const [groups, setGroups] = useState<BrowserGroup[]>([]);
   // Colonne Résultats : tout bloc qui a des sous-lignes est fermé par défaut.
-  const [collapsed, setCollapsed] = useState<Set<string>>(
-    () =>
-      new Set([
-        "identity",
-        ...IDENT_GROUPS.map((g) => "identity:" + g.key),
-        "passwords",
-        "res:opentabs",
-        "res:typed",
-        "res:engagement",
-        "res:social",
-      ])
-  );
+  // État de dépliage mémorisé entre les sessions (clés « open: » : blocs navigateurs dépliés).
+  const [collapsedArr, setCollapsedArr] = usePref<string[]>("collapsed", [
+    "identity",
+    ...IDENT_GROUPS.map((g) => "identity:" + g.key),
+    "passwords",
+    "res:opentabs",
+    "res:typed",
+    "res:engagement",
+    "res:social",
+  ]);
+  const collapsed = useMemo(() => new Set(collapsedArr), [collapsedArr]);
   const toggleCollapsed = (k: string) =>
-    setCollapsed((prev) => {
-      const n = new Set(prev);
-      if (n.has(k)) n.delete(k);
-      else n.add(k);
-      return n;
-    });
-  // Chevron d'un bloc dépliable (le clic ne sélectionne pas la vue).
-  const chev = (k: string) => (
-    <span
-      className="chev"
-      onClick={(e) => {
-        e.stopPropagation();
-        toggleCollapsed(k);
-      }}
-    >
-      {collapsed.has(k) ? "▸" : "▾"}
-    </span>
-  );
+    setCollapsedArr((prev) => (prev.includes(k) ? prev.filter((x) => x !== k) : [...prev, k]));
   const [sel, setSel] = useState<Selection | null>(null);
   const [view, setView] = useState<View | null>(null);
-  const [theme, setTheme] = useState<string>("clair");
-  const [tz, setTz] = useState<string>("Local");
-  const [noisy, setNoisy] = useState<boolean>(false);
+  const [theme, setTheme] = usePref<string>("theme", "clair");
+  const [tz, setTz] = usePref<string>("tz", "Local");
+  const [noisy, setNoisy] = usePref<boolean>("noisy", false);
+  const [showEmpty, setShowEmpty] = usePref<boolean>("showEmpty", false);
+  const [navWidth, setNavWidth] = usePref<number>("navWidth", 320);
+  const [recent, setRecent] = usePref<string[]>("recent", []);
+  const [caseFile, setCaseFile] = useState<string>("");
+  const [sources, setSources] = useState<SourceSpec[]>([]);
+  const [navQuery, setNavQuery] = useState<string>("");
+  // Ligne courante (clavier) et ancre de sélection Maj+clic, en index de `displayed`.
+  const [cursor, setCursor] = useState<number | null>(null);
+  const [anchor, setAnchor] = useState<number | null>(null);
+  const filterRef = useRef<HTMLInputElement>(null);
+  const navRef = useRef<HTMLDivElement>(null);
   const [filter, setFilter] = useState<string>("");
   const [dateFrom, setDateFrom] = useState<string>("");
   const [dateTo, setDateTo] = useState<string>("");
@@ -1155,7 +138,6 @@ export function App() {
   const [tagNote, setTagNote] = useState<string>("");
   const [showCase, setShowCase] = useState<boolean>(false);
   const [showHelp, setShowHelp] = useState<boolean>(false);
-  const [helpTab, setHelpTab] = useState<"guide" | "sqlite">("guide");
   const [showSources, setShowSources] = useState<boolean>(false);
   const [browserDraft, setBrowserDraft] = useState<Record<number, string>>({});
   const [appVersion, setAppVersion] = useState<string>("");
@@ -1193,6 +175,7 @@ export function App() {
       setOver(ov);
       setGroups(gr);
       refreshResCounts();
+      api.listSources().then(setSources).catch(() => {});
     } catch (e) {
       const txt = e instanceof Error ? e.message : String(e);
       await message(txt, { title: "NavForensics — erreur", kind: "error" });
@@ -1432,7 +415,7 @@ export function App() {
 
   // Fenêtre de progression des chargements longs (événement "load-progress" du backend).
   const [progress, setProgress] = useState<
-    { title: string; message: string; done: number; total: number; start: number } | null
+    { title: string; message: string; done: number; total: number; start: number; cancelling?: boolean } | null
   >(null);
   const [, setTick] = useState(0);
   useEffect(() => {
@@ -1470,7 +453,13 @@ export function App() {
     try {
       const picked = await open({ multiple: true, title: "Bases de navigateur" });
       if (!picked) return;
-      const paths = Array.isArray(picked) ? picked : [picked];
+      await loadFilePaths(Array.isArray(picked) ? picked : [picked]);
+    } catch (e) {
+      await reportError(e);
+    }
+  };
+  const loadFilePaths = async (paths: string[]) => {
+    try {
       await summary(await withProgress("Chargement des fichiers…", () => api.addPaths(paths)));
       await refreshOverview();
     } catch (e) {
@@ -1481,14 +470,19 @@ export function App() {
     try {
       const picked = await open({
         multiple: true,
-        title: "Image forensique (E01 / brute / VHD / AD1)",
+        title: "Image forensique (E01, brute, VHD / VHDX, AD1)",
         filters: [
-          { name: "Images E01 / brutes / VHD / AD1", extensions: ["E01", "Ex01", "L01", "001", "raw", "dd", "img", "vhd", "vhdx", "avhd", "avhdx", "ad1"] },
+          { name: "Images (E01, brutes, VHD / VHDX, AD1)", extensions: IMAGE_EXTS },
           { name: "Tous les fichiers", extensions: ["*"] },
         ],
       });
-      if (!picked) return;
-      const paths = Array.isArray(picked) ? picked : [picked];
+      if (picked) await loadImagePaths(Array.isArray(picked) ? picked : [picked]);
+    } catch (e) {
+      await reportError(e);
+    }
+  };
+  const loadImagePaths = async (paths: string[]) => {
+    try {
       const s = await withProgress(paths.length > 1 ? `Chargement de ${paths.length} images…` : "Chargement de l'image…", async () => {
         const all = { loaded: 0, errors: [] as string[] };
         for (const p of paths) {
@@ -1525,7 +519,13 @@ export function App() {
   const addFolder = async () => {
     try {
       const dir = await open({ directory: true, title: "Dossier à scanner" });
-      if (!dir || Array.isArray(dir)) return;
+      if (dir && !Array.isArray(dir)) await loadFolderPath(dir);
+    } catch (e) {
+      await reportError(e);
+    }
+  };
+  const loadFolderPath = async (dir: string) => {
+    try {
       await summary(await withProgress("Chargement du dossier…", () => api.addFolder(dir)));
       await refreshOverview();
     } catch (e) {
@@ -1538,11 +538,11 @@ export function App() {
         ? await open({ directory: true, multiple: true, title: "Dossier(s) de la source" })
         : await open({
             multiple: true,
-            title: spec.kind === "e01" ? "Image(s) E01 / brutes du scellé" : "Fichiers du scellé",
+            title: spec.kind === "e01" ? "Image(s) du scellé (E01, brute, VHD / VHDX, AD1)" : "Fichiers du scellé",
             filters:
               spec.kind === "e01"
                 ? [
-                    { name: "Images E01 / brutes / VHD / AD1", extensions: ["E01", "Ex01", "L01", "001", "raw", "dd", "img", "vhd", "vhdx", "avhd", "avhdx", "ad1"] },
+                    { name: "Images (E01, brutes, VHD / VHDX, AD1)", extensions: IMAGE_EXTS },
                     { name: "Tous les fichiers", extensions: ["*"] },
                   ]
                 : undefined,
@@ -1568,16 +568,22 @@ export function App() {
       const path = await save({ title: "Enregistrer le cas", filters: [{ name: "Cas NavForensics", extensions: ["nfcase"] }] });
       if (!path) return;
       await api.saveCase(path, caseInfo);
+      setCaseFile(path);
+      setRecent((r) => pushRecent(r, path));
       await message("Cas enregistré.", { title: "NavForensics" });
     } catch (e) {
       await reportError(e);
     }
   };
   const openCaseFile = async () => {
+    const picked = await open({ multiple: false, title: "Ouvrir un cas", filters: [{ name: "Cas NavForensics", extensions: ["nfcase"] }] }).catch(() => null);
+    if (picked && !Array.isArray(picked)) await openCasePath(picked);
+  };
+  const openCasePath = async (picked: string) => {
     try {
-      const picked = await open({ multiple: false, title: "Ouvrir un cas", filters: [{ name: "Cas NavForensics", extensions: ["nfcase"] }] });
-      if (!picked || Array.isArray(picked)) return;
       const r = await withProgress("Ouverture du cas…", () => api.openCase(picked));
+      setCaseFile(picked);
+      setRecent((l) => pushRecent(l, picked));
       setCaseInfo(r.case);
       setTags(await api.listTags());
       await summary(r.summary);
@@ -1679,6 +685,7 @@ export function App() {
       await api.clear();
       setSel(null);
       setView(null);
+      setCaseFile("");
       await refreshOverview();
     } catch (e) {
       await reportError(e);
@@ -1714,9 +721,11 @@ export function App() {
         view.columns.some((c) => fmtCell(r.values[c], tz).toLowerCase().includes(f))
       );
     }
-    // filtre par plage de dates (UTC) ; les lignes sans date sont conservees
-    const fromMs = dateFrom ? Date.parse(dateFrom + "T00:00:00Z") : null;
-    const toMs = dateTo ? Date.parse(dateTo + "T23:59:59.999Z") : null;
+    // filtre par plage de dates, dans le fuseau affiché (sans « Z » : heure locale) ;
+    // les lignes sans date sont conservées
+    const z = tz === "UTC" ? "Z" : "";
+    const fromMs = dateFrom ? Date.parse(dateFrom + "T00:00:00" + z) : null;
+    const toMs = dateTo ? Date.parse(dateTo + "T23:59:59.999" + z) : null;
     if (fromMs !== null || toMs !== null) {
       rows = rows.filter((r) => {
         const ms = rowTimeMs(r);
@@ -2220,8 +1229,14 @@ export function App() {
     if (!selected.has(sig)) setSelected(new Set([sig]));
     setCtxMenu({ x: e.clientX, y: e.clientY, row: r });
   };
-  const toggleSelect = (e: React.MouseEvent, r: Row) => {
+  const toggleSelect = (e: React.MouseEvent, r: Row, idx: number) => {
     if (!view) return;
+    setCursor(idx);
+    if (e.shiftKey && anchor !== null) {
+      selectRange(anchor, idx);
+      return;
+    }
+    setAnchor(idx);
     const sig = sigOf(r, view.columns);
     setSelected((prev) => {
       const next = e.ctrlKey || e.metaKey ? new Set(prev) : new Set<string>();
@@ -2340,6 +1355,334 @@ export function App() {
     }
   };
 
+  // --- Colonne Résultats : entrées regroupées par thème ---
+  const selKey = JSON.stringify(sel);
+  const go = (key: string, label: string, target: Selection, count?: number, tip?: string, extra?: Partial<NavNode>): NavNode => ({
+    key,
+    label,
+    count,
+    tip,
+    on: JSON.stringify(target) === selKey,
+    onClick: () => setSel(target),
+    ...extra,
+  });
+  const merged = (k: string, label: string, tip: string, children?: NavNode[]) =>
+    go("res:" + k, label, { kind: "merged", key: k, label: label.replace(/^\S+ /, "") }, resCounts["merged_" + k] ?? 0, tip, { children });
+  const identityNode: NavNode = go("identity", "🪪 Éléments d'identité", { kind: "identity" }, resCounts.identity ?? 0, undefined, {
+    children: [...IDENT_GROUPS, IDENT_OTHER]
+      .map((g) => {
+        const types = Object.keys(identCounts)
+          .filter((t) => identGroupOf(t) === g.key)
+          .sort((a, b) => identCounts[b] - identCounts[a]);
+        const total = types.reduce((a, t) => a + identCounts[t], 0);
+        return go("identity:" + g.key, `${g.icon} ${g.label}`, { kind: "identity", group: g.key }, total, undefined, {
+          children: types.map((t) => go("identity:t:" + t, t, { kind: "identity", type: t }, identCounts[t])),
+        });
+      })
+      .filter((n) => n.count),
+  });
+  const chrKeys = Object.keys(resCounts).filter((k) => k.startsWith("chr:"));
+  const passwordsNode: NavNode = {
+    key: "passwords",
+    label: "🔐 Mots de passe",
+    tip: "Identifiants enregistrés dans les navigateurs",
+    count: (resCounts.fxpasswords ?? 0) + chrKeys.reduce((a, k) => a + (resCounts[k] ?? 0), 0),
+    children: [
+      go("pw:fx", "🦊 Firefox", { kind: "fxpasswords" }, resCounts.fxpasswords ?? 0, "Déchiffre les mots de passe enregistrés dans Firefox (key4.db + logins.json)", {
+        onClick: () => {
+          setFxPromptVal(fxPwd);
+          setShowFxPrompt(true);
+        },
+      }),
+      ...chrKeys.map((k) =>
+        go("pw:" + k, "🌐 " + k.slice(4), { kind: "chrpasswords", browser: k.slice(4) }, resCounts[k] ?? 0, "Métadonnées des identifiants Chromium : mots de passe non déchiffrés"),
+      ),
+      { key: "pw:ie", label: "IE / Edge Legacy : non pris en charge", disabled: true, tip: "Stockés dans le registre et le coffre Windows" },
+    ],
+  };
+  const SOCIAL_APPS: [string, string][] = [
+    ["whatsapp", "WhatsApp"], ["snapchat", "Snapchat"], ["discord", "Discord"], ["facebook", "Facebook / Messenger"],
+    ["instagram", "Instagram"], ["telegram", "Telegram"], ["x", "X (Twitter)"], ["tiktok", "TikTok"], ["linkedin", "LinkedIn"], ["reddit", "Reddit"],
+  ];
+  const socialLabel = "👥 Réseaux sociaux / messageries";
+  const cloudLabel = "☁️ Stockage cloud";
+  const kwTagged = tags.filter((t) => KW_ORIGINS.includes(tagOrigin(t))).length;
+  const navGroups: NavGroup[] = [
+    {
+      key: "overview",
+      label: "Vue d'ensemble",
+      nodes: [
+        go("timeline", "⏱ Timeline unifiée", { kind: "timeline" }),
+        go("domains", "🌐 Regroupement par domaine", { kind: "domains" }),
+        go("topdomains", "🏆 Top des domaines", { kind: "topdomains" }, resCounts.topdomains ?? 0, "Domaines classés par nombre de visites, cumulées sur tous les navigateurs"),
+        go("search_terms", "🔎 Termes recherchés", { kind: "search_terms" }),
+        go("stats", "📊 Statistiques", { kind: "stats" }),
+        go("histogram", "📈 Histogramme d'activité", { kind: "histogram" }),
+        go("heatmap", "🔥 Pattern of life", { kind: "heatmap" }, resCounts.heatmap ?? 0, "Répartition de l'activité par jour et heure"),
+      ],
+    },
+    {
+      key: "activity",
+      label: "Activité",
+      nodes: [
+        go("res:opentabs", "🗂️ Derniers onglets ouverts", { kind: "opentabs" }, resCounts.opentabs ?? 0, "Onglets des sessions enregistrées (Chromium, Firefox), du plus récent au plus ancien", {
+          children: [go("opentabs_live", "🟢 Onglets encore ouverts", { kind: "opentabs_live" }, resCounts.opentabs_live ?? 0, "Onglets présents dans la dernière session de chaque profil (non fermés)")],
+        }),
+        merged("typed", "⌨️ URLs saisies au clavier", "Visites dont l'URL a été tapée dans la barre d'adresse (transition « Saisie URL »)", [
+          merged("omnibox", "🔤 Saisies barre d'adresse", "Début de saisie et page choisie (Network Action Predictor, moz_inputhistory)"),
+        ]),
+        merged("gaps", "🕳️ Effacements détectés", "Identifiants manquants dans les tables de visites et de téléchargements : lignes supprimées, bornées par les dates voisines"),
+        merged("engagement", "📈 Engagement par site", "Score d'engagement et lecture de médias par site (Preferences) : survit souvent à l'effacement de l'historique", [
+          merged("permissions", "🔐 Autorisations par site", "Caméra, micro, notifications, géolocalisation… accordées ou refusées (permissions.sqlite)"),
+          merged("hsts", "🛡️ Sites HTTPS mémorisés", "Sites HSTS mémorisés avec dernier accès (SiteSecurityServiceState) : survit à l'effacement"),
+        ]),
+        go("medias", "🎞️ Médias consultés", { kind: "medias" }, resCounts.medias ?? 0, "Images et vidéos dont l'URL figure dans l'historique des navigateurs"),
+        merged("cacheidx", "🗃️ Cache (index)", "Éléments du cache HTTP lus par l'index : URL, date, statut, type, serveur, fichier de contenu"),
+        ...(media.length ? [go("media", "🖼 Galerie média", { kind: "media" }, media.length)] : []),
+        ...(htmls.length ? [go("html", "📄 Pages HTML", { kind: "html" }, htmls.length)] : []),
+      ],
+    },
+    {
+      key: "identity",
+      label: "Identité et comptes",
+      nodes: [
+        identityNode,
+        passwordsNode,
+        go("sync", "🔄 Comptes synchronisés", { kind: "sync" }, resCounts.sync ?? 0, "Comptes de synchronisation liés aux profils"),
+        go("syncdevices", "💻 Appareils synchronisés", { kind: "syncdevices" }, resCounts.syncdevices ?? 0, "Appareils déclarés sur le compte de synchronisation Chromium (Sync Data)"),
+        go("res:social", socialLabel, { kind: "online", types: ["Reseau social", "Messagerie"], label: socialLabel }, resCounts.social ?? 0, undefined, {
+          children: SOCIAL_APPS.map(([app, name]) =>
+            go("social_" + app, name, { kind: "social", app, label: name }, resCounts["social_" + app] ?? 0,
+              "Compte connecté (cookies), identifiants, contacts, profils consultés, conversations, groupes / serveurs, invitations, fichiers reçus, pages visitées"),
+          ),
+        }),
+        merged("idb", "💬 Applications web (IndexedDB)", "E-mails, numéros, URL et textes trouvés dans les bases IndexedDB des sites (WhatsApp Web, Telegram, Discord…)"),
+        go("online", "🌐 Services en ligne", { kind: "online" }),
+        go("ga", "🍪 Cookies Google Analytics", { kind: "ga" }),
+      ],
+    },
+    {
+      key: "files",
+      label: "Fichiers et envois",
+      nodes: [
+        go("downloads", "⬇️ Téléchargements", { kind: "downloads" }, resCounts.downloads ?? 0),
+        merged("zone", "📥 Origine des téléchargements", "Flux NTFS Zone.Identifier : URL et page d'origine des fichiers téléchargés, même après effacement de l'historique"),
+        go("uploads", "📤 Envois de fichiers (uploads)", { kind: "uploads" }, resCounts.uploads ?? 0,
+          "Ce que l'utilisateur a pu envoyer sur Internet : dossier ouvert pour un envoi, pages d'envoi, liens de partage et espaces de fichiers personnels"),
+        go("cloud", cloudLabel, { kind: "online", types: ["Stockage cloud"], label: cloudLabel }, resCounts.cloud ?? 0),
+      ],
+    },
+    {
+      key: "anon",
+      label: "Anonymisation et risques",
+      nodes: [
+        go("darkweb", "🧅 Dark web (.onion)", { kind: "darkweb" }, resCounts.darkweb ?? 0, "Adresses .onion / .i2p trouvées, navigateur utilisé et dates"),
+        go("vpn", "🛡️ VPN / anonymiseurs", { kind: "vpn" }, resCounts.vpn ?? 0),
+        go("flagged", "🚩 Liens signalés (tous)", { kind: "flagged", browser: null }, undefined, undefined, { flag: true }),
+        go("crypto", "₿ Crypto-actifs", { kind: "crypto" }, resCounts.crypto ?? 0, "Adresses crypto, plateformes et phrases mnémoniques possibles"),
+        go("recovered", "♻️ Récupérés (supprimés)", { kind: "recovered" }, resCounts.recovered ?? 0, "Enregistrements supprimés récupérés par carving SQLite"),
+      ],
+    },
+    {
+      key: "tech",
+      label: "Technique",
+      nodes: [
+        go("extensions", "🧩 Extensions", { kind: "extensions" }, resCounts.extensions ?? 0, "Extensions installées et leurs permissions"),
+        go("cast", "📺 Appareils Cast découverts", { kind: "cast" }, resCounts.cast ?? 0, "Appareils de diffusion découverts par l'extension Chrome Media Router (IP, modèle, réseau)"),
+      ],
+    },
+    {
+      key: "search",
+      label: "Recherches et marquages",
+      nodes: [
+        { key: "keywords", label: "🔑 Recherche par mots-clés…", on: sel?.kind === "keywords", onClick: () => setShowKw(true) },
+        go("kwresults", "🔑 Recherches / mots-clés", { kind: "kwresults" }, kwTagged,
+          `Éléments marqués issus des recherches (${kwFound + Object.values(searchFound).reduce((a, b) => a + b, 0)} trouvés)`),
+        go("ioc", "🎯 Correspondances IOC", { kind: "ioc" }, resCounts.ioc ?? 0, "Correspondances de la liste de surveillance (IOC) chargée"),
+        go("tags", "🏷 Éléments marqués", { kind: "tags" }, tags.length, undefined, { flag: true }),
+      ],
+    },
+  ];
+
+  // --- Sélection de lignes : plage Maj+clic / Maj+flèches ---
+  const selectRange = (a: number, b: number) => {
+    if (!view) return;
+    const [lo, hi] = a < b ? [a, b] : [b, a];
+    setSelected(new Set(displayed.slice(lo, hi + 1).map((r) => sigOf(r, view.columns))));
+  };
+  useEffect(() => {
+    setCursor(null);
+    setAnchor(null);
+  }, [displayed]);
+
+  // --- Filtres actifs (bandeau au-dessus du tableau) ---
+  const frDate = (d: string) => d.split("-").reverse().join("/");
+  const colFilterCount = Object.values(colFilters).filter((v) => v.trim()).length;
+  const activeFilters: string[] = [];
+  if (filter.trim()) activeFilters.push(`texte « ${filter.trim()} »`);
+  if (dateFrom || dateTo)
+    activeFilters.push(
+      `dates${dateFrom ? " du " + frDate(dateFrom) : ""}${dateTo ? " au " + frDate(dateTo) : ""} (${tz === "UTC" ? "UTC" : "heure locale"})`,
+    );
+  if (colFilterCount) activeFilters.push(`${colFilterCount} filtre${colFilterCount > 1 ? "s" : ""} de colonne`);
+  if (timeSel) activeFilters.push("période choisie sur la frise");
+  const clearFilters = () => {
+    setFilter("");
+    setDateFrom("");
+    setDateTo("");
+    setColFilters({});
+    setTimeSel(null);
+  };
+
+  // --- Titre de la fenêtre : version, cas et image(s) chargée(s) ---
+  useEffect(() => {
+    const base = (p: string) => p.split(/[\\/]/).pop() || p;
+    const imgs = sources.filter((x) => x.kind === "e01").flatMap((x) => x.paths);
+    const names = (imgs.length ? imgs : sources.flatMap((x) => x.paths)).map(base);
+    let t = `NavForensics ${appVersion}`.trim();
+    if (caseFile) t += ` — ${base(caseFile)}`;
+    if (names.length) t += ` — ${names.slice(0, 3).join(", ")}${names.length > 3 ? ` (+${names.length - 3})` : ""}`;
+    getCurrentWindow().setTitle(t).catch(() => {});
+  }, [sources, caseFile, appVersion]);
+
+  // --- Glisser-déposer : images, cas, dossiers ou bases ---
+  const [dragOver, setDragOver] = useState(false);
+  const onDrop = async (paths: string[]) => {
+    if (busy.current || modalOpen() || paths.length === 0) return;
+    const ext = (p: string) => (p.split(".").pop() ?? "").toLowerCase();
+    const nfcase = paths.find((p) => ext(p) === "nfcase");
+    if (nfcase) return openCasePath(nfcase);
+    const imgExt = IMAGE_EXTS.map((x) => x.toLowerCase());
+    const images = paths.filter((p) => imgExt.includes(ext(p)));
+    const rest = paths.filter((p) => !images.includes(p));
+    const isDir = await Promise.all(rest.map((p) => api.pathIsDir(p).catch(() => false)));
+    if (images.length) await loadImagePaths(images);
+    for (const d of rest.filter((_, i) => isDir[i])) await loadFolderPath(d);
+    const files = rest.filter((_, i) => !isDir[i]);
+    if (files.length) await loadFilePaths(files);
+  };
+  const dropRef = useRef(onDrop);
+  dropRef.current = onDrop;
+  useEffect(() => {
+    let un: (() => void) | undefined;
+    getCurrentWebview()
+      .onDragDropEvent((e) => {
+        const t = e.payload.type;
+        setDragOver(t === "enter" || t === "over");
+        if (t === "drop") dropRef.current(e.payload.paths);
+      })
+      .then((f) => (un = f))
+      .catch(() => {});
+    return () => un?.();
+  }, []);
+
+  // --- Raccourcis clavier ---
+  const onKey = (e: KeyboardEvent) => {
+    if (modalOpen() || progress) return;
+    const t = e.target as HTMLElement;
+    const typing = !!t.closest?.("input, textarea, select");
+    const ctrl = e.ctrlKey || e.metaKey;
+    const k = e.key.toLowerCase();
+    if (e.key === "Escape") {
+      if (ctxMenu) setCtxMenu(null);
+      else if (menu) setMenu(null);
+      else if (typing) t.blur();
+      else if (selected.size) setSelected(new Set());
+      return;
+    }
+    if (ctrl && k === "f") {
+      e.preventDefault();
+      filterRef.current?.focus();
+      filterRef.current?.select();
+      return;
+    }
+    if (ctrl && k === "s") {
+      e.preventDefault();
+      saveCaseFile();
+      return;
+    }
+    if (ctrl && k === "o") {
+      e.preventDefault();
+      openCaseFile();
+      return;
+    }
+    if (typing || !view || t.closest?.(".nav")) return;
+    const n = displayed.length;
+    if (!n) return;
+    const page = Math.max(1, Math.floor((scrollRef.current?.clientHeight ?? 480) / 24) - 2);
+    const moves: Record<string, number> = { ArrowDown: 1, ArrowUp: -1, PageDown: page, PageUp: -page, Home: -n, End: n };
+    if (e.key in moves) {
+      e.preventDefault();
+      const next = Math.min(n - 1, Math.max(0, (cursor ?? -1) + moves[e.key]));
+      if (e.shiftKey) selectRange(anchor ?? cursor ?? next, next);
+      else {
+        setSelected(new Set([sigOf(displayed[next], view.columns)]));
+        setAnchor(next);
+      }
+      if (e.shiftKey && anchor === null) setAnchor(cursor ?? next);
+      setCursor(next);
+      rowVirt.scrollToIndex(next, { align: "auto" });
+    } else if (e.key === "Enter" && cursor !== null) {
+      e.preventDefault();
+      setDetail(displayed[cursor]);
+    } else if (k === "m" && !ctrl) {
+      const rows = selected.size ? selectedRows() : cursor !== null ? [displayed[cursor]] : [];
+      if (rows.length) setTagModalRows(rows);
+    } else if (ctrl && k === "a") {
+      e.preventDefault();
+      selectRange(0, n - 1);
+    } else if (ctrl && k === "c" && selected.size && !window.getSelection()?.toString()) {
+      e.preventDefault();
+      copyRows(selectedRows());
+    }
+  };
+  const keyRef = useRef(onKey);
+  keyRef.current = onKey;
+  useEffect(() => {
+    const h = (e: KeyboardEvent) => keyRef.current(e);
+    window.addEventListener("keydown", h);
+    return () => window.removeEventListener("keydown", h);
+  }, []);
+
+  // --- Détail : ligne précédente / suivante (boutons et flèches ← →) ---
+  const detailIdx = detail ? displayed.indexOf(detail) : -1;
+  const stepDetail = (d: number) => {
+    const i = detailIdx + d;
+    if (detailIdx < 0 || i < 0 || i >= displayed.length) return;
+    setDetail(displayed[i]);
+    setCursor(i);
+    rowVirt.scrollToIndex(i, { align: "auto" });
+  };
+  const stepRef = useRef(stepDetail);
+  stepRef.current = stepDetail;
+  useEffect(() => {
+    if (!detail) return;
+    const h = (e: KeyboardEvent) => {
+      if ((e.target as HTMLElement).closest?.("input, textarea, select")) return;
+      if (e.key === "ArrowLeft") stepRef.current(-1);
+      else if (e.key === "ArrowRight") stepRef.current(1);
+    };
+    window.addEventListener("keydown", h);
+    return () => window.removeEventListener("keydown", h);
+  }, [detail !== null]); // eslint-disable-line react-hooks/exhaustive-deps
+  const copyText = (txt: string) => navigator.clipboard.writeText(txt).catch(() => {});
+
+  // --- Largeur de la colonne gauche mémorisée (fin du redimensionnement) ---
+  useEffect(() => {
+    const up = () => {
+      const w = navRef.current?.offsetWidth;
+      if (w && Math.abs(w - navWidth) > 2) setNavWidth(w);
+    };
+    window.addEventListener("mouseup", up);
+    return () => window.removeEventListener("mouseup", up);
+  }, [navWidth, setNavWidth]);
+
+  // --- Galeries : affichage progressif (200 vignettes de plus au défilement) ---
+  const [shown, setShown] = useState(200);
+  useEffect(() => setShown(200), [sel]);
+
+  const showWelcome = over.length === 0 && !sel;
+
   return (
     <div className="app">
       <div className="toolbar">
@@ -2348,7 +1691,7 @@ export function App() {
             ["fichier", "📂 Fichier", [
               ["➕ Fichiers…", addFiles, "Bases de navigateurs sélectionnées une à une"],
               ["📁 Dossier…", addFolder, "Scanner un dossier (profils détectés automatiquement)"],
-              ["💽 Image(s) E01…", loadE01, "Extraire les artefacts des navigateurs d'une ou plusieurs images E01 / brutes (NTFS, ext4, FAT/exFAT)"],
+              ["💽 Image(s)…", loadE01, "Extraire les artefacts des navigateurs d'une ou plusieurs images : E01, brutes, VHD / VHDX, AD1 (NTFS, ext4, FAT/exFAT)"],
               ["🧩 Cache…", addCache, "Carving d'un dossier de cache"],
               ["🖼 Cache média/HTML…", loadMedia, "Images, vidéos et pages HTML en cache"],
               ["🔎 Auto-détection (ce poste)", autodetectRun, "Détecter et charger les profils des navigateurs de cette machine"],
@@ -2372,6 +1715,14 @@ export function App() {
               "sep",
               ["💾 Enregistrer les marquages…", saveTagsFile, "Enregistrer les marquages (JSON)"],
               ["📂 Charger des marquages…", loadTagsFile, "Charger des marquages (JSON)"],
+            ]],
+            ["affichage", "👁 Affichage", [
+              ...THEMES.map((t): MenuItem => [`${theme === t ? "✓" : "\u2003"} Thème ${t}`, () => setTheme(t)]),
+              "sep",
+              [`${noisy ? "✓" : "\u2003"} Inclure cookies et autofill (timeline, domaines)`, () => setNoisy(!noisy), "Ajoute les cookies et les saisies de formulaire à la timeline unifiée et au regroupement par domaine"],
+              [`${showEmpty ? "✓" : "\u2003"} Afficher les résultats vides`, () => setShowEmpty(!showEmpty)],
+              "sep",
+              ["⌨ Raccourcis clavier…", () => setShowHelp(true), "Liste dans l'aide, section « Clavier »"],
             ]],
             ["export", "⬇ Export", [
               ["⬇ CSV (vue courante)", () => exportTable("csv")],
@@ -2409,20 +1760,11 @@ export function App() {
           </div>
         ))}
         <div className="sep" />
-        <span className="lbl">Thème :</span>
-        <select value={theme} onChange={(e) => setTheme(e.target.value)}>
-          {THEMES.map((t) => (
-            <option key={t} value={t}>{t}</option>
-          ))}
-        </select>
         <span className="lbl">Fuseau :</span>
-        <select value={tz} onChange={(e) => setTz(e.target.value)}>
-          <option>UTC</option>
-          <option>Local</option>
+        <select value={tz} onChange={(e) => setTz(e.target.value)} title="Fuseau d'affichage des dates (et du filtre de dates)">
+          <option value="UTC">UTC</option>
+          <option value="Local">Heure locale</option>
         </select>
-        <label className="lbl">
-          <input type="checkbox" checked={noisy} onChange={(e) => setNoisy(e.target.checked)} /> cookies/autofill
-        </label>
         <div className="grow" />
         <span className="lbl">Recherche globale :</span>
         <input
@@ -2437,350 +1779,22 @@ export function App() {
       </div>
 
       <div className="body">
-        <div className="nav">
-          <div className="navhdr">Navigateurs / sous-catégories</div>
+        <div className="nav" ref={navRef} style={{ width: navWidth }}>
+          <div className="navsearch" hidden={groups.length === 0}>
+            <input
+              value={navQuery}
+              onChange={(e) => setNavQuery(e.target.value)}
+              placeholder="chercher une vue…"
+              aria-label="Chercher une vue"
+            />
+            <label className="lbl" title="Afficher aussi les entrées sans élément">
+              <input type="checkbox" checked={showEmpty} onChange={(e) => setShowEmpty(e.target.checked)} /> vides
+            </label>
+          </div>
           {groups.length > 0 && (
-            <>
-              <div
-                className={"node top" + (sel?.kind === "timeline" ? " sel" : "")}
-                onClick={() => setSel({ kind: "timeline" })}
-              >⏱ Timeline unifiée</div>
-              <div
-                className={"node top" + (sel?.kind === "domains" ? " sel" : "")}
-                onClick={() => setSel({ kind: "domains" })}
-              >🌐 Regroupement par domaine</div>
-              <div
-                className={
-                  "node top flag" +
-                  (sel?.kind === "flagged" && sel.browser === null ? " sel" : "")
-                }
-                onClick={() => setSel({ kind: "flagged", browser: null })}
-              >🚩 Liens signalés (tous)</div>
-              <div
-                className={"node top" + (sel?.kind === "search_terms" ? " sel" : "")}
-                onClick={() => setSel({ kind: "search_terms" })}
-              >🔎 Termes recherchés</div>
-              <div
-                className={"node top" + (sel?.kind === "stats" ? " sel" : "")}
-                onClick={() => setSel({ kind: "stats" })}
-              >📊 Statistiques</div>
-              <div
-                className={"node top" + (sel?.kind === "histogram" ? " sel" : "")}
-                onClick={() => setSel({ kind: "histogram" })}
-              >📈 Histogramme d'activité</div>
-              <div
-                className={"node top" + (sel?.kind === "ga" ? " sel" : "")}
-                onClick={() => setSel({ kind: "ga" })}
-              >🍪 Cookies Google Analytics</div>
-              <div
-                className={"node top" + (sel?.kind === "online" && !sel.types ? " sel" : "")}
-                onClick={() => setSel({ kind: "online" })}
-              >🌐 Services en ligne</div>
-              <div
-                className={"node top" + (sel?.kind === "keywords" ? " sel" : "")}
-                onClick={() => setShowKw(true)}
-              >🔑 Recherche par mots-clés</div>
-              <div className="navhdr navsub">Résultats</div>
-              {(() => {
-                const toggle = (k: string) =>
-                  setCollapsed((prev) => {
-                    const n = new Set(prev);
-                    if (n.has(k)) n.delete(k);
-                    else n.add(k);
-                    return n;
-                  });
-                const idOpen = !collapsed.has("identity");
-                return (
-                  <>
-                    <div
-                      className={
-                        "node top" +
-                        (sel?.kind === "identity" && !sel.group && !sel.type ? " sel" : "")
-                      }
-                      onClick={() => setSel({ kind: "identity" })}
-                    >
-                      <span
-                        className="chev"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          toggle("identity");
-                        }}
-                      >
-                        {idOpen ? "▾" : "▸"}
-                      </span>
-                      🪪 Éléments d'identité ({resCounts.identity ?? 0})
-                    </div>
-                    {idOpen &&
-                      [...IDENT_GROUPS, IDENT_OTHER].map((g) => {
-                        const types = Object.keys(identCounts)
-                          .filter((t) => identGroupOf(t) === g.key)
-                          .sort((a, b) => identCounts[b] - identCounts[a]);
-                        if (types.length === 0) return null;
-                        const total = types.reduce((a, t) => a + identCounts[t], 0);
-                        const gKey = "identity:" + g.key;
-                        const gOpen = !collapsed.has(gKey);
-                        const gOn = sel?.kind === "identity" && sel.group === g.key && !sel.type;
-                        return (
-                          <div key={g.key}>
-                            <div
-                              className={"node subhdr" + (gOn ? " sel" : "")}
-                              onClick={() => setSel({ kind: "identity", group: g.key })}
-                            >
-                              <span
-                                className="chev"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  toggle(gKey);
-                                }}
-                              >
-                                {gOpen ? "▾" : "▸"}
-                              </span>
-                              {g.icon} {g.label} ({total})
-                            </div>
-                            {gOpen &&
-                              types.map((t) => {
-                                const on = sel?.kind === "identity" && sel.type === t;
-                                return (
-                                  <div
-                                    key={t}
-                                    className={"node child" + (on ? " sel" : "")}
-                                    onClick={() => setSel({ kind: "identity", type: t })}
-                                  >
-                                    {t} ({identCounts[t]})
-                                  </div>
-                                );
-                              })}
-                          </div>
-                        );
-                      })}
-                  </>
-                );
-              })()}
-              <div
-                className={"node top" + (sel?.kind === "downloads" ? " sel" : "")}
-                onClick={() => setSel({ kind: "downloads" })}
-              >⬇️ Téléchargements ({resCounts.downloads ?? 0})</div>
-              <div
-                className={"node top" + (sel?.kind === "topdomains" ? " sel" : "")}
-                onClick={() => setSel({ kind: "topdomains" })}
-                title="Domaines classés par nombre de visites, cumulées sur tous les navigateurs"
-              >🏆 Top des domaines ({resCounts.topdomains ?? 0})</div>
-              <div
-                className={"node top" + (sel?.kind === "darkweb" ? " sel" : "")}
-                onClick={() => setSel({ kind: "darkweb" })}
-                title="Adresses .onion / .i2p trouvées, navigateur utilisé et dates"
-              >🧅 Dark web (.onion) ({resCounts.darkweb ?? 0})</div>
-              <div
-                className={"node top" + (sel?.kind === "opentabs" ? " sel" : "")}
-                onClick={() => setSel({ kind: "opentabs" })}
-                title="Onglets des sessions enregistrées (Chromium, Firefox), du plus récent au plus ancien"
-              >{chev("res:opentabs")}🗂️ Derniers onglets ouverts ({resCounts.opentabs ?? 0})</div>
-              {!collapsed.has("res:opentabs") && (
-                <div
-                  className={"node child" + (sel?.kind === "opentabs_live" ? " sel" : "")}
-                  onClick={() => setSel({ kind: "opentabs_live" })}
-                  title="Onglets présents dans la dernière session de chaque profil (non fermés)"
-                >🟢 Onglets encore ouverts ({resCounts.opentabs_live ?? 0})</div>
-              )}
-              <div
-                className={"node top" + (sel?.kind === "uploads" ? " sel" : "")}
-                onClick={() => setSel({ kind: "uploads" })}
-                title="Ce que l'utilisateur a pu envoyer sur Internet : dossier ouvert pour un envoi, par site (Firefox content-prefs, Chromium Preferences), pages d'envoi (YouTube Studio, TikTok, WeTransfer, VirusTotal, GitHub…), liens de partage et espaces de fichiers personnels"
-              >📤 Envois de fichiers (uploads) ({resCounts.uploads ?? 0})</div>
-              {(
-                [
-                  ["typed", "⌨️ URLs saisies au clavier", "Visites dont l'URL a été tapée dans la barre d'adresse (transition « Saisie URL »)", "top"],
-                  ["omnibox", "🔤 Saisies barre d'adresse", "Début de saisie et page choisie (Network Action Predictor, moz_inputhistory)", "child"],
-                  ["gaps", "🕳️ Effacements détectés", "Identifiants manquants dans les tables de visites et de téléchargements : lignes supprimées, bornées par les dates voisines", "top"],
-                  ["engagement", "📈 Engagement par site", "Score d'engagement et lecture de médias par site (Preferences) : survit souvent à l'effacement de l'historique", "top"],
-                  ["permissions", "🔐 Autorisations par site", "Caméra, micro, notifications, géolocalisation… accordées ou refusées (permissions.sqlite)", "child"],
-                  ["hsts", "🛡️ Sites HTTPS mémorisés", "Sites HSTS mémorisés avec dernier accès (SiteSecurityServiceState) : survit à l'effacement", "child"],
-                  ["zone", "📥 Origine des téléchargements", "Flux NTFS Zone.Identifier : URL et page d'origine des fichiers téléchargés, même après effacement de l'historique", "top"],
-                  ["cacheidx", "🗃️ Cache (index)", "Éléments du cache HTTP lus par l'index : URL, date, statut, type, serveur, fichier de contenu", "top"],
-                  ["idb", "💬 Applications web (IndexedDB)", "E-mails, numéros, URL et textes trouvés dans les bases IndexedDB des sites (WhatsApp Web, Telegram, Discord…)", "top"],
-                ] as [string, string, string, string][]
-              ).map(([k, label, tip, lvl], i, all) => {
-                // Sous-ligne : rattachée au dernier bloc de premier niveau qui la précède.
-                const parent = all.slice(0, i + 1).reverse().find((x) => x[3] === "top")?.[0] ?? k;
-                if (lvl === "child" && collapsed.has("res:" + parent)) return null;
-                const hasChildren = lvl === "top" && all[i + 1]?.[3] === "child";
-                return (
-                  <div
-                    key={k}
-                    className={`node ${lvl}` + (sel?.kind === "merged" && sel.key === k ? " sel" : "")}
-                    onClick={() => setSel({ kind: "merged", key: k, label: label.replace(/^\S+ /, "") })}
-                    title={tip}
-                  >{hasChildren && chev("res:" + k)}{label} ({resCounts["merged_" + k] ?? 0})</div>
-                );
-              })}
-              {(
-                [
-                  ["social", "👥 Réseaux sociaux / messageries", ["Reseau social", "Messagerie"]],
-                  ["cloud", "☁️ Stockage cloud", ["Stockage cloud"]],
-                ] as [string, string, string[]][]
-              ).map(([k, label, types]) => (
-                <div
-                  key={k}
-                  className={"node top" + (sel?.kind === "online" && sel.label === label ? " sel" : "")}
-                  onClick={() => setSel({ kind: "online", types, label })}
-                >{k === "social" && chev("res:social")}{label} ({resCounts[k] ?? 0})</div>
-              )).flatMap((node, i) =>
-                i !== 0 || collapsed.has("res:social")
-                  ? [node]
-                  : [
-                      node,
-                      ...(
-                        [
-                          ["whatsapp", "WhatsApp"],
-                          ["snapchat", "Snapchat"],
-                          ["discord", "Discord"],
-                          ["facebook", "Facebook / Messenger"],
-                          ["instagram", "Instagram"],
-                          ["telegram", "Telegram"],
-                          ["x", "X (Twitter)"],
-                          ["tiktok", "TikTok"],
-                          ["linkedin", "LinkedIn"],
-                          ["reddit", "Reddit"],
-                        ] as [string, string][]
-                      ).map(([app, name]) => (
-                        <div
-                          key={"social_" + app}
-                          className={"node child" + (sel?.kind === "social" && sel.app === app ? " sel" : "")}
-                          onClick={() => setSel({ kind: "social", app, label: name })}
-                          title="Compte connecté (cookies), identifiants, contacts (numéros, comptes, e-mails IndexedDB), profils consultés, conversations, groupes / serveurs, invitations, fichiers reçus, pages visitées"
-                        >{name} ({resCounts["social_" + app] ?? 0})</div>
-                      )),
-                    ],
-              )}
-              <div
-                className={"node top" + (sel?.kind === "geolocation" ? " sel" : "")}
-                onClick={() => setSel({ kind: "geolocation" })}
-              >📍 Géolocalisations ({resCounts.geolocation ?? 0})</div>
-              <div
-                className={"node top" + (sel?.kind === "vpn" ? " sel" : "")}
-                onClick={() => setSel({ kind: "vpn" })}
-              >🛡️ VPN / anonymiseurs ({resCounts.vpn ?? 0})</div>
-              <div
-                className={"node top" + (sel?.kind === "recovered" ? " sel" : "")}
-                onClick={() => setSel({ kind: "recovered" })}
-                title="Enregistrements supprimés récupérés par carving SQLite"
-              >♻️ Récupérés (supprimés) ({resCounts.recovered ?? 0})</div>
-              <div
-                className={"node top" + (sel?.kind === "crypto" ? " sel" : "")}
-                onClick={() => setSel({ kind: "crypto" })}
-                title="Adresses crypto, plateformes et phrases mnémoniques possibles"
-              >₿ Crypto-actifs ({resCounts.crypto ?? 0})</div>
-              <div
-                className={"node top" + (sel?.kind === "kwresults" ? " sel" : "")}
-                onClick={() => setSel({ kind: "kwresults" })}
-                title="Éléments marqués issus des recherches par mots-clés et de la recherche globale"
-              >🔑 Recherches / mots-clés ({tags.filter((t) => KW_ORIGINS.includes(tagOrigin(t))).length} tagués · {kwFound + Object.values(searchFound).reduce((a, b) => a + b, 0)} trouvés)</div>
-              {(() => {
-                const chrKeys = Object.keys(resCounts).filter((k) => k.startsWith("chr:"));
-                const total =
-                  (resCounts.fxpasswords ?? 0) +
-                  chrKeys.reduce((a, k) => a + (resCounts[k] ?? 0), 0);
-                const pwOpen = !collapsed.has("passwords");
-                return (
-                  <>
-                    <div
-                      className="node top"
-                      onClick={() =>
-                        setCollapsed((prev) => {
-                          const n = new Set(prev);
-                          if (n.has("passwords")) n.delete("passwords");
-                          else n.add("passwords");
-                          return n;
-                        })
-                      }
-                      title="Identifiants enregistrés dans les navigateurs"
-                    >
-                      <span className="chev">{pwOpen ? "▾" : "▸"}</span>🔐 Mots de passe ({total})
-                    </div>
-                    {pwOpen && (
-                      <>
-                        <div
-                          className={"node child" + (sel?.kind === "fxpasswords" ? " sel" : "")}
-                          onClick={() => { setFxPromptVal(fxPwd); setShowFxPrompt(true); }}
-                          title="Déchiffre les mots de passe enregistrés dans Firefox (key4.db + logins.json)"
-                        >🦊 Firefox ({resCounts.fxpasswords ?? 0})</div>
-                        {chrKeys.map((k) => {
-                          const browser = k.slice(4);
-                          const on = sel?.kind === "chrpasswords" && sel.browser === browser;
-                          return (
-                            <div
-                              key={k}
-                              className={"node child" + (on ? " sel" : "")}
-                              onClick={() => setSel({ kind: "chrpasswords", browser })}
-                              title="Métadonnées des identifiants Chromium : mots de passe non déchiffrés"
-                            >🌐 {browser} ({resCounts[k] ?? 0})</div>
-                          );
-                        })}
-                        <div
-                          className="node child"
-                          style={{ opacity: 0.6 }}
-                          title="IE et Edge Legacy stockent leurs mots de passe dans le registre et le coffre Windows : non pris en charge"
-                        >IE / Edge Legacy : non pris en charge</div>
-                      </>
-                    )}
-                  </>
-                );
-              })()}
-              <div
-                className={"node top" + (sel?.kind === "medias" ? " sel" : "")}
-                onClick={() => setSel({ kind: "medias" })}
-                title="Images et vidéos dont l'URL figure dans l'historique des navigateurs"
-              >
-                🎞️ Médias consultés ({resCounts.medias ?? 0})
-              </div>
-              <div
-                className={"node top" + (sel?.kind === "ioc" ? " sel" : "")}
-                onClick={() => setSel({ kind: "ioc" })}
-                title="Correspondances de la liste de surveillance (IOC) chargée"
-              >🎯 Correspondances IOC ({resCounts.ioc ?? 0})</div>
-              <div
-                className={"node top" + (sel?.kind === "sync" ? " sel" : "")}
-                onClick={() => setSel({ kind: "sync" })}
-                title="Comptes de synchronisation liés aux profils"
-              >🔄 Comptes synchronisés ({resCounts.sync ?? 0})</div>
-              <div
-                className={"node top" + (sel?.kind === "syncdevices" ? " sel" : "")}
-                onClick={() => setSel({ kind: "syncdevices" })}
-                title="Appareils déclarés sur le compte de synchronisation Chromium (Sync Data)"
-              >💻 Appareils synchronisés ({resCounts.syncdevices ?? 0})</div>
-              <div
-                className={"node top" + (sel?.kind === "cast" ? " sel" : "")}
-                onClick={() => setSel({ kind: "cast" })}
-                title="Appareils de diffusion découverts par l'extension Chrome Media Router (IP, modèle, réseau)"
-              >📺 Appareils Cast découverts ({resCounts.cast ?? 0})</div>
-              <div
-                className={"node top" + (sel?.kind === "extensions" ? " sel" : "")}
-                onClick={() => setSel({ kind: "extensions" })}
-                title="Extensions installées et leurs permissions"
-              >🧩 Extensions ({resCounts.extensions ?? 0})</div>
-              <div
-                className={"node top" + (sel?.kind === "heatmap" ? " sel" : "")}
-                onClick={() => setSel({ kind: "heatmap" })}
-                title="Répartition de l'activité par jour et heure"
-              >🔥 Pattern of life ({resCounts.heatmap ?? 0})</div>
-              {media.length > 0 && (
-                <div
-                  className={"node top" + (sel?.kind === "media" ? " sel" : "")}
-                  onClick={() => setSel({ kind: "media" })}
-                >🖼 Galerie média ({media.length})</div>
-              )}
-              {htmls.length > 0 && (
-                <div
-                  className={"node top" + (sel?.kind === "html" ? " sel" : "")}
-                  onClick={() => setSel({ kind: "html" })}
-                >📄 Pages HTML ({htmls.length})</div>
-              )}
-              <div
-                className={"node top flag" + (sel?.kind === "tags" ? " sel" : "")}
-                onClick={() => setSel({ kind: "tags" })}
-              >🏷 Éléments marqués ({tags.length})</div>
-            </>
+            <NavTree groups={navGroups} collapsed={collapsed} toggle={toggleCollapsed} query={navQuery} showEmpty={showEmpty} />
           )}
+          {groups.length > 0 && <div className="navhdr navsub">Navigateurs</div>}
           {groups.map((g, gi) => {
             const badge = browserBadge(g.browser);
             // Blocs navigateurs fermés par défaut : la clé « open: » marque ceux dépliés.
@@ -2802,14 +1816,7 @@ export function App() {
                 <div key={si}>
                   <div
                     className="node subhdr"
-                    onClick={() =>
-                      setCollapsed((prev) => {
-                        const n = new Set(prev);
-                        if (n.has(subKey)) n.delete(subKey);
-                        else n.add(subKey);
-                        return n;
-                      })
-                    }
+                    onClick={() => toggleCollapsed(subKey)}
                   >
                     <span className="chev">{subOpen ? "▾" : "▸"}</span>
                     {s.name}
@@ -2843,14 +1850,26 @@ export function App() {
           );
           })}
           {groups.length === 0 && (
-            <div className="navhdr">Aucune source. Utilisez ➕ Fichiers ou 📁 Dossier.</div>
+            <div className="navhdr">Aucune source chargée : menu Fichier, ou glissez-déposez une image, un dossier ou un cas.</div>
           )}
         </div>
 
-        <div className="right">
-          <div className="filterbar">
+        <div className={"right" + (dragOver ? " dragover" : "")}>
+          {showWelcome && (
+            <Welcome
+              version={appVersion}
+              onImage={loadE01}
+              onFolder={addFolder}
+              onCase={openCaseFile}
+              onLocal={autodetectRun}
+              recent={recent}
+              onRecent={openCasePath}
+              onForget={(p) => setRecent((l) => l.filter((x) => x !== p))}
+            />
+          )}
+          <div className="filterbar" hidden={showWelcome}>
             <span className="lbl">Filtre :</span>
-            <input value={filter} onChange={(e) => setFilter(e.target.value)} placeholder="filtrer la vue…" />
+            <input ref={filterRef} value={filter} onChange={(e) => setFilter(e.target.value)} placeholder="filtrer la vue… (Ctrl+F)" />
             <button className="btn" onClick={() => setFilter("")}>✖</button>
             <span className="sep" />
             <span className="lbl">Du :</span>
@@ -2870,7 +1889,13 @@ export function App() {
             </span>
           </div>
 
-          <div className="tablewrap" ref={scrollRef}>
+          {view && activeFilters.length > 0 && !showWelcome && (
+            <div className="activefilters" role="status">
+              <span>⚠ Filtres actifs : {activeFilters.join(" · ")}</span>
+              <button className="btn small" onClick={clearFilters}>Tout effacer</button>
+            </div>
+          )}
+          <div className="tablewrap" ref={scrollRef} hidden={showWelcome}>
             {sel?.kind === "geolocation" && geoPoints.length > 0 && (
               <GeoMap points={geoPoints} onOpen={(u) => api.openUrl(u).catch(() => {})} />
             )}
@@ -2894,7 +1919,7 @@ export function App() {
                 {media.length === 0 && (
                   <div className="navhdr">Aucun média. Utilisez « 🖼 Média cache » sur un dossier de cache/profil.</div>
                 )}
-                {media.map((m, i) => (
+                {media.slice(0, shown).map((m, i) => (
                   <div className="mediacard" key={i}>
                     <div className="mediathumb" onClick={() => setZoomMedia(m)}>
                       {m.mime.startsWith("image/") ? (
@@ -2910,6 +1935,7 @@ export function App() {
                     </div>
                   </div>
                 ))}
+                {media.length > shown && <MoreSentinel onMore={() => setShown((n) => n + 200)} left={media.length - shown} />}
               </div>
             )}
             {sel?.kind === "html" && (
@@ -2934,7 +1960,7 @@ export function App() {
                   <span className="count"> {Object.keys(thumbs).length} vignette(s) disponible(s) · {view.rows.length} média(s)</span>
                 </div>
                 <div className="gallery compact">
-                  {view.rows.slice(0, 300).map((r, i) => {
+                  {view.rows.slice(0, shown).map((r, i) => {
                     const url = cellText(r.values["URL"]);
                     const th = thumbs[url];
                     const kind = cellText(r.values["Type"]);
@@ -2961,9 +1987,7 @@ export function App() {
                     );
                   })}
                 </div>
-                {view.rows.length > 300 && (
-                  <div className="navhdr">300 premières vignettes affichées sur {view.rows.length}. La table ci-dessous contient toutes les entrées.</div>
-                )}
+                {view.rows.length > shown && <MoreSentinel onMore={() => setShown((n) => n + 200)} left={view.rows.length - shown} />}
               </div>
             )}
             {view && sel?.kind !== "media" && sel?.kind !== "html" && (
@@ -3047,10 +2071,11 @@ export function App() {
                       <tr
                         key={vi.index}
                         className={
-                          (tg ? "tagged" : "") + (isSel ? " selected" : "")
+                          (tg ? "tagged" : "") + (isSel ? " selected" : "") + (cursor === vi.index ? " cursor" : "")
                         }
+                        aria-selected={isSel}
                         title={tg ? `${tg.label}${tg.note ? " — " + tg.note : ""}` : undefined}
-                        onClick={(e) => toggleSelect(e, r)}
+                        onClick={(e) => toggleSelect(e, r, vi.index)}
                         onDoubleClick={() => setDetail(r)}
                         onContextMenu={(e) => openCtx(e, r)}
                       >
@@ -3097,25 +2122,45 @@ export function App() {
           </div>
 
           <div className="status">
-            {view ? `${view.title} — SHA-256 : ` : "Prêt."}
-            <span className="mono">{view?.sha ?? ""}</span>
+            <span className="statusmain">
+              {view ? `${view.title} — SHA-256 : ` : "Prêt."}
+              <span className="mono">{view?.sha ?? ""}</span>
+            </span>
+            {selected.size > 0 && <span>{selected.size} ligne{selected.size > 1 ? "s" : ""} sélectionnée{selected.size > 1 ? "s" : ""}</span>}
+            {view && activeFilters.length > 0 && <span className="warn">filtres actifs</span>}
+            <span>Fuseau : {tz === "UTC" ? "UTC" : "heure locale"}</span>
+            {(caseInfo.numero || caseFile) && <span>Cas : {caseInfo.numero || caseFile.split(/[\\/]/).pop()}</span>}
           </div>
         </div>
       </div>
 
       {detail && view && (
-        <div className="overlay" onClick={() => setDetail(null)}>
-          <div className="modal" onClick={(e) => e.stopPropagation()}>
-            <h3>Détail de l'entrée</h3>
-            {view.columns.map((c) => (
-              <div className="field" key={c}>
-                <div className="k">{c}</div>
-                <div className="v">
-                  {fmtColCell(c, detail.values[c], tz)}
-                  {fmtColCell(c, detail.values[c], tz) !== fmtCell(detail.values[c], tz) ? ` (${fmtCell(detail.values[c], tz)} octets)` : ""}
+        <Modal onClose={() => setDetail(null)} label="Détail de l'entrée"
+          confirmClose={() => {
+            const ex = tagBySig.get(sigOf(detail, view.columns));
+            return tagNote === (ex?.note ?? "") || ask("Fermer sans enregistrer l'annotation ?", { title: "NavForensics", kind: "warning" });
+          }}>
+            <div className="detailhead">
+              <h3>Détail de l'entrée</h3>
+              <span className="muted">{detailIdx >= 0 ? `${detailIdx + 1} / ${displayed.length}` : ""}</span>
+              <button className="btn small" disabled={detailIdx <= 0} onClick={() => stepDetail(-1)} title="Ligne précédente (←)">◀</button>
+              <button className="btn small" disabled={detailIdx < 0 || detailIdx >= displayed.length - 1} onClick={() => stepDetail(1)} title="Ligne suivante (→)">▶</button>
+            </div>
+            {view.columns.filter((c) => !c.startsWith("_")).map((c) => {
+              const txt = fmtColCell(c, detail.values[c], tz);
+              return (
+                <div className="field" key={c}>
+                  <div className="k">
+                    {c}
+                    {txt && <button className="copybtn" onClick={() => copyText(fmtCell(detail.values[c], tz))} title="Copier la valeur">📋</button>}
+                  </div>
+                  <div className="v">
+                    {cellContent(txt)}
+                    {txt !== fmtCell(detail.values[c], tz) ? ` (${fmtCell(detail.values[c], tz)} octets)` : ""}
+                  </div>
                 </div>
-              </div>
-            ))}
+              );
+            })}
             {detail.raw.length > 0 && (
               <>
                 <hr />
@@ -3203,13 +2248,11 @@ export function App() {
                 <button className="btn" onClick={() => setDetail(null)}>Fermer</button>
               </div>
             </div>
-          </div>
-        </div>
+        </Modal>
       )}
 
       {showCase && (
-        <div className="overlay" onClick={() => setShowCase(false)}>
-          <div className="modal" onClick={(e) => e.stopPropagation()}>
+        <Modal onClose={() => setShowCase(false)}>
             <h3>Informations du dossier</h3>
             {([
               ["Numéro de dossier / PV", "numero"],
@@ -3226,13 +2269,12 @@ export function App() {
               </div>
             ))}
             <button className="btn" onClick={() => setShowCase(false)}>Enregistrer</button>
-          </div>
-        </div>
+        </Modal>
       )}
 
       {srcForm && (
-        <div className="overlay" onClick={() => setSrcForm(null)}>
-          <div className="modal" onClick={(e) => e.stopPropagation()}>
+        <Modal onClose={() => setSrcForm(null)} label="Ajouter une source"
+          confirmClose={() => (!srcForm.scelle.trim() && !srcForm.paths.length) || ask("Abandonner cette source ?", { title: "NavForensics", kind: "warning" })}>
             <h3>Ajouter une source (scellé)</h3>
             <div className="row">
               <label>Nom du scellé</label>
@@ -3241,7 +2283,7 @@ export function App() {
             <div className="row">
               <label>Type</label>
               <select value={srcForm.kind} onChange={(e) => setSrcForm({ ...srcForm, kind: e.target.value as SourceSpec["kind"], paths: [] })}>
-                <option value="e01">Image(s) E01 / brutes</option>
+                <option value="e01">Image(s) : E01, brute, VHD / VHDX, AD1</option>
                 <option value="dossier">Dossier(s)</option>
                 <option value="fichiers">Fichiers</option>
                 <option value="cache">Dossier(s) de cache</option>
@@ -3263,8 +2305,7 @@ export function App() {
               <button className="btn" disabled={!srcForm.paths.length || !srcForm.scelle.trim()} onClick={submitSource}>Ajouter</button>
               <button className="btn" onClick={() => setSrcForm(null)}>Annuler</button>
             </div>
-          </div>
-        </div>
+        </Modal>
       )}
 
       {progress && (
@@ -3272,7 +2313,7 @@ export function App() {
           <div className="modal">
             <h3>{progress.title}</h3>
             <div className="spinner" aria-hidden="true" />
-            <div className="v">{progress.message || "…"}</div>
+            <div className="v">{progress.cancelling ? "Annulation en cours…" : progress.message || "…"}</div>
             {progress.total > 0 ? <progress value={progress.done} max={progress.total} /> : <progress />}
             <div className="k">
               Temps écoulé :{" "}
@@ -3282,110 +2323,25 @@ export function App() {
               })()}
             </div>
             <div className="k">Une grosse image peut prendre plusieurs minutes ; le compteur prouve que le traitement continue.</div>
+            <div className="tagbtns">
+              <button
+                className="btn"
+                disabled={progress.cancelling}
+                onClick={() => {
+                  api.cancelLoad().catch(() => {});
+                  setProgress((p) => (p ? { ...p, cancelling: true } : p));
+                }}
+                title="Arrête le chargement ; rien de ce chargement n'est conservé"
+              >✖ Annuler</button>
+            </div>
           </div>
         </div>
       )}
 
-      {showHelp && (
-        <div className="overlay" onClick={() => setShowHelp(false)}>
-          <div className="modal wide" onClick={(e) => e.stopPropagation()}>
-            <h3>NavForensics — Aide</h3>
-            <div className="field">
-              <div className="k">Logiciel</div>
-              <div className="v">NavForensics v{appVersion || "?"}</div>
-            </div>
-            <div className="field">
-              <div className="k">Auteur</div>
-              <div className="v">SCHMITT Franck</div>
-            </div>
-            <hr />
-            <div className="tagbtns">
-              <button className="btn" onClick={() => setHelpTab("guide")}>
-                {helpTab === "guide" ? "✓ " : ""}Guide d'utilisation
-              </button>
-              <button className="btn" onClick={() => setHelpTab("sqlite")}>
-                {helpTab === "sqlite" ? "✓ " : ""}SQLite
-              </button>
-            </div>
-            {helpTab === "sqlite" ? (
-              <SqliteHelp />
-            ) : (
-              HELP_GUIDE.map((g) => (
-                <div className="field" key={g.t}>
-                  <div className="k">{g.t}</div>
-                  <div className="v">
-                    {g.items.map((it, i) => (
-                      <div key={i}>• {it}</div>
-                    ))}
-                  </div>
-                </div>
-              ))
-            )}
-            <hr />
-            <div className="field">
-              <div className="k">Principe forensique</div>
-              <div className="v">
-                Lecture seule sur une copie (fichiers -wal/-shm inclus), empreinte SHA-256,
-                horodatages convertis depuis chaque référentiel navigateur. Déchiffrement des
-                identifiants Firefox disponible (key4.db + logins.json, sur copie).
-              </div>
-            </div>
-            <hr />
-            <div className="k">Chargement des artefacts</div>
-            <div className="v">
-              • <b>Auto-détection</b> : charge les profils des navigateurs installés sur <b>cette machine</b> (poste d'analyse) — fermez les navigateurs pour éviter les verrous.<br />
-              • <b>Dossier</b> : analyse récursivement un dossier contenant des profils/artefacts extraits (X-Ways…).<br />
-              • <b>Fichiers</b> : charge une ou plusieurs bases précises.
-            </div>
-            <hr />
-            <div className="k">Emplacements des profils — Bureau (Windows / macOS / Linux)</div>
-            <div className="v" style={{ marginBottom: 6 }}>
-              Windows XP : remplacer <span className="mono">%LOCALAPPDATA%</span> par <span className="mono">%USERPROFILE%\Local Settings\Application Data</span> et <span className="mono">%APPDATA%</span> par <span className="mono">%USERPROFILE%\Application Data</span>. Chemins identiques de Windows Vista à 11 (26H2).
-            </div>
-            <table className="helptab">
-              <thead>
-                <tr><th>Navigateur</th><th>Windows</th><th>macOS / Linux</th></tr>
-              </thead>
-              <tbody>
-                {HELP_LOCATIONS.map((h) => (
-                  <tr key={h.b}>
-                    <td>{h.b}</td>
-                    <td className="mono">{h.win}</td>
-                    <td>{h.other}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-            <div className="k" style={{ marginTop: 10 }}>Emplacements des profils — Mobile (iOS 14→27 / Android 12→16)</div>
-            <div className="v" style={{ marginBottom: 6 }}>
-              Nécessite une extraction de système de fichiers complète (Cellebrite FFS, GrayKey, checkm8 pour iOS ; extraction physique / FFS pour Android), puis « Dossier » pour scanner l'arborescence montée. iOS : conteneur d'app sous <span className="mono">/private/var/mobile/Containers/Data/Application/&lt;GUID&gt;/</span>. Android : <span className="mono">/data/data/&lt;paquet&gt;/</span>.
-            </div>
-            <table className="helptab">
-              <thead>
-                <tr><th>Navigateur</th><th>iOS (bundle → base)</th><th>Android (paquet → base)</th></tr>
-              </thead>
-              <tbody>
-                {HELP_MOBILE.map((h) => (
-                  <tr key={h.b}>
-                    <td>{h.b}</td>
-                    <td className="mono">{h.ios}</td>
-                    <td className="mono">{h.android}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-            <div className="field">
-              <div className="k">Fichiers clés</div>
-              <div className="v">{HELP_FILES}</div>
-            </div>
-            <button className="btn" onClick={() => setShowHelp(false)}>Fermer</button>
-          </div>
-        </div>
-      )}
+      {showHelp && <HelpModal version={appVersion} onClose={() => setShowHelp(false)} />}
 
       {showFxPrompt && (
-        <div className="overlay" onClick={() => setShowFxPrompt(false)}>
-          <div className="modal" onClick={(e) => e.stopPropagation()}>
+        <Modal onClose={() => setShowFxPrompt(false)}>
             <h3>Mots de passe Firefox — déchiffrement</h3>
             <div className="v" style={{ marginBottom: 8 }}>
               Déchiffre les identifiants enregistrés (<span className="mono">key4.db</span> + <span className="mono">logins.json</span>). Laissez le champ vide s'il n'y a pas de mot de passe maître. Lecture seule sur copie.
@@ -3414,13 +2370,11 @@ export function App() {
               <button className="btn" onClick={runFxDecrypt}>🔓 Déchiffrer</button>
               <button className="btn" onClick={() => setShowFxPrompt(false)}>Annuler</button>
             </div>
-          </div>
-        </div>
+        </Modal>
       )}
 
       {showSources && (
-        <div className="overlay" onClick={() => setShowSources(false)}>
-          <div className="modal wide" onClick={(e) => e.stopPropagation()}>
+        <Modal wide onClose={() => setShowSources(false)}>
             <h3>Sources chargées — forcer le navigateur</h3>
             <div className="note">
               Corrige le navigateur d'un scellé quand le chemin ne permet pas de le déduire
@@ -3453,8 +2407,7 @@ export function App() {
               ))}
             </datalist>
             <button className="btn" onClick={() => setShowSources(false)}>Fermer</button>
-          </div>
-        </div>
+        </Modal>
       )}
 
       {ctxMenu && view && (
@@ -3532,8 +2485,8 @@ export function App() {
       )}
 
       {tagModalRows && (
-        <div className="overlay" onClick={() => setTagModalRows(null)}>
-          <div className="modal" onClick={(e) => e.stopPropagation()}>
+        <Modal onClose={() => setTagModalRows(null)} label="Marquer"
+          confirmClose={() => !tagNote.trim() || ask("Fermer sans appliquer le marquage ?", { title: "NavForensics", kind: "warning" })}>
             <h3>Marquer {tagModalRows.length} élément{tagModalRows.length > 1 ? "s" : ""}</h3>
             <div className="tagbox">
               <div className="tagrow">
@@ -3572,13 +2525,11 @@ export function App() {
                 <button className="btn" onClick={() => setTagModalRows(null)}>Annuler</button>
               </div>
             </div>
-          </div>
-        </div>
+        </Modal>
       )}
 
       {showReportOpts && (
-        <div className="overlay" onClick={() => setShowReportOpts(false)}>
-          <div className="modal" onClick={(e) => e.stopPropagation()}>
+        <Modal onClose={() => setShowReportOpts(false)}>
             <h3>Exports — choix des résultats</h3>
             <label className="optrow">
               <input
@@ -3665,13 +2616,11 @@ export function App() {
                 Fermer
               </button>
             </div>
-          </div>
-        </div>
+        </Modal>
       )}
 
       {showKw && (
-        <div className="overlay" onClick={() => setShowKw(false)}>
-          <div className="modal wide" onClick={(e) => e.stopPropagation()}>
+        <Modal wide onClose={() => setShowKw(false)}>
             <h3>Listes de mots-clés forensiques</h3>
             <div className="kwwrap">
               <div className="kwlists">
@@ -3768,13 +2717,11 @@ export function App() {
               </div>
             </div>
             <button className="btn" onClick={() => setShowKw(false)}>Fermer</button>
-          </div>
-        </div>
+        </Modal>
       )}
 
       {htmlView && (
-        <div className="overlay" onClick={() => setHtmlView(null)}>
-          <div className="modal wide" onClick={(e) => e.stopPropagation()}>
+        <Modal wide onClose={() => setHtmlView(null)}>
             <h3>
               {htmlView.title || htmlView.name}{" "}
               <span className="count">({(htmlView.size / 1024).toFixed(0)} Ko)</span>
@@ -3801,13 +2748,11 @@ export function App() {
             <div className="k">Code source</div>
             <pre className="htmlsrc">{htmlView.source}</pre>
             <button className="btn" onClick={() => setHtmlView(null)}>Fermer</button>
-          </div>
-        </div>
+        </Modal>
       )}
 
       {zoomMedia && (
-        <div className="overlay" onClick={() => setZoomMedia(null)}>
-          <div className="modal wide" onClick={(e) => e.stopPropagation()}>
+        <Modal wide onClose={() => setZoomMedia(null)}>
             <h3>
               {zoomMedia.name} <span className="count">({zoomMedia.mime})</span>
             </h3>
@@ -3822,8 +2767,7 @@ export function App() {
               <button className="btn" onClick={() => saveMediaItem(zoomMedia)}>💾 Exporter</button>
               <button className="btn" onClick={() => setZoomMedia(null)}>Fermer</button>
             </div>
-          </div>
-        </div>
+        </Modal>
       )}
     </div>
   );

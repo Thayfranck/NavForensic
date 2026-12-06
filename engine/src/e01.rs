@@ -483,6 +483,9 @@ fn extract_volume(
     zone_ntfs(fs, out, extracted, progress, label);
     let users = list_dir(fs, "Users");
     for (user, is_dir) in users {
+        if crate::cancel::requested() {
+            return;
+        }
         let Some(user_out) = safe_name(&user).filter(|_| is_dir) else { continue };
         progress(&format!("{label} — utilisateur « {user} »…"));
         let la = format!("Users/{user}/AppData/Local");
@@ -1023,6 +1026,9 @@ pub fn extract_browser_files_with(image_path: &str, out_dir: &Path, progress: &d
         if ext.is_empty() {
             return Err("Aucun volume NTFS, ext4, FAT ou exFAT reconnu dans l'image.".into());
         }
+    }
+    if crate::cancel::requested() {
+        return Err(crate::cancel::MSG.into());
     }
     progress(&format!("{} fichier(s) de navigateur extrait(s).", extracted.len()));
     Ok(extracted)
