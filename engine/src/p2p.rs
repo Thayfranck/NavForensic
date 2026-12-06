@@ -13,6 +13,7 @@
 
 use crate::deepscan::VolumeFs;
 use crate::model::{Artifact, Category, Cell, Row};
+use crate::registry::{Key, Val};
 use std::path::{Path, PathBuf};
 
 type R<T> = Result<T, String>;
@@ -94,6 +95,8 @@ fn kind_of(lp: &str) -> Option<&'static str> {
         n if n.ends_with(".resume") && soft == "Transmission" => "p2p_bt_resume",
         n if n.ends_with(".sd") && soft == "Shareaza" => "p2p_shareaza_sd",
         n if EXES.contains(&n) && soft != TORRENT_FILES => "p2p_exe",
+        // Ruches du registre (contrôle de la signature regf dans `detect`).
+        "ntuser.dat" | "software" | "system" => "p2p_reg",
         _ => return None,
     })
 }
@@ -120,6 +123,7 @@ pub fn detect(path: &Path) -> Option<&'static str> {
         "p2p_emule_prefs" => String::from_utf8_lossy(&head(4096)).contains("[eMule]"),
         "p2p_shareaza_profile" => String::from_utf8_lossy(&head(4096)).contains("gProfile"),
         "p2p_shareaza_sd" => head(3) == b"SDL",
+        "p2p_reg" => head(4) == b"regf",
         _ => !head(1).is_empty(),
     };
     ok.then_some(kind)
@@ -1557,6 +1561,246 @@ pub fn build_p2p(arts: &[Artifact]) -> Vec<Row> {
     out
 }
 
+// --- Registre Windows -----------------------------------------------------------------
+
+/// Une trace du registre : logiciel, catégorie, colonnes, ligne.
+type Hit = (&'static str, &'static str, &'static [&'static str], Row);
+
+const UA_COLS: &[&str] = &["Programme", "Executions", "Derniere execution", "Temps au premier plan (s)", "Cle"];
+const BAM_COLS: &[&str] = &["Programme", "Derniere execution", "Utilisateur (SID)", "Cle"];
+const RUN_COLS: &[&str] = &["Nom", "Commande", "Date de la cle", "Cle"];
+const ASSOC_COLS: &[&str] = &["Protocole / extension", "Commande", "Date de la cle", "Cle"];
+const FW_COLS: &[&str] = &["Regle", "Programme", "Action", "Direction", "Active", "Protocole / port", "Cle"];
+const PARAM_COLS: &[&str] = &["Cle", "Valeur", "Donnee", "Date de la cle"];
+const RECENT_COLS: &[&str] = &["Fichier", "Rang", "Date de la cle", "Cle"];
+/// Protocoles et extensions associés aux logiciels P2P.
+const ASSOCS: &[&str] = &[".torrent", "magnet", "ed2k", "gnutella", "gnet", "shareaza", "gwc", "uhc", "ukhl", "bittorrent"];
+/// Garde-fou du parcours des clés d'un éditeur.
+const MAX_PARAMS: usize = 5000;
+
+fn p2p_soft(s: &str) -> Option<&'static str> {
+    Some(software_of(&s.to_lowercase())).filter(|s| *s != TORRENT_FILES)
+}
+
+fn rot13(s: &str) -> String {
+    s.chars()
+        .map(|c| match c {
+            'a'..='z' => (((c as u8 - b'a') + 13) % 26 + b'a') as char,
+            'A'..='Z' => (((c as u8 - b'A') + 13) % 26 + b'A') as char,
+            _ => c,
+        })
+        .collect()
+}
+
+fn ft_at(b: &[u8], at: usize) -> Cell {
+    b.get(at..at + 8).map_or(Cell::Null, |x| filetime(u64::from_le_bytes(x.try_into().unwrap())))
+}
+
+fn u32_at(b: &[u8], at: usize) -> Option<u32> {
+    b.get(at..at + 4).map(|x| u32::from_le_bytes(x.try_into().unwrap()))
+}
+
+/// Ruche utilisateur (NTUSER.DAT / HKCU) : UserAssist, Run, .torrent récents,
+/// puis la partie « Software » comme une ruche SOFTWARE.
+fn reg_user<K: Key>(root: &K, src: &str, out: &mut Vec<Hit>) {
+    const UA: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\UserAssist";
+    for g in root.sub(UA).map(|k| k.subkeys()).unwrap_or_default() {
+        let Some(count) = g.sub("Count") else { continue };
+        let key = format!(r"{src}\{UA}\{}\Count", g.name());
+        for (n, v) in count.values() {
+            let name = rot13(&n);
+            let (Some(soft), Val::Bin(b)) = (p2p_soft(&name), v) else { continue };
+            // Windows 7+ : 72 octets (compteur, temps au premier plan, dernière exécution) ;
+            // XP : 16 octets (compteur à partir de 5).
+            let (runs, focus, last) = if b.len() >= 68 {
+                (u32_at(&b, 4).map(i64::from), u32_at(&b, 12).map(|ms| i64::from(ms) / 1000), ft_at(&b, 60))
+            } else {
+                (u32_at(&b, 4).map(|c| i64::from(c.saturating_sub(5))), None, ft_at(&b, 8))
+            };
+            out.push((soft, "Executions (registre UserAssist)", UA_COLS, row(UA_COLS, vec![
+                Cell::text(name), Cell::opt_int(runs), last, Cell::opt_int(focus), Cell::text(key.clone()),
+            ])));
+        }
+    }
+    const RD: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\RecentDocs\.torrent";
+    if let Some(k) = root.sub(RD) {
+        let vals = k.values();
+        let order: Vec<u32> = match vals.iter().find(|(n, _)| n == "MRUListEx") {
+            Some((_, Val::Bin(b))) => b.chunks_exact(4).map(|c| u32::from_le_bytes(c.try_into().unwrap())).take_while(|&i| i != u32::MAX).collect(),
+            _ => vec![],
+        };
+        for (rank, i) in order.iter().enumerate() {
+            if let Some((_, Val::Bin(b))) = vals.iter().find(|(n, _)| *n == i.to_string()) {
+                // Seule l'entrée la plus récente a une date : celle de la clé.
+                let date = if rank == 0 { Cell::opt_time(k.mtime()) } else { Cell::Null };
+                out.push((TORRENT_FILES, "Fichiers .torrent ouverts (RecentDocs)", RECENT_COLS, row(RECENT_COLS, vec![
+                    Cell::text(crate::registry::utf16z(b)), Cell::Int(rank as i64 + 1), date, Cell::text(format!(r"{src}\{RD}")),
+                ])));
+            }
+        }
+    }
+    if let Some(s) = root.sub("Software") {
+        reg_software(&s, &format!(r"{src}\Software"), out);
+    }
+}
+
+/// Ruche SOFTWARE (ou HKCU\Software) : désinstallation (version, date),
+/// démarrage automatique, associations de protocoles, clés des éditeurs.
+fn reg_software<K: Key>(root: &K, src: &str, out: &mut Vec<Hit>) {
+    for view in ["", r"WOW6432Node\"] {
+        let base = format!(r"{view}Microsoft\Windows\CurrentVersion\Uninstall");
+        for k in root.sub(&base).map(|k| k.subkeys()).unwrap_or_default() {
+            let dn = k.str_value("DisplayName");
+            let Some(soft) = p2p_soft(&format!("{} {}", k.name(), dn.as_deref().unwrap_or(""))) else { continue };
+            let idate = k.str_value("InstallDate").map(|d| format!(" ; InstallDate {d}")).unwrap_or_default();
+            out.push((soft, CAT_INSTALL, INSTALL_COLUMNS, row(INSTALL_COLUMNS, vec![
+                Cell::text(dn.unwrap_or_else(|| k.name())),
+                Cell::opt_text(k.str_value("DisplayVersion")),
+                Cell::opt_time(k.mtime()),
+                Cell::text(format!(r"Registre {src}\{base}\{} (DisplayVersion{idate} ; date = derniere ecriture de la cle)", k.name())),
+                Cell::opt_text(k.str_value("InstallLocation").or_else(|| k.str_value("UninstallString"))),
+            ])));
+        }
+        for run in ["Run", "RunOnce"] {
+            let p = format!(r"{view}Microsoft\Windows\CurrentVersion\{run}");
+            let Some(k) = root.sub(&p) else { continue };
+            for (n, v) in k.values() {
+                let cmd = v.display();
+                let Some(soft) = p2p_soft(&format!("{n} {cmd}")) else { continue };
+                out.push((soft, "Demarrage automatique (registre)", RUN_COLS, row(RUN_COLS, vec![
+                    Cell::text(n), Cell::text(cmd), Cell::opt_time(k.mtime()), Cell::text(format!(r"{src}\{p}")),
+                ])));
+            }
+        }
+    }
+    if let Some(classes) = root.sub("Classes") {
+        for a in ASSOCS {
+            let Some(k) = classes.sub(a) else { continue };
+            // Extension : la commande est sous la classe (ProgID) désignée.
+            let prog = if a.starts_with('.') { k.str_value("").and_then(|p| classes.sub(&p)) } else { None };
+            let target = prog.as_ref().unwrap_or(&k);
+            let Some(cmd) = target.sub(r"shell\open\command").and_then(|c| c.str_value("")) else { continue };
+            let soft = p2p_soft(&cmd).unwrap_or(TORRENT_FILES);
+            out.push((soft, "Associations (registre)", ASSOC_COLS, row(ASSOC_COLS, vec![
+                Cell::text(*a), Cell::text(cmd), Cell::opt_time(target.sub(r"shell\open\command").and_then(|c| c.mtime())),
+                Cell::text(format!(r"{src}\Classes\{}", if prog.is_some() { target.name() } else { a.to_string() })),
+            ])));
+        }
+    }
+    // Clés propres aux éditeurs (Software\Shareaza, Software\BitTorrent…) : tout est relevé.
+    let mut vendors = root.subkeys();
+    vendors.extend(root.sub("WOW6432Node").map(|k| k.subkeys()).unwrap_or_default());
+    for k in vendors {
+        if let Some(soft) = p2p_soft(&k.name()) {
+            let mut n = 0;
+            dump_key(&k, &format!(r"{src}\{}", k.name()), soft, out, &mut n, 0);
+        }
+    }
+}
+
+fn dump_key<K: Key>(k: &K, path: &str, soft: &'static str, out: &mut Vec<Hit>, n: &mut usize, depth: usize) {
+    if depth > 10 || *n > MAX_PARAMS {
+        return;
+    }
+    let date = k.mtime();
+    for (name, v) in k.values() {
+        *n += 1;
+        out.push((soft, "Parametres (registre)", PARAM_COLS, row(PARAM_COLS, vec![
+            Cell::text(path), Cell::text(if name.is_empty() { "(par defaut)".to_string() } else { name }), Cell::text(v.display()), Cell::opt_time(date),
+        ])));
+    }
+    for s in k.subkeys() {
+        dump_key(&s, &format!(r"{path}\{}", s.name()), soft, out, n, depth + 1);
+    }
+}
+
+/// Ruche SYSTEM : règles du pare-feu et dernière exécution (BAM).
+fn reg_system<K: Key>(root: &K, src: &str, out: &mut Vec<Hit>) {
+    // shortcut: ControlSet001 sans lire Select\Current ; suffisant sauf jeu de contrôle restauré.
+    let Some(cs) = root.sub("ControlSet001") else { return };
+    const FW: &str = r"Services\SharedAccess\Parameters\FirewallPolicy\FirewallRules";
+    if let Some(k) = cs.sub(FW) {
+        for (id, v) in k.values() {
+            let Some(rule) = v.as_str().map(str::to_string) else { continue };
+            let f = |key: &str| rule.split('|').find_map(|p| p.strip_prefix(key).and_then(|x| x.strip_prefix('='))).unwrap_or("").to_string();
+            let Some(soft) = p2p_soft(&format!("{} {}", f("App"), f("Name"))) else { continue };
+            let port = [f("Protocol"), f("LPort")].iter().filter(|s| !s.is_empty()).cloned().collect::<Vec<_>>().join(" / ");
+            out.push((soft, "Pare-feu Windows (registre)", FW_COLS, row(FW_COLS, vec![
+                Cell::text(f("Name")), Cell::text(f("App")), Cell::text(f("Action")), Cell::text(f("Dir")), Cell::text(f("Active")),
+                Cell::text(port), Cell::text(format!(r"{src}\ControlSet001\{FW} ({id})")),
+            ])));
+        }
+    }
+    for bam in [r"Services\bam\State\UserSettings", r"Services\bam\UserSettings"] {
+        for sid in cs.sub(bam).map(|k| k.subkeys()).unwrap_or_default() {
+            for (n, v) in sid.values() {
+                let (Some(soft), Val::Bin(b)) = (p2p_soft(&n), v) else { continue };
+                out.push((soft, "Derniere execution (registre BAM)", BAM_COLS, row(BAM_COLS, vec![
+                    Cell::text(n), ft_at(&b, 0), Cell::text(sid.name()), Cell::text(format!(r"{src}\ControlSet001\{bam}")),
+                ])));
+            }
+        }
+    }
+}
+
+/// Artefacts P2P d'une clé racine (ruche ou registre de la machine) :
+/// un artefact par logiciel trouvé.
+pub fn registry_artifacts<K: Key>(root: &K, src: &str, evidence: &str, path: &str, sha256: &str) -> Vec<Artifact> {
+    let mut hits = Vec::new();
+    reg_user(root, src, &mut hits);
+    reg_software(root, src, &mut hits);
+    reg_system(root, src, &mut hits);
+    let mut arts: Vec<Artifact> = Vec::new();
+    for (soft, cat, cols, r) in hits {
+        let i = match arts.iter().position(|a| a.browser == soft) {
+            Some(i) => i,
+            None => {
+                arts.push(Artifact {
+                    evidence: evidence.to_string(),
+                    path: path.to_string(),
+                    sha256: sha256.to_string(),
+                    browser: soft.to_string(),
+                    kind: format!("{src} (registre)"),
+                    categories: vec![],
+                    notes: vec![],
+                });
+                arts.len() - 1
+            }
+        };
+        let cats = &mut arts[i].categories;
+        match cats.iter_mut().find(|c| c.name == cat) {
+            Some(c) => c.rows.push(r),
+            None => cats.push(Category::new(cat, cols, vec![r])),
+        }
+    }
+    arts
+}
+
+/// Ruche hors ligne (NTUSER.DAT, SOFTWARE, SYSTEM) : artefacts P2P.
+pub fn load_registry(path_str: &str, evidence: String, sha256: String) -> R<Vec<Artifact>> {
+    let hive = crate::registry::Hive::parse(std::fs::read(path_str).map_err(|e| e.to_string())?)?;
+    let src = Path::new(path_str).file_name().and_then(|n| n.to_str()).unwrap_or("ruche").to_uppercase();
+    Ok(registry_artifacts(&hive.root(), &src, &evidence, path_str, &sha256))
+}
+
+/// Registre de la machine (« Ce poste ») : HKCU, HKLM\SOFTWARE, HKLM\SYSTEM.
+#[cfg(windows)]
+pub fn live_registry() -> Vec<Artifact> {
+    use crate::registry::live::{open, HKCU, HKLM};
+    let mut out = Vec::new();
+    for (root, sub, src) in [(HKCU, "", "HKCU"), (HKLM, "SOFTWARE", r"HKLM\SOFTWARE"), (HKLM, "SYSTEM", r"HKLM\SYSTEM")] {
+        if let Some(k) = open(root, sub) {
+            out.extend(registry_artifacts(&k, src, &format!("Ce poste : registre {src}"), src, ""));
+        }
+    }
+    out
+}
+
+#[cfg(not(windows))]
+pub fn live_registry() -> Vec<Artifact> {
+    vec![]
+}
+
 // --- Extraction depuis une image ----------------------------------------------------------
 
 /// Dossiers parcourus sous un profil utilisateur (en plus des dossiers de logiciels).
@@ -1582,6 +1826,18 @@ pub fn collect(vol: &mut dyn VolumeFs, out: &Path, extracted: &mut Vec<PathBuf>)
             }
         } else if t.starts_with("program files") || t == "opt" || t == "usr" {
             walk(vol, &top.name, out, extracted, 0, false);
+        } else if t == "windows" {
+            // Ruches SOFTWARE et SYSTEM : désinstallation, pare-feu, dernière exécution.
+            let find = |vol: &mut dyn VolumeFs, dir: &str, name: &str| {
+                vol.list(dir).into_iter().find(|e| e.is_dir && e.name.eq_ignore_ascii_case(name)).map(|e| format!("{dir}/{}", e.name))
+            };
+            let Some(s32) = find(vol, &top.name, "system32") else { continue };
+            let Some(cfg) = find(vol, &s32, "config") else { continue };
+            for e in vol.list(&cfg) {
+                if !e.is_dir && ["software", "system"].contains(&e.name.to_lowercase().as_str()) {
+                    copy(vol, &format!("{cfg}/{}", e.name), e.modified, out, extracted);
+                }
+            }
         }
     }
 }
@@ -1599,13 +1855,17 @@ fn walk(vol: &mut dyn VolumeFs, rel: &str, out: &Path, extracted: &mut Vec<PathB
                 walk(vol, &child, out, extracted, depth + 1, inside || soft);
             }
         } else if wanted(&child) {
-            let Some(data) = vol.read(&child, crate::e01::MAX_FILE as u64) else { continue };
-            let dest = child.split('/').filter_map(crate::e01::safe_name).fold(out.to_path_buf(), |p, s| p.join(s));
-            if dest.parent().is_some_and(|d| std::fs::create_dir_all(d).is_ok()) && std::fs::write(&dest, data).is_ok() {
-                set_mtime(&dest, e.modified);
-                extracted.push(dest);
-            }
+            copy(vol, &child, e.modified, out, extracted);
         }
+    }
+}
+
+fn copy(vol: &mut dyn VolumeFs, rel: &str, modified: Option<i64>, out: &Path, extracted: &mut Vec<PathBuf>) {
+    let Some(data) = vol.read(rel, crate::e01::MAX_FILE as u64) else { return };
+    let dest = rel.split('/').filter_map(crate::e01::safe_name).fold(out.to_path_buf(), |p, s| p.join(s));
+    if dest.parent().is_some_and(|d| std::fs::create_dir_all(d).is_ok()) && std::fs::write(&dest, data).is_ok() {
+        set_mtime(&dest, modified);
+        extracted.push(dest);
     }
 }
 

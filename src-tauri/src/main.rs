@@ -264,11 +264,11 @@ fn load_into_with(
             None => label_for(&p),
         };
         // chaque fichier est isole : une panique sur l'un n'empeche pas les autres
-        let res = catch_unwind(AssertUnwindSafe(|| nf::load_artifact(&p, Some(evidence.clone()))));
+        let res = catch_unwind(AssertUnwindSafe(|| nf::load_artifacts(&p, Some(evidence.clone()))));
         match res {
             Ok(Ok(a)) => {
-                arts.push(a);
-                loaded += 1;
+                loaded += a.len();
+                arts.extend(a);
             }
             Ok(Err(e)) => errors.push(format!("{} : {}", fname, e)),
             Err(panic) => errors.push(format!("{} : panique — {}", fname, panic_msg(panic))),
@@ -1612,8 +1612,19 @@ fn autodetect_paths() -> Vec<String> {
 async fn autodetect(app: tauri::AppHandle) -> Result<LoadSummary, String> {
     in_background(app, |state, emit| {
         emit("Recherche des profils de navigateurs et de l'origine des téléchargements…", 0, 0);
-        let paths = run(autodetect_paths)?;
-        let sum = if paths.is_empty() {
+        let mut paths = run(autodetect_paths)?;
+        // Logiciels P2P : fichiers copiés (avec leur date) depuis Users et Program Files,
+        // puis registre de la machine (HKCU, HKLM\SOFTWARE, HKLM\SYSTEM) en lecture seule.
+        emit("Recherche des logiciels P2P (fichiers et registre)…", 0, 0);
+        let tmp = std::env::temp_dir().join(format!("navforensics_p2p_{}", std::process::id()));
+        let drive = std::env::var("SystemDrive").unwrap_or_else(|_| "C:".into()) + "\\";
+        let mut found = Vec::new();
+        nf::p2p::collect(&mut nf::deepscan::LocalDir(drive.into()), &tmp, &mut found);
+        paths.extend(found.iter().map(|p| p.to_string_lossy().into_owned()));
+        let reg = nf::p2p::live_registry();
+        let n_reg = reg.len();
+        lock(&state.arts).extend(reg);
+        let sum = if paths.is_empty() && n_reg == 0 {
             Ok(LoadSummary {
                 loaded: 0,
                 errors: vec![
@@ -1623,7 +1634,7 @@ async fn autodetect(app: tauri::AppHandle) -> Result<LoadSummary, String> {
                 ],
             })
         } else {
-            load_with_progress(&state.arts, paths, emit)
+            load_with_progress(&state.arts, paths, emit).map(|s| LoadSummary { loaded: s.loaded + n_reg, ..s })
         };
         register(&state.sources, "auto", vec![], sum)
     })

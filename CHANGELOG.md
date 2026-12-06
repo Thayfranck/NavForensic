@@ -4,6 +4,22 @@ Toutes les modifications notables de NavForensics sont consignées ici.
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) ;
 le versionnement suit [SemVer](https://semver.org/lang/fr/) à partir de 2.x.
 
+## [2.27.0]
+
+### Ajouté
+- **Registre Windows pour les logiciels P2P** : lecteur de ruches hors ligne (NTUSER.DAT, SOFTWARE,
+  SYSTEM extraites des images E01 / VHD / AD1 ou chargées depuis un dossier) et du registre de la
+  machine. Traces rangées sous chaque logiciel : désinstallation (version, date), exécutions
+  UserAssist, dernière exécution BAM, démarrage automatique, associations magnet / ed2k / .torrent,
+  pare-feu, .torrent ouverts (RecentDocs), valeurs des clés des éditeurs.
+- **« Ce poste »** cherche aussi les logiciels P2P : fichiers de Users et Program Files et registre
+  de la machine (HKCU, HKLM\SOFTWARE, HKLM\SYSTEM), en lecture seule.
+- Base SQLite : requête « Exécutions et traces P2P du registre Windows ».
+
+### Corrigé
+- Images NTFS : les gros dossiers dont l'index est rangé dans un enregistrement d'extension
+  (liste d'attributs : Windows, Program Files…) étaient vus vides ; ils sont désormais lus.
+
 ## [2.26.0]
 
 ### Ajouté

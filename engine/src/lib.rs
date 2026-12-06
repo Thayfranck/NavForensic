@@ -39,6 +39,7 @@ pub mod indexeddb;
 pub mod social;
 pub mod uploads;
 pub mod p2p;
+pub mod registry;
 pub mod case;
 pub mod views;
 
@@ -441,12 +442,29 @@ fn labels(kind: &str) -> (&'static str, String) {
     (browser, kindlbl.to_string())
 }
 
+/// Comme `load_artifact`, mais une ruche du registre donne un artefact par
+/// logiciel P2P (aucun si elle n'en mentionne pas).
+pub fn load_artifacts(path_str: &str, evidence: Option<String>) -> Result<Vec<Artifact>, String> {
+    let path = Path::new(path_str);
+    if detect(path) == Some("p2p_reg") {
+        let evidence = evidence.unwrap_or_else(|| path.file_name().and_then(|n| n.to_str()).unwrap_or("?").to_string());
+        return p2p::load_registry(path_str, evidence, sha256_file(path)?);
+    }
+    load_artifact(path_str, evidence).map(|a| vec![a])
+}
+
 pub fn load_artifact(path_str: &str, evidence: Option<String>) -> Result<Artifact, String> {
     let path = Path::new(path_str);
     let kind = detect(path)
         .ok_or_else(|| format!("Type de base non reconnu : {}", path.display()))?;
     if kind.starts_with("p2p_") {
         let evidence = evidence.unwrap_or_else(|| path.file_name().and_then(|n| n.to_str()).unwrap_or("?").to_string());
+        if kind == "p2p_reg" {
+            return p2p::load_registry(path_str, evidence, sha256_file(path)?)?
+                .into_iter()
+                .next()
+                .ok_or_else(|| "Aucune trace de logiciel P2P dans cette ruche.".to_string());
+        }
         return p2p::load(kind, path_str, evidence, sha256_file(path)?);
     }
     let (browser, kindlbl) = labels(kind);

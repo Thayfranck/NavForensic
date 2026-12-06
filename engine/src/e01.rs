@@ -278,18 +278,7 @@ fn keep_ntfs_name(dir: &str, name: &str) -> bool {
 
 /// Comme `list_dir`, avec la taille (attribut $FILE_NAME, indicative) ; `keep(dossier, nom)` filtre.
 fn list_dir_sized(fs: &NtfsFs<OffsetReaderAny>, path: &str, keep: fn(&str, &str) -> bool) -> Vec<(String, bool, u64, Option<i64>)> {
-    let rec = match fs.resolve_path(path) {
-        Ok(n) => n,
-        Err(_) => return vec![],
-    };
-    let data = match fs.read_record(rec) {
-        Ok(d) => d,
-        Err(_) => return vec![],
-    };
-    let entries = match fs.directory_entries(&data) {
-        Ok(e) => e,
-        Err(_) => return vec![],
-    };
+    let Some(entries) = ntfs_resolve(fs, path).and_then(|r| dir_entries(fs, r)) else { return vec![] };
     let mut map: std::collections::BTreeMap<String, (String, bool, u64, Option<i64>)> =
         std::collections::BTreeMap::new();
     for e in entries {
@@ -316,10 +305,42 @@ fn list_dir_sized(fs: &NtfsFs<OffsetReaderAny>, path: &str, keep: fn(&str, &str)
     map.into_values().collect()
 }
 
+/// Entrées d'un dossier NTFS, y compris quand son index est rangé dans un
+/// enregistrement d'extension ($ATTRIBUTE_LIST : gros dossiers comme Windows,
+/// Program Files), cas que `directory_entries` ne suit pas.
+fn dir_entries(fs: &NtfsFs<OffsetReaderAny>, rec: u64) -> Option<Vec<ntfs_core::IndexEntry>> {
+    let data = fs.read_record(rec).ok()?;
+    if let Ok(e) = fs.directory_entries(&data) {
+        return Some(e);
+    }
+    let h = ntfs_core::MftRecordHeader::parse(&data).ok()?;
+    let attrs = ntfs_core::parse_attributes(&data, h.first_attribute_offset as usize).ok()?;
+    // shortcut: liste d'attributs résidente, $INDEX_ROOT et $INDEX_ALLOCATION dans le même
+    // enregistrement d'extension (cas observé) ; sinon dossier illisible ou partiel.
+    let list = attrs.iter().find(|a| a.type_code == 0x20)?.resident_content(&data)?;
+    let ext = ntfs_core::parse_attribute_list(list).ok()?.into_iter().find(|e| e.type_code == 0x90)?;
+    fs.directory_entries(&fs.read_record(ext.base_reference.record_number).ok()?).ok()
+}
+
+/// Numéro d'enregistrement MFT d'un chemin (casse ignorée), via `dir_entries`.
+fn ntfs_resolve(fs: &NtfsFs<OffsetReaderAny>, path: &str) -> Option<u64> {
+    let mut cur = 5u64; // dossier racine
+    for c in path.split(['/', '\\']).filter(|c| !c.is_empty()) {
+        cur = dir_entries(fs, cur)?.iter().find_map(|e| {
+            e.file_name.as_ref().filter(|f| f.name.eq_ignore_ascii_case(c)).map(|_| e.file_reference.record_number)
+        })?;
+    }
+    Some(cur)
+}
+
+fn ntfs_read(fs: &NtfsFs<OffsetReaderAny>, path: &str, stream: Option<&str>, cap: usize) -> Option<Vec<u8>> {
+    fs.read_data_by_record(ntfs_resolve(fs, path)?, stream, cap as u64).ok()
+}
+
 /// Copie un fichier NTFS vers `dest` s'il existe. Renvoie true si copié.
 fn grab(fs: &NtfsFs<OffsetReaderAny>, path: &str, dest: &Path) -> bool {
-    let data = match fs.read_file_capped(path, MAX_FILE) {
-        Ok(d) if !d.is_empty() => d,
+    let data = match ntfs_read(fs, path, None, MAX_FILE) {
+        Some(d) if !d.is_empty() => d,
         _ => return false,
     };
     if let Some(parent) = dest.parent() {
@@ -458,7 +479,7 @@ fn zone_ntfs(fs: &NtfsFs<OffsetReaderAny>, out: &Path, extracted: &mut Vec<PathB
             if seen > 500_000 {
                 break;
             }
-            if let Ok(ads) = fs.read_named_stream(&rel, "Zone.Identifier") {
+            if let Some(ads) = ntfs_read(fs, &rel, Some("Zone.Identifier"), usize::MAX) {
                 found.push((rel, size, String::from_utf8_lossy(&ads).into_owned()));
             }
         }
@@ -865,7 +886,7 @@ impl VolumeFs for NtfsVol {
     }
     fn read(&mut self, rel: &str, cap: u64) -> Option<Vec<u8>> {
         // La taille de l'index peut être périmée : on lit au plus cap+1 octets.
-        let d = self.0.read_file_capped(rel, cap.saturating_add(1) as usize).ok()?;
+        let d = ntfs_read(&self.0, rel, None, cap.saturating_add(1) as usize)?;
         (d.len() as u64 <= cap).then_some(d)
     }
 }
@@ -928,7 +949,7 @@ impl VolumeFs for FatVol {
 }
 
 /// Tous les volumes lisibles d'une image : (« NTFS 1/2 », système de fichiers).
-pub(crate) fn volumes(image_path: &str) -> R<Vec<(String, Box<dyn VolumeFs>)>> {
+pub fn volumes(image_path: &str) -> R<Vec<(String, Box<dyn VolumeFs>)>> {
     if crate::ad1::is_ad1(Path::new(image_path)) {
         return Ok(vec![("AD1".into(), Box::new(crate::ad1::Ad1Vol::open(Path::new(image_path))?))]);
     }
@@ -1064,8 +1085,8 @@ pub fn load_e01(image_path: &str) -> R<Vec<Artifact>> {
             .strip_prefix(&tmp)
             .ok()
             .map(|p| format!("E01: {}", p.display()));
-        if let Ok(a) = crate::load_artifact(&f.to_string_lossy(), evidence) {
-            arts.push(a);
+        if let Ok(a) = crate::load_artifacts(&f.to_string_lossy(), evidence) {
+            arts.extend(a);
         }
     }
     Ok(arts)

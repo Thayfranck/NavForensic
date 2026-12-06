@@ -1,4 +1,4 @@
-# NavForensics 2.26.0 (Tauri + React)
+# NavForensics 2.27.0 (Tauri + React)
 
 NavForensics est une application de bureau forensique écrite en Rust (Tauri 2) + React/TypeScript. Elle lit **en lecture seule** les bases de données des navigateurs extraites via X-Ways ou d'une image E01 (Chromium, Firefox, Safari, Internet Explorer / Edge Legacy, sur bureau comme sur mobile) ainsi que les artefacts des **logiciels P2P** (eMule, Shareaza, clients BitTorrent…), en tire des vues d'analyse (chronologie interactive, domaines, identité, géolocalisations, téléchargements, VPN, crypto-actifs, mots de passe Firefox, etc.), **récupère les enregistrements supprimés** par carving SQLite, et génère un rapport horodaté — **HTML ou PDF** — avec empreinte **SHA-256** pour chaque export.
 
@@ -19,6 +19,7 @@ navforensics-tauri/
 │   │   ├── vhd.rs           disques virtuels VHD / VHDX (fixes, dynamiques, différenciation)
 │   │   ├── ad1.rs           images logiques AD1 (FTK Imager), crate `ad1-core`
 │   │   ├── p2p.rs           logiciels P2P : eMule/aMule (.met), Shareaza (CArchive), BitTorrent (bencode)
+│   │   ├── registry.rs      registre Windows : ruches hors ligne (regf) et registre de la machine
 │   │   ├── carve.rs         carving SQLite : récupération des enregistrements supprimés
 │   │   ├── crypto.rs        crypto-actifs (adresses, plateformes, phrases mnémoniques)
 │   │   ├── firefox_login.rs déchiffrement des identifiants Firefox (NSS : key4.db, logins.json)
@@ -155,7 +156,9 @@ Bloc **« P2P »** dans la colonne de gauche, sous les navigateurs, affiché dè
 - **Shareaza** (conversion en Rust de ShareazaParser, F. M. Pfeifer) : `Library1/2.dat` (bibliothèque partagée avec SHA1 / Tiger / MD5 / ED2K / BTH, fichiers récents, fichiers fantômes retirés, dernier torrent partagé), `Searches.dat` (recherches, résultats par pair : adresse, logiciel, pseudo), `Profile.xml` (pseudo, GUID), `Incomplete/*.sd`, collections.
 - **BitTorrent** : `*.torrent` (contenu, info-hash calculé, trackers, lien magnet), `*.fastresume` (qBittorrent / libtorrent), `*.resume` (Transmission), `resume.dat`, `settings.dat`, `dht.dat` (µTorrent / BitTorrent : pairs, nœuds DHT, IP externe), `qBittorrent.ini`, `qbittorrent.log` ; FrostWire / LimeWire (`*.props`).
 - **Synthèse P2P** : une vue regroupant tout (logiciel, version, installation, artefact, élément, date), exportable en CSV / XLSX et proposée dans les rapports HTML / PDF / XLSX ; la base SQLite contient tous les artefacts et 10 requêtes P2P dans sa bibliothèque.
-- Limites : registre Windows non lu (recherches Shareaza du registre, démarrage automatique) ; fichiers chiffrés d'Ares non pris en charge ; dates du journal qBittorrent en heure locale du poste ; « Ce poste » (auto-détection) ne cherche pas les logiciels P2P.
+- **Registre Windows** : ruches `NTUSER.DAT`, `SOFTWARE` et `SYSTEM` extraites de l'image (ou registre de la machine avec « Ce poste », en lecture seule) — clés de désinstallation (`DisplayVersion`, date = dernière écriture de la clé, `InstallLocation`), exécutions UserAssist (nombre, dernière exécution, temps au premier plan), dernière exécution BAM, démarrage automatique (`Run`), associations `magnet` / `ed2k` / `.torrent`, règles du pare-feu, `.torrent` ouverts (`RecentDocs`) et toutes les valeurs des clés des éditeurs (`Software\Shareaza`, `BitTorrent`…). Lecteur de ruches sans dépendance (`registry.rs`).
+- **Ce poste** : l'auto-détection cherche aussi les fichiers P2P (Users, Program Files) et lit le registre de la machine.
+- Limites : journaux de transactions des ruches non rejoués ; `UsrClass.dat` non lu sur une image ; fichiers chiffrés d'Ares non pris en charge ; dates du journal qBittorrent en heure locale du poste.
 
 ### Chemins de profils (aide intégrée)
 
