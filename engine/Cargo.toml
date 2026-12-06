@@ -1,6 +1,6 @@
 [package]
 name = "navforensics-engine"
-version = "2.23.0"
+version = "2.24.0"
 edition = "2021"
 description = "Coeur d'analyse forensique des bases de navigateurs (NavForensics)"
 
@@ -18,6 +18,7 @@ lz4_flex = "0.11"
 flate2 = "1"
 ese-core = "0.2"
 ewf = "0.4"
+ad1-core = "0.2"
 ntfs-core = "0.10"
 ext4-view = "1.0"
 printpdf = "0.7"
@@ -33,3 +34,6 @@ pbkdf2 = { version = "0.12", default-features = false, features = ["hmac"] }
 hmac = "0.12"
 sha1 = "0.10"
 base64 = "0.22"
+
+[dev-dependencies]
+ad1-core = { version = "0.2", features = ["testfix"] }

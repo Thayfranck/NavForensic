@@ -3,6 +3,19 @@
 version = 4
 
 [[package]]
+name = "ad1-core"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d440cc202b44b4ed8b6ce10254725a31563807526c15c052be2d919ed318a9b3"
+dependencies = [
+ "flate2",
+ "md-5",
+ "safe-read 0.2.3",
+ "sha1",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "adler2"
 version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2585,7 +2598,7 @@ checksum = "743fb55ba31b18fb1ecef6bdc9aa2743314978ac084044301a7eee33fb99a20d"
 
 [[package]]
 name = "navforensics"
-version = "2.23.0"
+version = "2.24.0"
 dependencies = [
  "navforensics-engine",
  "serde",
@@ -2598,8 +2611,9 @@ dependencies = [
 
 [[package]]
 name = "navforensics-engine"
-version = "2.23.0"
+version = "2.24.0"
 dependencies = [
+ "ad1-core",
  "aes",
  "base64 0.22.1",
  "cbc",

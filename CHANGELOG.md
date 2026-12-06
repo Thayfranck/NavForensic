@@ -4,6 +4,21 @@ Toutes les modifications notables de NavForensics sont consignées ici.
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) ;
 le versionnement suit [SemVer](https://semver.org/lang/fr/) à partir de 2.x.
 
+## [2.24.0]
+
+### Ajouté
+- **Images logiques AD1** (FTK Imager « Custom Content Image ») lues comme une image E01
+  (menu « Image(s) E01… », sources de scellé, analyse approfondie) ; segments `.ad2`, `.ad3`…
+  repris dans le même dossier, segments manquants signalés. Détection par signature.
+- Les fichiers de navigateur (bases reconnues par leur nom ou leur en-tête, sidecars `-wal` /
+  `-shm`, dossiers LevelDB / IndexedDB) sont copiés avec leur arborescence d'origine, puis triés
+  comme une source « Dossier » : le navigateur est reconnu d'après le chemin (Chrome, Edge…).
+- Lecture par la crate `ad1-core` ; validé sur une image AD1 réelle (11 913 éléments,
+  109 bases reconnues).
+
+### Limites
+- AD1 chiffré (ADCRYPT) : refusé avec un message, à déchiffrer d'abord avec FTK Imager.
+
 ## [2.23.0]
 
 ### Ajouté

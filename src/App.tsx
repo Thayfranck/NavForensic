@@ -804,7 +804,7 @@ const HELP_GUIDE: { t: string; items: string[] }[] = [
       "Auto-détection : profils des navigateurs installés sur ce poste (fermez-les d'abord).",
       "Dossier : scan récursif d'un dossier de profils extraits (X-Ways, Cellebrite…).",
       "Fichiers : une ou plusieurs bases précises.",
-      "Image(s) E01, brutes ou VHD / VHDX : une ou plusieurs images à la fois (disques de différenciation et instantanés .avhdx : laisser les disques parents dans le même dossier) ; lecture des volumes NTFS (Windows), ext4 (Android) et FAT/exFAT (clés USB, cartes SD). APFS (iOS, macOS) et F2FS (Android récent) ne sont pas lus. Une fenêtre indique la progression.",
+      "Image(s) E01, brutes, VHD / VHDX ou AD1 (FTK Imager, image logique : segments .ad2… dans le même dossier ; AD1 chiffré non lu) : une ou plusieurs images à la fois (disques de différenciation et instantanés .avhdx : laisser les disques parents dans le même dossier) ; lecture des volumes NTFS (Windows), ext4 (Android) et FAT/exFAT (clés USB, cartes SD). APFS (iOS, macOS) et F2FS (Android récent) ne sont pas lus. Une fenêtre indique la progression.",
       "Ajouter une source (scellé) : nom du scellé, type (images, dossiers, fichiers, cache), plusieurs éléments. Option « Analyse approfondie » : parcourt tout le volume (hors Windows / Program Files) pour retrouver un Tor Browser déplacé ou renommé et les liens .onion (en clair, obfusqués, inversés, base64) dans les documents (docx, xlsx, odt, pdf, txt…). Résultats dans le navigateur « Analyse approfondie ».",
       "Cas (.nfcase) : Fichier › Enregistrer le cas conserve les sources, les informations du dossier, les marquages et les empreintes SHA-256 ; Ouvrir un cas recharge tout et signale les sources introuvables ou dont l'empreinte a changé.",
     ],
@@ -1481,9 +1481,9 @@ export function App() {
     try {
       const picked = await open({
         multiple: true,
-        title: "Image forensique (E01 / brute / VHD)",
+        title: "Image forensique (E01 / brute / VHD / AD1)",
         filters: [
-          { name: "Images E01 / brutes / VHD", extensions: ["E01", "Ex01", "L01", "001", "raw", "dd", "img", "vhd", "vhdx", "avhd", "avhdx"] },
+          { name: "Images E01 / brutes / VHD / AD1", extensions: ["E01", "Ex01", "L01", "001", "raw", "dd", "img", "vhd", "vhdx", "avhd", "avhdx", "ad1"] },
           { name: "Tous les fichiers", extensions: ["*"] },
         ],
       });
@@ -1542,7 +1542,7 @@ export function App() {
             filters:
               spec.kind === "e01"
                 ? [
-                    { name: "Images E01 / brutes / VHD", extensions: ["E01", "Ex01", "L01", "001", "raw", "dd", "img", "vhd", "vhdx", "avhd", "avhdx"] },
+                    { name: "Images E01 / brutes / VHD / AD1", extensions: ["E01", "Ex01", "L01", "001", "raw", "dd", "img", "vhd", "vhdx", "avhd", "avhdx", "ad1"] },
                     { name: "Tous les fichiers", extensions: ["*"] },
                   ]
                 : undefined,

@@ -5,7 +5,8 @@
 //! copie des fichiers de profil des navigateurs vers un répertoire temporaire,
 //! qui sont ensuite chargés comme des sources ordinaires. Prend aussi en charge
 //! une image brute (`.dd`, `.001`, `.raw`) ou un disque virtuel VHD / VHDX
-//! (`vhd.rs`, chaîne de différenciation comprise). APFS et F2FS sont détectés mais
+//! (`vhd.rs`, chaîne de différenciation comprise). Les images logiques AD1 passent
+//! par `ad1.rs`. APFS et F2FS sont détectés mais
 //! non lus.
 //!
 //! Note : le lecteur EWF et le lecteur NTFS sont des bibliothèques dédiées ;
@@ -25,7 +26,7 @@ use std::path::{Path, PathBuf};
 const SECTOR: u64 = 512;
 const FILE_ATTR_DIR: u32 = 0x1000_0000;
 /// Plafond par fichier extrait.
-const MAX_FILE: usize = 2 * 1024 * 1024 * 1024;
+pub(crate) const MAX_FILE: usize = 2 * 1024 * 1024 * 1024;
 
 type R<T> = Result<T, String>;
 
@@ -923,6 +924,9 @@ impl VolumeFs for FatVol {
 
 /// Tous les volumes lisibles d'une image : (« NTFS 1/2 », système de fichiers).
 pub(crate) fn volumes(image_path: &str) -> R<Vec<(String, Box<dyn VolumeFs>)>> {
+    if crate::ad1::is_ad1(Path::new(image_path)) {
+        return Ok(vec![("AD1".into(), Box::new(crate::ad1::Ad1Vol::open(Path::new(image_path))?))]);
+    }
     let img = Image::open(Path::new(image_path))?;
     let mut out: Vec<(String, Box<dyn VolumeFs>)> = Vec::new();
     let wide = |len: u64| if len == 0 { u64::MAX / 2 } else { len };
@@ -963,6 +967,10 @@ pub fn extract_browser_files(image_path: &str, out_dir: &Path) -> R<Vec<PathBuf>
 
 /// Comme `extract_browser_files`, en signalant l'avancement par `progress`.
 pub fn extract_browser_files_with(image_path: &str, out_dir: &Path, progress: &dyn Fn(&str)) -> R<Vec<PathBuf>> {
+    // Image logique (fichiers, pas de partitions) : chemin à part.
+    if crate::ad1::is_ad1(Path::new(image_path)) {
+        return crate::ad1::extract(image_path, out_dir, progress);
+    }
     progress("Ouverture de l'image…");
     let img = Image::open(Path::new(image_path))?;
     progress("Recherche des partitions…");

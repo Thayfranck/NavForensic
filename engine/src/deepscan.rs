@@ -53,7 +53,7 @@ const EXCLUDED_ROOTS: &[&str] = &[
     "windows", "program files", "program files (x86)", "system volume information", "proc", "sys", "system",
 ];
 const EXCLUDED_FILES: &[&str] = &["pagefile.sys", "hiberfil.sys", "swapfile.sys"];
-const EXCLUDED_EXT: &[&str] = &[
+pub(crate) const EXCLUDED_EXT: &[&str] = &[
     "exe", "dll", "sys", "mui", "cat", "msi", "cab", "jpg", "jpeg", "png", "gif", "bmp", "ico", "webp", "heic",
     "tif", "tiff", "mp3", "mp4", "m4a", "avi", "mkv", "mov", "wmv", "wav", "flac", "ogg", "iso", "vmdk", "vhd",
     "vhdx", "pf", "etl", "evtx",
