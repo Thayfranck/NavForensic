@@ -9,6 +9,8 @@ export interface NavNode {
   on?: boolean;
   flag?: boolean;
   disabled?: boolean;
+  /** Toujours affichée, même à zéro (entrée qui déclenche un traitement, ex. déchiffrement). */
+  keep?: boolean;
   onClick?: () => void;
   /** Sous-entrées : dépliées si `key` n'est pas dans `collapsed`. */
   children?: NavNode[];
@@ -43,7 +45,7 @@ export function NavTree({
   const prune = (n: NavNode, parentHit: boolean): NavNode | null => {
     const hit = parentHit || !q || fold(n.label).includes(q);
     const kids = (n.children ?? []).map((c) => prune(c, hit)).filter((c): c is NavNode => c !== null);
-    const empty = n.count === 0 && !n.disabled;
+    const empty = n.count === 0 && !n.disabled && !n.keep;
     if (empty && !showEmpty && kids.length === 0) return null;
     if (!hit && kids.length === 0) return null;
     return { ...n, children: n.children ? kids : undefined };

@@ -4,6 +4,14 @@ Toutes les modifications notables de NavForensics sont consignées ici.
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) ;
 le versionnement suit [SemVer](https://semver.org/lang/fr/) à partir de 2.x.
 
+## [2.25.1]
+
+### Corrigé
+- Résultats › Géolocalisations (carte des points) avait disparu de la colonne Résultats en 2.25.0 :
+  rétabli dans le groupe « Activité ».
+- Mots de passe › Firefox était masqué tant que le déchiffrement n'avait pas été lancé
+  (compteur à 0), ce qui cachait tout le bloc Mots de passe : l'entrée reste désormais visible.
+
 ## [2.25.0]
 
 ### Ajouté

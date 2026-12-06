@@ -1389,6 +1389,8 @@ export function App() {
     count: (resCounts.fxpasswords ?? 0) + chrKeys.reduce((a, k) => a + (resCounts[k] ?? 0), 0),
     children: [
       go("pw:fx", "🦊 Firefox", { kind: "fxpasswords" }, resCounts.fxpasswords ?? 0, "Déchiffre les mots de passe enregistrés dans Firefox (key4.db + logins.json)", {
+        // Compteur à 0 tant que le déchiffrement n'a pas été lancé : l'entrée doit rester visible.
+        keep: true,
         onClick: () => {
           setFxPromptVal(fxPwd);
           setShowFxPrompt(true);
@@ -1436,6 +1438,7 @@ export function App() {
           merged("permissions", "🔐 Autorisations par site", "Caméra, micro, notifications, géolocalisation… accordées ou refusées (permissions.sqlite)"),
           merged("hsts", "🛡️ Sites HTTPS mémorisés", "Sites HSTS mémorisés avec dernier accès (SiteSecurityServiceState) : survit à l'effacement"),
         ]),
+        go("geolocation", "📍 Géolocalisations", { kind: "geolocation" }, resCounts.geolocation ?? 0, "Adresses saisies, recherches cartographiques et coordonnées GPS, sur carte"),
         go("medias", "🎞️ Médias consultés", { kind: "medias" }, resCounts.medias ?? 0, "Images et vidéos dont l'URL figure dans l'historique des navigateurs"),
         merged("cacheidx", "🗃️ Cache (index)", "Éléments du cache HTTP lus par l'index : URL, date, statut, type, serveur, fichier de contenu"),
         ...(media.length ? [go("media", "🖼 Galerie média", { kind: "media" }, media.length)] : []),
