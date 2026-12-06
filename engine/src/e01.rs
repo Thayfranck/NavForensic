@@ -245,7 +245,7 @@ fn is_f2fs(img: &Image, base: u64) -> bool {
 /// Nom lu dans l'image (donnée non fiable) → composant de chemin de sortie sûr :
 /// séparateurs et caractères interdits sous Windows remplacés, `.`/`..` refusés
 /// (sinon un nom forgé comme `..\\..\\x` écrirait hors du dossier d'extraction).
-fn safe_name(name: &str) -> Option<String> {
+pub(crate) fn safe_name(name: &str) -> Option<String> {
     let s: String = name
         .chars()
         .map(|c| if c.is_control() || r#"/\:*?"<>|"#.contains(c) { '_' } else { c })
@@ -256,6 +256,11 @@ fn safe_name(name: &str) -> Option<String> {
 
 /// Enfants d'un répertoire : (nom, est_répertoire). Noms Win32 dédoublonnés.
 fn list_dir(fs: &NtfsFs<OffsetReaderAny>, path: &str) -> Vec<(String, bool)> {
+    list_dir_sized(fs, path).into_iter().map(|(n, d, _)| (n, d)).collect()
+}
+
+/// Comme `list_dir`, avec la taille (attribut $FILE_NAME, indicative).
+fn list_dir_sized(fs: &NtfsFs<OffsetReaderAny>, path: &str) -> Vec<(String, bool, u64)> {
     let rec = match fs.resolve_path(path) {
         Ok(n) => n,
         Err(_) => return vec![],
@@ -268,7 +273,7 @@ fn list_dir(fs: &NtfsFs<OffsetReaderAny>, path: &str) -> Vec<(String, bool)> {
         Ok(e) => e,
         Err(_) => return vec![],
     };
-    let mut map: std::collections::BTreeMap<String, (String, bool)> =
+    let mut map: std::collections::BTreeMap<String, (String, bool, u64)> =
         std::collections::BTreeMap::new();
     for e in entries {
         if let Some(fnm) = e.file_name {
@@ -279,13 +284,14 @@ fn list_dir(fs: &NtfsFs<OffsetReaderAny>, path: &str) -> Vec<(String, bool)> {
             let is_dir = fnm.flags & FILE_ATTR_DIR != 0;
             let key = name.to_ascii_lowercase();
             // Garde le nom le plus long (Win32 plutôt que 8.3).
+            let size = fnm.real_size;
             map.entry(key)
                 .and_modify(|v| {
                     if name.len() > v.0.len() {
-                        *v = (name.clone(), is_dir);
+                        *v = (name.clone(), is_dir, size.max(v.2));
                     }
                 })
-                .or_insert((name.clone(), is_dir));
+                .or_insert((name.clone(), is_dir, size));
         }
     }
     map.into_values().collect()
@@ -308,7 +314,7 @@ const CHROMIUM_FILES: &[&str] = &[
     "History", "Cookies", "Web Data", "Login Data", "Bookmarks", "Favicons", "Top Sites",
     "Shortcuts", "Preferences", "Secure Preferences",
 ];
-const FIREFOX_FILES: &[&str] = &[
+pub(crate) const FIREFOX_FILES: &[&str] = &[
     "places.sqlite",
     "cookies.sqlite",
     "formhistory.sqlite",
@@ -742,6 +748,108 @@ fn extract_android(ext: &Ext4, out: &Path, extracted: &mut Vec<PathBuf>) {
             break;
         }
     }
+}
+
+// --- Parcours complet des volumes (analyse approfondie) -----------------------
+
+use crate::deepscan::{FsEntry, VolumeFs};
+
+struct NtfsVol(NtfsFs<OffsetReaderAny>);
+
+impl VolumeFs for NtfsVol {
+    fn list(&mut self, rel: &str) -> Vec<FsEntry> {
+        list_dir_sized(&self.0, rel).into_iter().map(|(name, is_dir, size)| FsEntry { name, is_dir, size }).collect()
+    }
+    fn read(&mut self, rel: &str, cap: u64) -> Option<Vec<u8>> {
+        // La taille de l'index peut être périmée : on lit au plus cap+1 octets.
+        let d = self.0.read_file_capped(rel, cap.saturating_add(1) as usize).ok()?;
+        (d.len() as u64 <= cap).then_some(d)
+    }
+}
+
+struct Ext4Vol(Ext4);
+
+impl VolumeFs for Ext4Vol {
+    fn list(&mut self, rel: &str) -> Vec<FsEntry> {
+        let Ok(rd) = self.0.read_dir(format!("/{rel}").as_str()) else { return vec![] };
+        rd.flatten()
+            .filter_map(|e| {
+                let name = e.file_name().as_str().ok()?.to_string();
+                let is_dir = e.file_type().ok()?.is_dir();
+                let size = if is_dir { 0 } else { e.metadata().map(|m| m.len()).unwrap_or(0) };
+                Some(FsEntry { name, is_dir, size })
+            })
+            .collect()
+    }
+    fn read(&mut self, rel: &str, cap: u64) -> Option<Vec<u8>> {
+        let p = format!("/{rel}");
+        if self.0.metadata(p.as_str()).ok()?.len() > cap {
+            return None;
+        }
+        self.0.read(p.as_str()).ok()
+    }
+}
+
+struct FatVol {
+    fs: FatFs<OffsetReaderAny>,
+    known: std::collections::HashMap<String, FatEntry>,
+}
+
+impl VolumeFs for FatVol {
+    fn list(&mut self, rel: &str) -> Vec<FsEntry> {
+        let entries = if rel.is_empty() {
+            self.fs.root().unwrap_or_default()
+        } else {
+            match self.known.get(rel).cloned() {
+                Some(d) => self.fs.list(&d).unwrap_or_default(),
+                None => return vec![],
+            }
+        };
+        let mut out = Vec::new();
+        for e in entries {
+            let child = if rel.is_empty() { e.name.clone() } else { format!("{rel}/{}", e.name) };
+            out.push(FsEntry { name: e.name.clone(), is_dir: e.is_dir, size: e.size });
+            self.known.insert(child, e);
+        }
+        out
+    }
+    fn read(&mut self, rel: &str, cap: u64) -> Option<Vec<u8>> {
+        let e = self.known.get(rel)?.clone();
+        if e.size > cap {
+            return None;
+        }
+        self.fs.read(&e, cap).ok()
+    }
+}
+
+/// Tous les volumes lisibles d'une image : (« NTFS 1/2 », système de fichiers).
+pub(crate) fn volumes(image_path: &str) -> R<Vec<(String, Box<dyn VolumeFs>)>> {
+    let img = Image::open(Path::new(image_path))?;
+    let mut out: Vec<(String, Box<dyn VolumeFs>)> = Vec::new();
+    let wide = |len: u64| if len == 0 { u64::MAX / 2 } else { len };
+    let ntfs = partitions_where(&img, is_ntfs);
+    for (i, (base, len)) in ntfs.iter().copied().enumerate() {
+        if let Ok(fs) = open_ntfs(&img, base, wide(len)) {
+            out.push((format!("NTFS {}/{}", i + 1, ntfs.len()), Box::new(NtfsVol(fs))));
+        }
+    }
+    let ext = partitions_where(&img, is_ext4);
+    for (i, (base, len)) in ext.iter().copied().enumerate() {
+        if let Ok(fs) = open_ext4(&img, base, wide(len)) {
+            out.push((format!("ext4 {}/{}", i + 1, ext.len()), Box::new(Ext4Vol(fs))));
+        }
+    }
+    let fat = partitions_where(&img, is_fat);
+    for (i, (base, len)) in fat.iter().copied().enumerate() {
+        let Ok(reader) = open_window(&img, base, wide(len)) else { continue };
+        if let Ok(fs) = FatFs::open(reader) {
+            out.push((format!("FAT {}/{}", i + 1, fat.len()), Box::new(FatVol { fs, known: Default::default() })));
+        }
+    }
+    if out.is_empty() {
+        return Err("Aucun volume NTFS, ext4, FAT ou exFAT lisible dans l'image.".into());
+    }
+    Ok(out)
 }
 
 /// Extrait les fichiers de profil de navigateur d'une image E01 (ou brute)

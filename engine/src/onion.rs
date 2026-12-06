@@ -127,18 +127,20 @@ fn scan(text: &str, first_form: Option<&'static str>, out: &mut Vec<OnionHit>, s
             out.push(OnionHit { address: addr, form, v3_valid: v3, context: ctx });
         }
     };
-    for c in strict_re().captures_iter(text) {
-        let m = c.get(1).unwrap();
-        push(format!("{}.onion", m.as_str().to_ascii_lowercase()), first_form.unwrap_or("En clair"), context(text, m.start(), m.end()), out);
+    // Les formes avec suffixe n'existent que si le mot « onion » apparaît : on
+    // évite ainsi les passes coûteuses sur la grande majorité des fichiers.
+    // Seules les fenêtres précédant chaque « onion » sont normalisées (gros fichiers).
+    for (a, b) in onion_windows(text) {
+        let w = &text[a..b];
+        strict(w, first_form.unwrap_or("En clair"), &mut push, out);
+        strict(&normalize(w), first_form.unwrap_or("Obfusque"), &mut push, out);
     }
-    let norm = normalize(text);
-    for c in strict_re().captures_iter(&norm) {
-        let m = c.get(1).unwrap();
-        push(format!("{}.onion", m.as_str().to_ascii_lowercase()), first_form.unwrap_or("Obfusque"), context(&norm, m.start(), m.end()), out);
-    }
-    static CHUNK: OnceLock<Regex> = OnceLock::new();
-    for m in re(&CHUNK, r"(?i)(?:[a-z2-7][\s\-_.]{0,2}){56,}").find_iter(&norm) {
-        let raw = m.as_str();
+    let norm = if text.len() <= 1 << 16 { normalize(text) } else { text.to_string() };
+    // Recherche en octets ASCII : nettement plus rapide que l'Unicode sur de gros textes.
+    static CHUNK: OnceLock<regex::bytes::Regex> = OnceLock::new();
+    let chunk = CHUNK.get_or_init(|| regex::bytes::Regex::new(r"(?i-u)(?:[a-z2-7][\t\n\x0B\x0C\r \-_.]{0,2}){56,}").unwrap());
+    for m in chunk.find_iter(norm.as_bytes()) {
+        let raw = std::str::from_utf8(m.as_bytes()).unwrap_or("");
         // (lettre, position dans la correspondance) : une fenêtre est « séparée »
         // si ses 56 lettres ne sont pas contiguës.
         let pos: Vec<(u8, usize)> = raw.bytes().enumerate().filter(|(_, b)| b.is_ascii_alphanumeric()).map(|(i, b)| (b.to_ascii_lowercase(), i)).collect();
@@ -159,17 +161,58 @@ fn scan(text: &str, first_form: Option<&'static str>, out: &mut Vec<OnionHit>, s
     }
 }
 
+/// Plages [début, fin) couvrant les 400 octets avant chaque « onion » et le mot lui-même, fusionnées.
+fn onion_windows(text: &str) -> Vec<(usize, usize)> {
+    static O: OnceLock<Regex> = OnceLock::new();
+    let mut v: Vec<(usize, usize)> = Vec::new();
+    for m in re(&O, r"(?i)onion").find_iter(text) {
+        let mut a = m.start().saturating_sub(400);
+        while !text.is_char_boundary(a) {
+            a -= 1;
+        }
+        let mut b = (m.end() + 8).min(text.len());
+        while !text.is_char_boundary(b) {
+            b += 1;
+        }
+        match v.last_mut() {
+            Some(l) if a <= l.1 => l.1 = b,
+            _ => v.push((a, b)),
+        }
+    }
+    v
+}
+
+fn has_onion(text: &str) -> bool {
+    static O: OnceLock<Regex> = OnceLock::new();
+    re(&O, r"(?i)onion").is_match(text)
+}
+
+/// Adresses avec suffixe : recherche rapide sans capture, puis capture sur la seule correspondance.
+fn strict(text: &str, form: &'static str, push: &mut dyn FnMut(String, &'static str, String, &mut Vec<OnionHit>), out: &mut Vec<OnionHit>) {
+    for m in strict_re().find_iter(text) {
+        let Some(c) = strict_re().captures(m.as_str()) else { continue };
+        let g = c.get(1).unwrap();
+        push(format!("{}.onion", g.as_str().to_ascii_lowercase()), form, context(text, m.start() + g.start(), m.start() + g.end()), out);
+    }
+}
+
 /// Toutes les adresses .onion du texte, une ligne par adresse (première forme trouvée).
 pub fn find_onions(text: &str) -> Vec<OnionHit> {
     let mut out = Vec::new();
     let mut seen = HashSet::new();
     scan(text, None, &mut out, &mut seen);
-    let rev: String = text.chars().rev().collect();
-    scan(&rev, Some("Inverse"), &mut out, &mut seen);
+    // Texte retourné : seulement si « noino » (onion à l'envers) apparaît.
+    static NOINO: OnceLock<Regex> = OnceLock::new();
+    if re(&NOINO, r"(?i)noino").is_match(text) {
+        let rev: String = text.chars().rev().collect();
+        scan(&rev, Some("Inverse"), &mut out, &mut seen);
+    }
     static B64: OnceLock<Regex> = OnceLock::new();
     for m in re(&B64, r"[A-Za-z0-9+/]{60,}={0,2}").find_iter(text) {
         if let Ok(dec) = String::from_utf8(crate::views::b64_decode(m.as_str())) {
-            scan(&dec, Some("Base64"), &mut out, &mut seen);
+            if has_onion(&dec) {
+                scan(&dec, Some("Base64"), &mut out, &mut seen);
+            }
         }
     }
     out

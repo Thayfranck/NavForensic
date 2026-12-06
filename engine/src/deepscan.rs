@@ -1,0 +1,324 @@
+//! Analyse approfondie d'un volume entier : dossiers Tor dissimulés (signatures
+//! de chemin et de contenu) et liens .onion dans tous les documents.
+//! Un seul parcours, plafonné, sur NTFS, ext4, FAT ou un dossier local.
+
+use crate::model::{Artifact, Category, Cell, Row};
+use crate::onion::{find_onions, OnionHit};
+use regex::Regex;
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+
+pub const DEEP_MAX_BYTES: u64 = 32 * 1024 * 1024;
+const MAX_DEPTH: usize = 64;
+/// Fichier de profil copié lors de l'extraction (places.sqlite peut être gros).
+const EXTRACT_MAX: u64 = 512 * 1024 * 1024;
+
+pub struct FsEntry {
+    pub name: String,
+    pub is_dir: bool,
+    pub size: u64,
+}
+
+/// Système de fichiers parcouru. `rel` : "" = racine, séparateur "/".
+pub trait VolumeFs {
+    fn list(&mut self, rel: &str) -> Vec<FsEntry>;
+    /// None si absent ou plus grand que `cap` (rien n'est lu dans ce cas).
+    fn read(&mut self, rel: &str, cap: u64) -> Option<Vec<u8>>;
+}
+
+/// Dossier local (sources « dossier » et tests).
+pub struct LocalDir(pub PathBuf);
+
+impl VolumeFs for LocalDir {
+    fn list(&mut self, rel: &str) -> Vec<FsEntry> {
+        let Ok(rd) = std::fs::read_dir(self.0.join(rel)) else { return vec![] };
+        rd.flatten()
+            .filter_map(|e| {
+                let m = e.metadata().ok()?;
+                Some(FsEntry { name: e.file_name().to_string_lossy().into_owned(), is_dir: m.is_dir(), size: m.len() })
+            })
+            .collect()
+    }
+    fn read(&mut self, rel: &str, cap: u64) -> Option<Vec<u8>> {
+        let p = self.0.join(rel);
+        if std::fs::metadata(&p).ok()?.len() > cap {
+            return None;
+        }
+        std::fs::read(p).ok()
+    }
+}
+
+const EXCLUDED_ROOTS: &[&str] = &[
+    "windows", "program files", "program files (x86)", "system volume information", "proc", "sys", "system",
+];
+const EXCLUDED_FILES: &[&str] = &["pagefile.sys", "hiberfil.sys", "swapfile.sys"];
+const EXCLUDED_EXT: &[&str] = &[
+    "exe", "dll", "sys", "mui", "cat", "msi", "cab", "jpg", "jpeg", "png", "gif", "bmp", "ico", "webp", "heic",
+    "tif", "tiff", "mp3", "mp4", "m4a", "avi", "mkv", "mov", "wmv", "wav", "flac", "ogg", "iso", "vmdk", "vhd",
+    "vhdx", "pf", "etl", "evtx",
+];
+
+/// Chemin exclu du parcours (dossiers système, fichiers de pagination).
+pub fn is_excluded(rel: &str) -> bool {
+    let low = rel.to_lowercase();
+    let first = low.split('/').next().unwrap_or("");
+    EXCLUDED_ROOTS.contains(&first)
+        || low == "programdata/microsoft"
+        || low.starts_with("programdata/microsoft/")
+        || EXCLUDED_FILES.contains(&low.rsplit('/').next().unwrap_or(""))
+}
+
+fn ext_excluded(name: &str) -> bool {
+    name.rsplit_once('.').is_some_and(|(_, e)| EXCLUDED_EXT.contains(&e.to_ascii_lowercase().as_str()))
+}
+
+/// Parcours en profondeur ; `visit` reçoit chaque fichier non exclu (y compris
+/// ceux dont l'extension est exclue, pour les signatures de nom).
+pub fn walk(fs: &mut dyn VolumeFs, visit: &mut dyn FnMut(&mut dyn VolumeFs, &str, &FsEntry), progress: &dyn Fn(&str)) {
+    let mut stack = vec![(String::new(), 0usize)];
+    let mut n: u64 = 0;
+    while let Some((dir, depth)) = stack.pop() {
+        for e in fs.list(&dir) {
+            if e.name == "." || e.name == ".." {
+                continue;
+            }
+            let rel = if dir.is_empty() { e.name.clone() } else { format!("{dir}/{}", e.name) };
+            if is_excluded(&rel) {
+                continue;
+            }
+            if e.is_dir {
+                if depth < MAX_DEPTH {
+                    stack.push((rel, depth + 1));
+                }
+            } else {
+                visit(fs, &rel, &e);
+                n += 1;
+                if n % 500 == 0 {
+                    progress(&format!("{n} fichiers parcourus — {dir}"));
+                }
+            }
+        }
+    }
+}
+
+pub struct TorHit {
+    pub dir: String,
+    pub signature: &'static str,
+    pub hidden: bool,
+}
+
+pub struct DeepScan {
+    pub tor: Vec<TorHit>,
+    /// (fichier[!sous-partie], adresse trouvée)
+    pub onions: Vec<(String, OnionHit)>,
+    pub extracted: Vec<PathBuf>,
+    pub files_seen: u64,
+    pub skipped_large: u64,
+}
+
+fn rx(cell: &'static OnceLock<Regex>, p: &str) -> &'static Regex {
+    cell.get_or_init(|| Regex::new(p).unwrap())
+}
+
+/// Le chemin ne trahit pas Tor : dossier renommé ou déplacé.
+fn is_hidden(dir: &str) -> bool {
+    !(dir.split('/').any(crate::e01::is_tor_dir) || dir.to_lowercase().contains("torbrowser"))
+}
+
+fn parent(rel: &str) -> &str {
+    rel.rsplit_once('/').map(|(d, _)| d).unwrap_or("")
+}
+
+/// Copie le contenu Tor/Firefox d'un dossier signalé vers `out/deep/<chemin sûr>`.
+fn extract_dir(fs: &mut dyn VolumeFs, dir: &str, out: &Path, extracted: &mut Vec<PathBuf>) {
+    let mut dest = out.join("deep");
+    for c in dir.split('/') {
+        dest.push(crate::e01::safe_name(c).unwrap_or_else(|| "_".into()));
+    }
+    let wanted: Vec<&str> = crate::e01::FIREFOX_FILES.iter().chain(crate::e01::TOR_FILES).copied().collect();
+    for e in fs.list(dir) {
+        let base = e.name.trim_end_matches("-wal").trim_end_matches("-shm");
+        if e.is_dir || !wanted.iter().any(|w| w.eq_ignore_ascii_case(base)) {
+            continue;
+        }
+        let rel = if dir.is_empty() { e.name.clone() } else { format!("{dir}/{}", e.name) };
+        let Some(data) = fs.read(&rel, EXTRACT_MAX) else { continue };
+        let p = dest.join(crate::e01::safe_name(&e.name).unwrap_or_else(|| "_".into()));
+        let _ = std::fs::create_dir_all(&dest);
+        if std::fs::write(&p, data).is_ok() && base == e.name {
+            extracted.push(p);
+        }
+    }
+}
+
+/// Un seul parcours : signatures Tor, et liens .onion si `onions`.
+fn scan(fs: &mut dyn VolumeFs, out: &Path, progress: &dyn Fn(&str), onions: bool) -> DeepScan {
+    static TREE: OnceLock<Regex> = OnceLock::new();
+    static EXE: OnceLock<Regex> = OnceLock::new();
+    let mut r = DeepScan { tor: vec![], onions: vec![], extracted: vec![], files_seen: 0, skipped_large: 0 };
+    let mut seen_hit: HashSet<(String, &'static str)> = HashSet::new();
+    let mut to_extract: Vec<String> = Vec::new();
+    {
+        let mut visit = |fs: &mut dyn VolumeFs, rel: &str, e: &FsEntry| {
+            r.files_seen += 1;
+            let dir = parent(rel).to_string();
+            let low = e.name.to_ascii_lowercase();
+            let no_ext = !e.name.contains('.');
+            let mut hit = |sig: &'static str, r: &mut DeepScan| {
+                if seen_hit.insert((dir.clone(), sig)) {
+                    r.tor.push(TorHit { dir: dir.clone(), signature: sig, hidden: is_hidden(&dir) });
+                    if sig != "Arborescence Tor Browser" && sig != "Executable Tor / transport" && !to_extract.contains(&dir) {
+                        to_extract.push(dir.clone());
+                    }
+                }
+            };
+            if rx(&TREE, r"(?i)(?:^|/)(?:browser/torbrowser/data/(?:browser|tor)|torbrowser-data)(?:/|$)").is_match(&dir) {
+                hit("Arborescence Tor Browser", &mut r);
+            }
+            if rx(&EXE, r"(?i)^(?:tor|lyrebird|obfs4proxy|snowflake-client|conjure-client)(?:\.exe)?$").is_match(&e.name) {
+                hit("Executable Tor / transport", &mut r);
+            }
+            let read_for_onion = onions && !ext_excluded(&e.name);
+            let tor_candidate = low == "prefs.js" || low.starts_with("torrc") || no_ext;
+            if !(read_for_onion || tor_candidate) {
+                return;
+            }
+            if e.size > DEEP_MAX_BYTES {
+                r.skipped_large += 1;
+                return;
+            }
+            let Some(data) = fs.read(rel, DEEP_MAX_BYTES) else { return };
+            if low == "prefs.js" && data.len() <= 4 << 20 && crate::is_tor_prefs(&String::from_utf8_lossy(&data)) {
+                hit("Profil Tor Browser (prefs.js)", &mut r);
+            }
+            if data.len() <= 1 << 20 && crate::tor::is_tor_state(&data) {
+                hit("Fichier state Tor", &mut r);
+            }
+            if (low.starts_with("torrc") || no_ext) && data.len() <= 64 << 10 && crate::tor::is_torrc_text(&String::from_utf8_lossy(&data)) {
+                hit("Configuration torrc", &mut r);
+            }
+            if read_for_onion {
+                for (part, text) in crate::doctext::texts(&e.name, &data) {
+                    let file = if part.is_empty() { rel.to_string() } else { format!("{rel}!{part}") };
+                    for h in find_onions(&text) {
+                        if !r.onions.iter().any(|(f, o)| *f == file && o.address == h.address) {
+                            r.onions.push((file.clone(), h));
+                        }
+                    }
+                }
+            }
+        };
+        walk(fs, &mut visit, progress);
+    }
+    for dir in to_extract {
+        extract_dir(fs, &dir, out, &mut r.extracted);
+    }
+    r
+}
+
+/// Dossiers Tor (signatures) et fichiers extraits à charger.
+pub fn scan_tor(fs: &mut dyn VolumeFs, out: &Path, progress: &dyn Fn(&str)) -> (Vec<TorHit>, Vec<PathBuf>) {
+    let r = scan(fs, out, progress, false);
+    (r.tor, r.extracted)
+}
+
+pub fn deep_scan_fs(fs: &mut dyn VolumeFs, out: &Path, progress: &dyn Fn(&str)) -> DeepScan {
+    scan(fs, out, progress, true)
+}
+
+/// Analyse de tous les volumes d'une image ; chemins préfixés par « NTFS 1/2: ».
+pub fn deep_scan_image(image_path: &str, out: &Path, progress: &dyn Fn(&str)) -> Result<DeepScan, String> {
+    let mut all = DeepScan { tor: vec![], onions: vec![], extracted: vec![], files_seen: 0, skipped_large: 0 };
+    for (label, mut fs) in crate::e01::volumes(image_path)? {
+        let sub = out.join(label.replace(['/', ' '], "_"));
+        let r = deep_scan_fs(fs.as_mut(), &sub, &|m| progress(&format!("{label} — {m}")));
+        all.tor.extend(r.tor.into_iter().map(|mut h| {
+            h.dir = format!("{label}:{}", h.dir);
+            h
+        }));
+        all.onions.extend(r.onions.into_iter().map(|(f, h)| (format!("{label}:{f}"), h)));
+        all.extracted.extend(r.extracted);
+        all.files_seen += r.files_seen;
+        all.skipped_large += r.skipped_large;
+    }
+    Ok(all)
+}
+
+fn oui(b: bool) -> Cell {
+    Cell::text(if b { "Oui" } else { "Non" })
+}
+
+pub fn deep_scan_artifact(scan: &DeepScan, evidence: &str, source_path: &str) -> Artifact {
+    let tor = scan
+        .tor
+        .iter()
+        .map(|h| {
+            let mut r = Row::new();
+            r.set("Chemin", Cell::text(h.dir.clone()));
+            r.set("Signature", Cell::text(h.signature));
+            r.set("Dissimule", oui(h.hidden));
+            r
+        })
+        .collect();
+    let onions = scan
+        .onions
+        .iter()
+        .map(|(f, h)| {
+            let mut r = Row::new();
+            r.set("Adresse", Cell::text(h.address.clone()));
+            r.set("Forme", Cell::text(h.form));
+            r.set("v3 valide", Cell::text(match h.v3_valid { Some(true) => "Oui", Some(false) => "Non", None => "—" }));
+            r.set("Fichier", Cell::text(f.clone()));
+            r.set("Contexte", Cell::text(h.context.clone()));
+            r
+        })
+        .collect();
+    Artifact {
+        evidence: evidence.to_string(),
+        path: source_path.to_string(),
+        sha256: "—".into(),
+        browser: "Analyse approfondie".into(),
+        kind: "Volume complet".into(),
+        categories: vec![
+            Category::new("Emplacements Tor", &["Chemin", "Signature", "Dissimule"], tor),
+            Category::new("Liens .onion (documents)", &["Adresse", "Forme", "v3 valide", "Fichier", "Contexte"], onions),
+        ],
+        notes: vec![format!("{} fichiers parcourus, {} ignorés (> 32 Mio).", scan.files_seen, scan.skipped_large)],
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn walk_visite_tout_sauf_exclus() {
+        let t = tempfile::tempdir().unwrap();
+        for p in ["a/b/c.txt", "Windows/x.txt", "Users/u/Desktop/d.docx"] {
+            let f = t.path().join(p);
+            std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+            std::fs::write(f, b"x").unwrap();
+        }
+        let mut seen = vec![];
+        walk(&mut LocalDir(t.path().into()), &mut |_, rel, _| seen.push(rel.to_string()), &|_| {});
+        seen.sort();
+        assert_eq!(seen, ["Users/u/Desktop/d.docx", "a/b/c.txt"]);
+    }
+
+    #[test]
+    fn read_refuse_au_dela_du_plafond() {
+        let t = tempfile::tempdir().unwrap();
+        std::fs::write(t.path().join("f"), b"0123456789").unwrap();
+        assert!(LocalDir(t.path().into()).read("f", 5).is_none());
+    }
+
+    #[test]
+    fn exclusions() {
+        assert!(is_excluded("windows/system32"));
+        assert!(is_excluded("Program Files (x86)/x"));
+        assert!(is_excluded("pagefile.sys"));
+        assert!(!is_excluded("$Recycle.Bin/S-1/x"));
+        assert!(!is_excluded("Users/u/Documents"));
+    }
+}
