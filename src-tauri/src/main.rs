@@ -995,6 +995,9 @@ fn results_counts(
         m.insert("darkweb".to_string(), nf::build_darkweb(&a).len());
         m.insert("opentabs".to_string(), nf::build_open_tabs(&a).len());
         m.insert("opentabs_live".to_string(), nf::build_still_open_tabs(&a).len());
+        for (k, _, _) in nf::MERGED_VIEWS {
+            m.insert(format!("merged_{k}"), nf::build_merged(&a, k).map_or(0, |v| v.1.len()));
+        }
         m.insert("medias".to_string(), nf::build_viewed_media(&a).len());
         for r in nf::build_online_services(&a) {
             let k = match r.get("Type").map(|c| c.as_search()).as_deref() {
@@ -1252,6 +1255,16 @@ fn extensions(state: tauri::State<AppState>) -> Result<ViewData, String> {
     })
 }
 
+/// Vue fusionnée (`nf::MERGED_VIEWS`) : une catégorie de toutes les sources.
+#[tauri::command]
+fn merged_view(state: tauri::State<AppState>, key: String) -> Result<ViewData, String> {
+    let arts = &state.arts;
+    run(move || {
+        let a = lock(arts);
+        nf::build_merged(&a, &key).map(|(columns, rows)| ViewData { columns, rows }).ok_or_else(|| "Vue inconnue".to_string())
+    })?
+}
+
 #[tauri::command]
 fn still_open_tabs(state: tauri::State<AppState>) -> Result<ViewData, String> {
     let arts = &state.arts;
@@ -1346,13 +1359,19 @@ fn exists_push(out: &mut Vec<String>, p: std::path::PathBuf) {
 fn chromium_profile_files(out: &mut Vec<String>, profile: &Path) {
     for f in [
         "History", "Cookies", "Web Data", "Login Data", "Bookmarks", "Shortcuts",
-        "Top Sites", "Favicons", "Preferences",
+        "Top Sites", "Favicons", "Preferences", "Network Action Predictor",
     ] {
         exists_push(out, profile.join(f));
     }
     // Chromium recent : cookies dans Network/
     exists_push(out, profile.join("Network").join("Cookies"));
     dir_files_push(out, &profile.join("Sessions"));
+    // IndexedDB des applications web : un dossier LevelDB par origine.
+    for e in std::fs::read_dir(profile.join("IndexedDB")).into_iter().flatten().flatten() {
+        if e.file_name().to_string_lossy().ends_with(".indexeddb.leveldb") {
+            exists_push(out, e.path().join("CURRENT"));
+        }
+    }
 }
 
 /// Fichiers d'un dossier de sessions (derniers onglets ouverts).
@@ -1399,18 +1418,27 @@ fn autodetect_paths() -> Vec<String> {
     if let Ok(roaming) = std::env::var("APPDATA") {
         let r = Path::new(&roaming);
         chromium_profile_files(&mut out, &r.join("Opera Software").join("Opera Stable"));
-        let ff = r.join("Mozilla").join("Firefox").join("Profiles");
-        if let Ok(rd) = std::fs::read_dir(&ff) {
+        // Firefox et ses dérivés (LibreWolf, Waterfox, Floorp, Zen).
+        for (root, _) in nf::e01::FIREFOX_ROOTS {
+            let Ok(rd) = std::fs::read_dir(r.join(root)) else { continue };
             for e in rd.flatten() {
                 let p = e.path();
                 if p.is_dir() {
                     for f in [
                         "places.sqlite", "cookies.sqlite", "formhistory.sqlite", "logins.json",
-                        "favicons.sqlite", "sessionstore.jsonlz4",
+                        "favicons.sqlite", "sessionstore.jsonlz4", "permissions.sqlite",
+                        "SiteSecurityServiceState.txt", "SiteSecurityServiceState.bin",
                     ] {
                         exists_push(&mut out, p.join(f));
                     }
                     dir_files_push(&mut out, &p.join("sessionstore-backups"));
+                    for o in std::fs::read_dir(p.join("storage").join("default")).into_iter().flatten().flatten() {
+                        for f in std::fs::read_dir(o.path().join("idb")).into_iter().flatten().flatten() {
+                            if f.path().extension().is_some_and(|x| x == "sqlite") {
+                                exists_push(&mut out, f.path());
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -1426,7 +1454,7 @@ fn autodetect_paths() -> Vec<String> {
                     continue;
                 }
                 let prof = tor.join(nf::e01::TOR_PROFILE);
-                for f in ["places.sqlite", "cookies.sqlite", "formhistory.sqlite", "logins.json", "favicons.sqlite", "sessionstore.jsonlz4"] {
+                for f in ["places.sqlite", "cookies.sqlite", "formhistory.sqlite", "logins.json", "favicons.sqlite", "sessionstore.jsonlz4", "permissions.sqlite", "SiteSecurityServiceState.txt", "SiteSecurityServiceState.bin"] {
                     exists_push(&mut out, prof.join(f));
                 }
                 dir_files_push(&mut out, &prof.join("sessionstore-backups"));
@@ -1434,6 +1462,17 @@ fn autodetect_paths() -> Vec<String> {
                     exists_push(&mut out, tor.join(nf::e01::TOR_DATA).join(f));
                 }
             }
+        }
+    }
+    // Origine des fichiers téléchargés de l'utilisateur courant (flux Zone.Identifier).
+    if let Ok(home) = std::env::var("USERPROFILE") {
+        let mut found = Vec::new();
+        for sub in ["Downloads", "Desktop", "Documents"] {
+            found.extend(nf::zone::collect_local(&Path::new(&home).join(sub), 200_000));
+        }
+        let p = std::env::temp_dir().join(format!("navforensics_poste_local{}", nf::zone::ZONE_SUFFIX));
+        if !found.is_empty() && nf::zone::write_tsv(&p, &found).is_ok() {
+            out.push(p.to_string_lossy().to_string());
         }
     }
     out.sort();
@@ -1661,6 +1700,12 @@ fn export_view(
             "darkweb" => (cols_vec(nf::DARKWEB_COLUMNS), nf::build_darkweb(&a), "Dark web"),
             "opentabs" => (cols_vec(nf::OPEN_TABS_COLUMNS), nf::build_open_tabs(&a), "Derniers onglets ouverts"),
             "opentabs_live" => (cols_vec(nf::OPEN_TABS_COLUMNS), nf::build_still_open_tabs(&a), "Onglets encore ouverts"),
+            "merged" => {
+                let key = term.clone().unwrap_or_default();
+                let (c, r) = nf::build_merged(&a, &key).ok_or("Vue inconnue")?;
+                let title = nf::MERGED_VIEWS.iter().find(|v| v.0 == key).map_or("Vue", |v| v.1);
+                (c, r, title)
+            }
             "heatmap" => (cols_vec(nf::HEATMAP_COLUMNS), nf::build_heatmap(&a, &tz), "Pattern of life"),
             _ => return Err("Vue inconnue".into()),
         };
@@ -1871,6 +1916,7 @@ fn main() {
             open_case,
             extensions,
             still_open_tabs,
+            merged_view,
             quit,
             heatmap,
             load_e01,

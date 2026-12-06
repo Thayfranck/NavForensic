@@ -158,3 +158,25 @@ fn ancienne_session_chromium_pas_encore_ouverte() {
     assert_eq!(etat(&rows, "https://cur.example/"), "Ouvert");
     assert_eq!(etat(&rows, "https://old.example/"), "Session precedente");
 }
+
+#[test]
+fn safari_ios_onglets_et_navigation_privee() {
+    let tmp = tempfile::tempdir().unwrap();
+    let p = tmp.path().join("BrowserState.db");
+    let c = rusqlite::Connection::open(&p).unwrap();
+    // last_viewed_time : secondes depuis 2001-01-01.
+    c.execute_batch(
+        "CREATE TABLE tabs(id INTEGER PRIMARY KEY, title TEXT, url TEXT, last_viewed_time REAL, private_browsing INTEGER);
+         INSERT INTO tabs VALUES(1, 'Pub', 'https://pub.example/', 700000000.0, 0);
+         INSERT INTO tabs VALUES(2, 'Priv', 'https://priv.example/', 700000100.0, 1);",
+    )
+    .unwrap();
+    drop(c);
+    let art = nf::load_artifact(p.to_str().unwrap(), None).unwrap();
+    assert_eq!(art.browser, "Safari");
+    let cat = art.categories.iter().find(|c| c.name == "Onglets ouverts (session)").unwrap();
+    let priv_ = cat.rows.iter().find(|r| r.get("URL").unwrap().as_search() == "https://priv.example/").unwrap();
+    assert_eq!(priv_.get("Navigation privee").unwrap().as_search(), "Oui");
+    assert_eq!(priv_.get("Date").unwrap().time_ms(), Some((978_307_200 + 700_000_100) * 1000));
+    assert_eq!(nf::build_still_open_tabs(&[art]).len(), 2);
+}

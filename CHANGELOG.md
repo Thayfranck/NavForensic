@@ -4,6 +4,34 @@ Toutes les modifications notables de NavForensics sont consignées ici.
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) ;
 le versionnement suit [SemVer](https://semver.org/lang/fr/) à partir de 2.x.
 
+## [2.16.0]
+
+### Ajouté
+- **Effacements détectés** : identifiants manquants dans les tables de visites et de
+  téléchargements (Chromium, Firefox) et compteur `sqlite_sequence` supérieur au dernier
+  identifiant ; dates des lignes voisines pour borner la période effacée.
+- **Traces qui survivent à l'effacement de l'historique** : engagement et lecture de médias par
+  site (`Preferences`), Network Action Predictor (texte tapé → URL choisie), `moz_inputhistory`,
+  autorisations par site (`permissions.sqlite`), sites HTTPS mémorisés
+  (`SiteSecurityServiceState.txt` et le format binaire `.bin` des Firefox récents).
+- **Origine des téléchargements (Zone.Identifier)** : flux NTFS relevés dans les images E01
+  (Users, hors AppData) et en auto-détection (Téléchargements, Bureau, Documents).
+- **URLs saisies au clavier** : vue des visites tapées dans la barre d'adresse, toutes sources.
+- **Cache Chromium lu par son index** (blockfile et Simple cache) : URL, date de réponse,
+  statut, type, serveur, fichier de contenu.
+- **Applications web (IndexedDB)** Chromium et Firefox : e-mails, numéros / comptes, URL et
+  textes par origine ; extraits des images E01 et en auto-détection.
+- **Safari iOS `BrowserState.db`** : onglets ouverts, avec la navigation privée.
+- **Dérivés de Firefox** : LibreWolf, Waterfox, Floorp, Zen et Mullvad Browser reconnus,
+  extraits des images E01 et auto-détectés.
+- Colonne Résultats : neuf vues correspondantes, avec compteurs et export.
+
+### Non couvert (à traiter avec un outil dédié)
+- Clichés instantanés de volume (VSS), mots de passe Chromium (DPAPI hors ligne), Prefetch,
+  SRUM, registre, JumpLists, LNK, pagefile / hiberfil, portefeuilles Brave / Opera ;
+  `TransportSecurity` Chromium (hôtes hachés, non lisibles). Les anciennes trames WAL sont déjà
+  exploitées par la récupération des enregistrements supprimés.
+
 ## [2.15.0]
 
 ### Ajouté

@@ -441,6 +441,7 @@ type Selection =
   | { kind: "opentabs" }
   | { kind: "extensions" }
   | { kind: "opentabs_live" }
+  | { kind: "merged"; key: string; label: string }
   | { kind: "heatmap" }
   | { kind: "media" }
   | { kind: "html" }
@@ -775,6 +776,18 @@ const HELP_GUIDE: { t: string; items: string[] }[] = [
       "Colonne gauche : un bloc par navigateur, avec ses sous-onglets (historique, favoris, cookies, téléchargements…). Chaque entrée affiche son nombre entre parenthèses.",
       "Colonne Résultats : éléments d'identité (par catégories dépliantes : paiement, téléphones, emails, adresses, identité civile, sécurité sociale, véhicules), téléchargements, géolocalisations (adresses saisies, recherches cartographiques et coordonnées GPS sur carte, sans doublons), derniers onglets ouverts (état Ouvert / Fermé / Session précédente) avec la sous-partie « Onglets encore ouverts », VPN, éléments récupérés, crypto-actifs, top des domaines, dark web (.onion), réseaux sociaux, stockage cloud, synchronisation, appareils synchronisés, appareils Cast (Media Router), extensions, IOC, mots de passe Firefox, recherches / mots-clés, éléments marqués.",
       "Les colonnes d'affichage s'adaptent automatiquement au contenu.",
+    ],
+  },
+  {
+    t: "2 bis. Traces qui survivent à l'effacement (Résultats)",
+    items: [
+      "URLs saisies au clavier : visites dont l'adresse a été tapée (transition « Saisie URL », Chromium et Firefox). Sous-partie « Saisies barre d'adresse » : début de saisie et page choisie (Network Action Predictor, moz_inputhistory).",
+      "Effacements détectés : identifiants manquants dans les tables de visites et de téléchargements (et compteur sqlite_sequence) ; les dates des lignes voisines bornent la période effacée. Un trou en début de table peut venir de l'expiration automatique (90 jours sous Chromium) : à recouper.",
+      "Engagement par site et lecture de médias (Preferences Chromium), autorisations par site (permissions.sqlite) et sites HTTPS mémorisés (SiteSecurityServiceState) : conservés le plus souvent après « Effacer l'historique ».",
+      "Origine des téléchargements : flux NTFS Zone.Identifier (zone, URL du fichier, page d'origine) des fichiers de Users (hors AppData) d'une image E01, ou de Téléchargements / Bureau / Documents en auto-détection.",
+      "Cache (index) : cache HTTP Chromium lu par son index (blockfile ou Simple cache) — URL, date de réponse, statut, type, serveur, fichier de contenu.",
+      "Applications web (IndexedDB) : e-mails, numéros / comptes (WhatsApp …@c.us), URL et textes extraits des bases IndexedDB de chaque site (Chromium et Firefox).",
+      "Firefox et dérivés : LibreWolf, Waterfox, Floorp, Zen et Mullvad Browser sont reconnus (chemin) ; Safari iOS : onglets ouverts de BrowserState.db, avec la navigation privée.",
     ],
   },
   {
@@ -1282,6 +1295,9 @@ export function App() {
       } else if (sel.kind === "opentabs_live") {
         const v = await api.stillOpenTabs();
         setView({ title: "Onglets encore ouverts (dernière session de chaque profil)", sha: "—", ...v });
+      } else if (sel.kind === "merged") {
+        const v = await api.mergedView(sel.key);
+        setView({ title: sel.label, sha: "—", ...v });
       } else if (sel.kind === "heatmap") {
         const v = await api.heatmap(tz);
         const zone = tz === "Local" ? "heure locale" : "UTC";
@@ -1892,6 +1908,8 @@ export function App() {
             ? sel.term
             : sel.kind === "flagged"
             ? sel.browser
+            : sel.kind === "merged"
+            ? sel.key
             : null;
         await api.exportView(sel.kind, term, noisy, path, tz, format);
       }
@@ -2428,6 +2446,26 @@ export function App() {
                 onClick={() => setSel({ kind: "opentabs_live" })}
                 title="Onglets présents dans la dernière session de chaque profil (non fermés)"
               >🟢 Onglets encore ouverts ({resCounts.opentabs_live ?? 0})</div>
+              {(
+                [
+                  ["typed", "⌨️ URLs saisies au clavier", "Visites dont l'URL a été tapée dans la barre d'adresse (transition « Saisie URL »)", "top"],
+                  ["omnibox", "🔤 Saisies barre d'adresse", "Début de saisie et page choisie (Network Action Predictor, moz_inputhistory)", "child"],
+                  ["gaps", "🕳️ Effacements détectés", "Identifiants manquants dans les tables de visites et de téléchargements : lignes supprimées, bornées par les dates voisines", "top"],
+                  ["engagement", "📈 Engagement par site", "Score d'engagement et lecture de médias par site (Preferences) : survit souvent à l'effacement de l'historique", "top"],
+                  ["permissions", "🔐 Autorisations par site", "Caméra, micro, notifications, géolocalisation… accordées ou refusées (permissions.sqlite)", "child"],
+                  ["hsts", "🛡️ Sites HTTPS mémorisés", "Sites HSTS mémorisés avec dernier accès (SiteSecurityServiceState) : survit à l'effacement", "child"],
+                  ["zone", "📥 Origine des téléchargements", "Flux NTFS Zone.Identifier : URL et page d'origine des fichiers téléchargés, même après effacement de l'historique", "top"],
+                  ["cacheidx", "🗃️ Cache (index)", "Éléments du cache HTTP lus par l'index : URL, date, statut, type, serveur, fichier de contenu", "top"],
+                  ["idb", "💬 Applications web (IndexedDB)", "E-mails, numéros, URL et textes trouvés dans les bases IndexedDB des sites (WhatsApp Web, Telegram, Discord…)", "top"],
+                ] as [string, string, string, string][]
+              ).map(([k, label, tip, lvl]) => (
+                <div
+                  key={k}
+                  className={`node ${lvl}` + (sel?.kind === "merged" && sel.key === k ? " sel" : "")}
+                  onClick={() => setSel({ kind: "merged", key: k, label: label.replace(/^\S+ /, "") })}
+                  title={tip}
+                >{label} ({resCounts["merged_" + k] ?? 0})</div>
+              ))}
               {(
                 [
                   ["social", "👥 Réseaux sociaux / messageries", ["Reseau social", "Messagerie"]],

@@ -317,7 +317,7 @@ fn grab(fs: &NtfsFs<OffsetReaderAny>, path: &str, dest: &Path) -> bool {
 /// Fichiers SQLite d'un profil (avec leurs sidecars -wal/-shm).
 const CHROMIUM_FILES: &[&str] = &[
     "History", "Cookies", "Web Data", "Login Data", "Bookmarks", "Favicons", "Top Sites",
-    "Shortcuts", "Preferences", "Secure Preferences",
+    "Shortcuts", "Preferences", "Secure Preferences", "Network Action Predictor",
 ];
 pub(crate) const FIREFOX_FILES: &[&str] = &[
     "places.sqlite",
@@ -329,6 +329,9 @@ pub(crate) const FIREFOX_FILES: &[&str] = &[
     "signedInUser.json",
     "extensions.json",
     "sessionstore.jsonlz4",
+    "permissions.sqlite",
+    "SiteSecurityServiceState.txt",
+    "SiteSecurityServiceState.bin",
 ];
 
 /// Copie les fichiers d'un sous-dossier de session (Chromium `Sessions`, Firefox
@@ -388,6 +391,20 @@ fn grab_leveldb(fs: &NtfsFs<OffsetReaderAny>, profile: &str, dest: &Path) {
     }
 }
 
+/// IndexedDB Chromium : un dossier LevelDB par origine, désigné par son `CURRENT`.
+fn grab_indexeddb(fs: &NtfsFs<OffsetReaderAny>, idb: &str, dest: &Path, extracted: &mut Vec<PathBuf>) {
+    for (origin, is_dir) in list_dir(fs, idb) {
+        let Some(o) = safe_name(&origin).filter(|o| is_dir && o.ends_with(".indexeddb.leveldb")) else { continue };
+        for (name, d) in list_dir(fs, &format!("{idb}/{origin}")) {
+            if let Some(n) = safe_name(&name).filter(|_| !d) {
+                if grab(fs, &format!("{idb}/{origin}/{name}"), &dest.join(&o).join(&n)) && n == "CURRENT" {
+                    extracted.push(dest.join(&o).join(n));
+                }
+            }
+        }
+    }
+}
+
 /// Dossiers LevelDB d'un profil Chromium : appareils synchronisés (Sync Data)
 /// et stockage de l'extension Media Router (appareils Cast).
 const PROFILE_DIRS: &[&str] = &[
@@ -403,6 +420,44 @@ const PROFILE_LEGACY: &[&str] = &[
     "Local Storage/chrome-extension_enhhojjnijigcajfphajepfemndkmdlo_0.localstorage",
 ];
 
+/// Relève les flux `Zone.Identifier` des fichiers des profils utilisateur (hors AppData)
+/// dans `<label>.nfzone.tsv` : origine des fichiers téléchargés.
+fn zone_ntfs(fs: &NtfsFs<OffsetReaderAny>, out: &Path, extracted: &mut Vec<PathBuf>, progress: &dyn Fn(&str), label: &str) {
+    progress(&format!("{label} — origine des téléchargements (Zone.Identifier)…"));
+    let mut found = Vec::new();
+    let mut stack: Vec<(String, usize)> = vec![("Users".into(), 0)];
+    let mut seen = 0usize;
+    while let Some((dir, depth)) = stack.pop() {
+        for (name, is_dir, size) in list_dir_sized(fs, &dir, |_, n| !n.starts_with('$')) {
+            let rel = format!("{dir}/{name}");
+            if is_dir {
+                if depth < 16 && !name.eq_ignore_ascii_case("AppData") {
+                    stack.push((rel, depth + 1));
+                }
+                continue;
+            }
+            seen += 1;
+            if seen % 2000 == 0 {
+                progress(&format!("{label} — Zone.Identifier : {seen} fichiers examinés"));
+            }
+            if seen > 500_000 {
+                break;
+            }
+            if let Ok(ads) = fs.read_named_stream(&rel, "Zone.Identifier") {
+                found.push((rel, size, String::from_utf8_lossy(&ads).into_owned()));
+            }
+        }
+    }
+    if found.is_empty() {
+        return;
+    }
+    let stem: String = label.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect();
+    let p = out.join(format!("{stem}{}", crate::zone::ZONE_SUFFIX));
+    if std::fs::create_dir_all(out).is_ok() && crate::zone::write_tsv(&p, &found).is_ok() {
+        extracted.push(p);
+    }
+}
+
 /// Extrait tous les fichiers de profil de navigateur d'un volume NTFS.
 fn extract_volume(
     fs: &NtfsFs<OffsetReaderAny>,
@@ -412,6 +467,7 @@ fn extract_volume(
     label: &str,
 ) {
     extract_tor_ntfs(fs, out, extracted);
+    zone_ntfs(fs, out, extracted, progress, label);
     let users = list_dir(fs, "Users");
     for (user, is_dir) in users {
         let Some(user_out) = safe_name(&user).filter(|_| is_dir) else { continue };
@@ -439,6 +495,7 @@ fn extract_volume(
                     }
                 }
                 grab_leveldb(fs, &format!("{udata}/{profile}"), &out.join(&user_out).join(product).join(&prof_out));
+                grab_indexeddb(fs, &format!("{udata}/{profile}/IndexedDB"), &out.join(&user_out).join(product).join(&prof_out).join("IndexedDB"), extracted);
                 grab_session_dir(fs, &format!("{udata}/{profile}/Sessions"), &out.join(&user_out).join(product).join(&prof_out).join("Sessions"), extracted);
                 // Cookies récents (sous Network/).
                 let src = format!("{udata}/{profile}/Network/Cookies");
@@ -475,21 +532,44 @@ fn extract_volume(
             }
         }
 
-        // Firefox.
-        let ff = format!("{ra}/Mozilla/Firefox/Profiles");
-        for (profile, pdir) in list_dir(fs, &ff) {
-            let Some(prof_out) = safe_name(&profile).filter(|_| pdir) else { continue };
-            for f in FIREFOX_FILES {
-                let src = format!("{ff}/{profile}/{f}");
-                let dest = out.join(&user_out).join("Firefox").join(&prof_out).join(f);
-                if grab_with_sidecars(fs, &src, &dest) {
-                    extracted.push(dest);
+        // Firefox et ses dérivés.
+        for (root, product) in FIREFOX_ROOTS {
+            let ff = format!("{ra}/{root}");
+            for (profile, pdir) in list_dir(fs, &ff) {
+                let Some(prof_out) = safe_name(&profile).filter(|_| pdir) else { continue };
+                for f in FIREFOX_FILES {
+                    let src = format!("{ff}/{profile}/{f}");
+                    let dest = out.join(&user_out).join(product).join(&prof_out).join(f);
+                    if grab_with_sidecars(fs, &src, &dest) {
+                        extracted.push(dest);
+                    }
+                }
+                grab_session_dir(fs, &format!("{ff}/{profile}/sessionstore-backups"), &out.join(&user_out).join(product).join(&prof_out).join("sessionstore-backups"), extracted);
+                // IndexedDB : storage/default/<origine>/idb/*.sqlite
+                let st = format!("{ff}/{profile}/storage/default");
+                for (origin, odir) in list_dir(fs, &st) {
+                    let Some(o) = safe_name(&origin).filter(|_| odir) else { continue };
+                    for (f, fdir) in list_dir(fs, &format!("{st}/{origin}/idb")) {
+                        let Some(n) = safe_name(&f).filter(|n| !fdir && n.ends_with(".sqlite")) else { continue };
+                        let dest = out.join(&user_out).join(product).join(&prof_out).join("storage").join(&o).join(n);
+                        if grab_with_sidecars(fs, &format!("{st}/{origin}/idb/{f}"), &dest) {
+                            extracted.push(dest);
+                        }
+                    }
                 }
             }
-            grab_session_dir(fs, &format!("{ff}/{profile}/sessionstore-backups"), &out.join(&user_out).join("Firefox").join(&prof_out).join("sessionstore-backups"), extracted);
         }
     }
 }
+
+/// Dossiers de profils (sous AppData/Roaming) de Firefox et de ses dérivés.
+pub const FIREFOX_ROOTS: &[(&str, &str)] = &[
+    ("Mozilla/Firefox/Profiles", "Firefox"),
+    ("librewolf/Profiles", "LibreWolf"),
+    ("Waterfox/Profiles", "Waterfox"),
+    ("Floorp/Profiles", "Floorp"),
+    ("zen/Profiles", "Zen Browser"),
+];
 
 /// Dossier d'installation de Tor Browser (portable : pas de chemin fixe).
 pub fn is_tor_dir(name: &str) -> bool {

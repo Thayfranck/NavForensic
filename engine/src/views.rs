@@ -1824,11 +1824,11 @@ pub fn carve_cache_urls(folder: &Path, label: Option<String>) -> Artifact {
             rr
         })
         .collect();
-    let cats = if rows.is_empty() {
-        vec![]
-    } else {
-        vec![Category::new("URLs en cache (contenu charge)", &["URL", "Fichiers"], rows)]
-    };
+    // Index du cache d'abord (URL, date, type) ; le carving complète.
+    let mut cats: Vec<Category> = crate::cache::cache_index(folder).into_iter().collect();
+    if !rows.is_empty() {
+        cats.push(Category::new("URLs en cache (contenu charge)", &["URL", "Fichiers"], rows));
+    }
     let name = label.unwrap_or_else(|| {
         folder
             .file_name()
@@ -1980,4 +1980,55 @@ pub fn carve_cache_thumbs(folder: &Path, max_items: usize, max_bytes: usize) -> 
         out.push(ThumbItem { url, mime: mime.to_string(), data: b64 });
     }
     out
+}
+
+// --- Vues fusionnées : une catégorie de toutes les sources -------------------
+
+/// (clé, titre, catégories fusionnées) des vues « Résultats » génériques.
+pub const MERGED_VIEWS: &[(&str, &str, &[&str])] = &[
+    ("typed", "URLs saisies au clavier", &["Visites"]),
+    ("gaps", "Effacements detectes", &[crate::gaps::GAP_CATEGORY]),
+    ("omnibox", "Saisies barre d'adresse", &["Saisies barre d'adresse (predicteur)", "Saisies barre d'adresse (inputhistory)"]),
+    ("engagement", "Engagement par site", &["Engagement par site (persiste apres effacement)", "Lecture de medias par site"]),
+    ("permissions", "Autorisations par site", &["Autorisations par site"]),
+    ("hsts", "Sites HTTPS memorises", &["Sites HTTPS memorises (HSTS)"]),
+    ("zone", "Origine des telechargements", &[crate::zone::ZONE_CATEGORY]),
+    ("cacheidx", "Cache (index)", &[crate::cache::CACHE_CATEGORY]),
+    ("idb", "Applications web (IndexedDB)", &[crate::indexeddb::IDB_CATEGORY]),
+];
+
+/// Lignes des catégories de la vue `key`, toutes sources confondues, avec
+/// navigateur et source ; colonnes = union dans l'ordre d'apparition.
+pub fn build_merged(arts: &[Artifact], key: &str) -> Option<(Vec<String>, Vec<Row>)> {
+    let (_, _, cats) = MERGED_VIEWS.iter().find(|(k, _, _)| *k == key)?;
+    let mut cols: Vec<String> = vec!["Navigateur".into()];
+    let mut rows = Vec::new();
+    for a in arts {
+        for c in a.categories.iter().filter(|c| cats.contains(&c.name.as_str())) {
+            let mut kept = c
+                .rows
+                .iter()
+                .filter(|r| {
+                    key != "typed"
+                        || ["Transition", "Type"].iter().any(|k| r.get(k).is_some_and(|v| v.as_search() == "Saisie URL"))
+                })
+                .peekable();
+            if kept.peek().is_none() {
+                continue;
+            }
+            for col in &c.columns {
+                if !cols.contains(col) {
+                    cols.push(col.clone());
+                }
+            }
+            for r in kept {
+                let mut r = r.clone();
+                r.set("Navigateur", Cell::text(browser_label(a)));
+                r.set("Source", Cell::text(&a.evidence));
+                rows.push(r);
+            }
+        }
+    }
+    cols.push("Source".into());
+    Some((cols, rows))
 }

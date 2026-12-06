@@ -1,4 +1,4 @@
-# NavForensics 2.15.0 (Tauri + React)
+# NavForensics 2.16.0 (Tauri + React)
 
 NavForensics est une application de bureau forensique écrite en Rust (Tauri 2) + React/TypeScript. Elle lit **en lecture seule** les bases de données des navigateurs extraites via X-Ways ou d'une image E01 (Chromium, Firefox, Safari, Internet Explorer / Edge Legacy, sur bureau comme sur mobile), en tire des vues d'analyse (chronologie interactive, domaines, identité, géolocalisations, téléchargements, VPN, crypto-actifs, mots de passe Firefox, etc.), **récupère les enregistrements supprimés** par carving SQLite, et génère un rapport horodaté — **HTML ou PDF** — avec empreinte **SHA-256** pour chaque export.
 
@@ -124,8 +124,10 @@ cargo test -p navforensics-engine
 
 - **Chromium** : History (historique, visites, téléchargements, recherches), Cookies, Web Data (autofill), Login Data (métadonnées), Bookmarks, Shortcuts, Top Sites, Favicons, Preferences, Session (SNSS).
 - **Navigateurs reconnus par signature de chemin** : Google Chrome, Microsoft Edge, Brave, Opera / Opera GX, Vivaldi, Yandex, Arc, Chromium, **Tor Browser** (profil reconnu par le chemin ou par le contenu de `prefs.js`, y compris dossier renommé ; `Data/Tor/state` et `torrc` analysés), **Mi Browser** (`browser2.db`), Samsung Internet, UC Browser, y compris les paquets Android (`com.*`) et les conteneurs iOS.
-- **Firefox** : places, cookies, formhistory, logins.json, favicons, sessionstore.
-- **Safari** : History.db, Downloads.plist, Bookmarks.plist (macOS et iOS).
+- **Firefox** et dérivés (**LibreWolf, Waterfox, Floorp, Zen, Mullvad Browser**) : places, cookies, formhistory, logins.json, favicons, sessionstore, permissions.sqlite, SiteSecurityServiceState (txt / bin), IndexedDB (`storage/default/*/idb`).
+- **Chromium (suite)** : Network Action Predictor, IndexedDB (`*.indexeddb.leveldb`), cache HTTP lu par son index (blockfile `index`/`data_n`/`f_xxxxxx` et Simple cache `<hash>_0`).
+- **Safari** : History.db, Downloads.plist, Bookmarks.plist (macOS et iOS), BrowserState.db (onglets ouverts iOS, navigation privée).
+- **Windows** : flux `Zone.Identifier` des fichiers téléchargés (URL et page d'origine).
 - **Internet Explorer / Edge Legacy** : `WebCacheV01.dat` (base ESE/EDB) lue par un parseur Rust pur — historique, cache, cookies, stockage DOM, avec le compte Windows isolé dans une colonne dédiée.
 - **Mots de passe Firefox** : déchiffrement des identifiants enregistrés (`key4.db` + `logins.json`), schémas 3DES-CBC et AES-256-CBC / PBES2, mot de passe maître optionnel. Lecture seule sur copie.
 
@@ -169,6 +171,13 @@ Chaque entrée affiche son nombre d'éléments entre parenthèses.
 - **Comptes synchronisés & extensions** : compte de synchronisation lié au profil (Chromium `account_info`, Firefox Sync) et extensions installées avec leurs permissions (`Extensions/` + manifestes, `extensions.json` Firefox).
 - **Derniers onglets ouverts** (sessions Chromium et Firefox/Tor, avec titre, date et état Ouvert / Fermé / Session précédente) et sa sous-partie **Onglets encore ouverts** (dernière session de chaque profil).
 - **Téléchargements**, **Géolocalisations** (une seule vue, sans doublons : adresses saisies, recherches cartographiques et coordonnées GPS extraites des URLs, avec carte Leaflet/OpenStreetMap intégrée ; les liens OSM s'ouvrent dans le navigateur), **VPN détectés**, **Récupérés (supprimés)**, **Crypto-actifs**.
+- **Traces qui survivent à l'effacement** :
+  - **URLs saisies au clavier** (transition « Saisie URL ») et **Saisies barre d'adresse** (texte tapé → page choisie : Network Action Predictor, `moz_inputhistory`) ;
+  - **Effacements détectés** : identifiants manquants dans les tables de visites et de téléchargements, et compteur `sqlite_sequence` supérieur au dernier identifiant ; les dates voisines bornent la période effacée (un trou en début de table peut venir de l'expiration automatique) ;
+  - **Engagement par site** et lecture de médias (`Preferences`), **Autorisations par site** (`permissions.sqlite`), **Sites HTTPS mémorisés** (HSTS, `SiteSecurityServiceState`) ;
+  - **Origine des téléchargements** : flux NTFS `Zone.Identifier` (zone, URL, page d'origine) relevés dans l'image E01 (Users, hors AppData) ou en auto-détection (Téléchargements, Bureau, Documents).
+- **Cache (index)** : URL, date de réponse, statut HTTP, type, serveur et fichier de contenu de chaque élément du cache Chromium (le carving complète).
+- **Applications web (IndexedDB)** : e-mails, numéros / comptes (WhatsApp `…@c.us`), URL et textes extraits des bases IndexedDB par origine (WhatsApp Web, Telegram, Discord, messageries web…).
 - **Éléments marqués** : récapitulatif de tous les marquages, avec chemin complet de la source et date du fichier.
 
 ### Navigation et interface

@@ -28,6 +28,11 @@ pub mod mibrowser;
 pub mod onion;
 pub mod doctext;
 pub mod deepscan;
+pub mod gaps;
+pub mod traces;
+pub mod zone;
+pub mod cache;
+pub mod indexeddb;
 pub mod case;
 pub mod views;
 
@@ -45,7 +50,7 @@ pub use profiles::{
     EXT_COLUMNS, SYNC_COLUMNS, SYNC_DEVICE_COLUMNS,
 };
 pub use views::{
-    b64_decode, build_darkweb, build_open_tabs, build_still_open_tabs, OPEN_TABS_COLUMNS, build_domain_summary, build_top_domains, DARKWEB_COLUMNS,
+    b64_decode, build_darkweb, build_open_tabs, build_still_open_tabs, build_merged, MERGED_VIEWS, OPEN_TABS_COLUMNS, build_domain_summary, build_top_domains, DARKWEB_COLUMNS,
     TOP_DOMAIN_COLUMNS, build_downloads, build_ga_cookies, build_geolocation,
     build_geopoints, build_heatmap, build_histogram, build_identity, build_online_services,
     build_recovered, build_search_terms, build_stats, build_timeline, build_vpn, carve_cache_html,
@@ -192,8 +197,17 @@ pub fn detect(path: &Path) -> Option<&'static str> {
     // verrouillee en live donc parfois illisible — on la reconnait quand meme.
     if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
         let n = name.to_ascii_lowercase();
+        if indexeddb::is_chromium_idb(path) {
+            return Some("chromium_indexeddb");
+        }
+        if n.ends_with(zone::ZONE_SUFFIX) {
+            return Some("zone_identifiers");
+        }
         if n.starts_with("webcachev") && n.ends_with(".dat") {
             return Some("ie_webcache");
+        }
+        if n == "sitesecurityservicestate.txt" || n == "sitesecurityservicestate.bin" {
+            return Some("firefox_hsts");
         }
         if n.starts_with("torrc") {
             let txt = std::fs::read_to_string(path).ok()?;
@@ -242,6 +256,14 @@ pub fn detect(path: &Path) -> Option<&'static str> {
     let has = |n: &str| t.contains(n);
     if mibrowser::history_table(&dbh).is_some() {
         Some("mibrowser")
+    } else if has("tabs") && dbh.columns("tabs").contains("last_viewed_time") {
+        Some("safari_tabs")
+    } else if indexeddb::is_firefox_idb(&dbh) {
+        Some("firefox_indexeddb")
+    } else if traces::is_predictor(&dbh) {
+        Some("chromium_predictor")
+    } else if traces::is_permissions(&dbh) {
+        Some("firefox_permissions")
     } else if has("moz_places") {
         Some("firefox_places")
     } else if has("moz_cookies") {
@@ -276,8 +298,18 @@ pub const TOR_BROWSER: &str = "Tor Browser";
 
 /// Firefox et ses dérivés (Tor Browser) : mêmes fichiers de profil.
 pub fn is_firefox_family(browser: &str) -> bool {
-    browser == "Firefox" || browser == TOR_BROWSER
+    browser == "Firefox" || browser == TOR_BROWSER || FIREFOX_FORKS.iter().any(|(_, n)| *n == browser)
 }
+
+/// Dérivés de Firefox reconnus par leur chemin (mêmes fichiers de profil).
+const FIREFOX_FORKS: &[(&str, &str)] = &[
+    ("mullvadbrowser", "Mullvad Browser"),
+    ("mullvad browser", "Mullvad Browser"),
+    ("librewolf", "LibreWolf"),
+    ("waterfox", "Waterfox"),
+    ("floorp", "Floorp"),
+    ("/zen/", "Zen Browser"),
+];
 
 /// `prefs.js` d'un Tor Browser : reconnaît un dossier Tor renommé.
 pub fn is_tor_prefs(text: &str) -> bool {
@@ -327,6 +359,9 @@ fn refine_browser(browser: &str, path: &str) -> String {
         if ["torbrowser", "tor browser", "tor-browser"].iter().any(|s| p.contains(s)) {
             return TOR_BROWSER.to_string();
         }
+        if let Some((_, name)) = FIREFOX_FORKS.iter().find(|(s, _)| p.contains(s)) {
+            return (*name).to_string();
+        }
     }
     if browser == CHROMIUM {
         let p = path.to_ascii_lowercase().replace('\\', "/");
@@ -347,6 +382,7 @@ fn labels(kind: &str) -> (&'static str, String) {
         "ie_webcache" => "Internet Explorer / Edge Legacy",
         "tor_state" | "tor_torrc" => TOR_BROWSER,
         "mibrowser" => mibrowser::MI_BROWSER,
+        "zone_identifiers" => zone::ZONE_BROWSER,
         _ => "?",
     };
     let kindlbl = match kind {
@@ -360,6 +396,11 @@ fn labels(kind: &str) -> (&'static str, String) {
         "chromium_favicons" => "Favicons",
         "chromium_preferences" => "Preferences",
         "chromium_session" => "Session (SNSS)",
+        "chromium_predictor" => "Network Action Predictor",
+        "firefox_permissions" => "permissions.sqlite",
+        "firefox_hsts" => "SiteSecurityServiceState",
+        "zone_identifiers" => "Zone.Identifier",
+        "chromium_indexeddb" | "firefox_indexeddb" => "IndexedDB",
         "firefox_places" => "places.sqlite",
         "firefox_cookies" => "cookies.sqlite",
         "firefox_formhistory" => "formhistory.sqlite",
@@ -367,6 +408,7 @@ fn labels(kind: &str) -> (&'static str, String) {
         "firefox_logins" => "logins.json",
         "firefox_session" => "sessionstore.jsonlz4",
         "safari_history" => "History.db",
+        "safari_tabs" => "BrowserState.db",
         "safari_downloads" => "Downloads.plist",
         "safari_bookmarks" => "Bookmarks.plist",
         "ie_webcache" => "WebCacheV01.dat (ESE)",
@@ -406,9 +448,12 @@ pub fn load_artifact(path_str: &str, evidence: Option<String>) -> Result<Artifac
         "ie_webcache" => ese::parse_ie_webcache(path)?,
         "tor_state" => tor::tor_state(path)?,
         "tor_torrc" => tor::tor_torrc(path)?,
+        "firefox_hsts" => traces::firefox_hsts(path)?,
+        "zone_identifiers" => zone::zone_categories(path)?,
+        "chromium_indexeddb" => indexeddb::chromium_indexeddb(path),
         _ => {
             let dbh = db::ReadOnlyDb::open(path)?;
-            match kind {
+            let mut cats = match kind {
                 "chromium_history" => parsers::chromium_history(&dbh)?,
                 "chromium_cookies" => parsers::chromium_cookies(&dbh)?,
                 "chromium_webdata" => parsers::chromium_webdata(&dbh)?,
@@ -422,8 +467,19 @@ pub fn load_artifact(path_str: &str, evidence: Option<String>) -> Result<Artifac
                 "firefox_favicons" => parsers::firefox_favicons(&dbh)?,
                 "safari_history" => parsers::safari_history(&dbh)?,
                 "mibrowser" => mibrowser::mi_browser(&dbh)?,
+                "chromium_predictor" => traces::chromium_predictor(&dbh)?,
+                "safari_tabs" => sessions::safari_tabs(&dbh)?,
+                "firefox_indexeddb" => indexeddb::firefox_indexeddb(&dbh)?,
+                "firefox_permissions" => traces::firefox_permissions(&dbh)?,
                 _ => vec![],
+            };
+            if kind == "firefox_places" {
+                cats.extend(traces::firefox_inputhistory(&dbh));
             }
+            if kind == "chromium_history" || kind == "firefox_places" {
+                cats.extend(gaps::history_gaps(&dbh, kind == "firefox_places"));
+            }
+            cats
         }
     };
 
@@ -490,6 +546,9 @@ mod browser_tests {
         assert_eq!(refine_browser(CHROMIUM, "C:/Users/x/AppData/Local/Google/Chrome/User Data/Default/History"), "Google Chrome");
         assert_eq!(refine_browser(CHROMIUM, "C:\\Users\\x\\AppData\\Local\\Microsoft\\Edge\\User Data\\Default\\History"), "Microsoft Edge");
         assert_eq!(refine_browser(CHROMIUM, "/x/BraveSoftware/Brave-Browser/User Data/Default/History"), "Brave");
+        assert_eq!(refine_browser("Firefox", "C:/Users/x/AppData/Roaming/librewolf/Profiles/a.default/places.sqlite"), "LibreWolf");
+        assert_eq!(refine_browser("Firefox", "D:/Mullvad Browser/Browser/MullvadBrowser/Data/Browser/profile.default/places.sqlite"), "Mullvad Browser");
+        assert!(super::is_firefox_family("Waterfox"));
         assert_eq!(refine_browser(CHROMIUM, "D:/dump/Vivaldi/User Data/Default/History"), "Vivaldi");
         // mobiles + éditeurs supplémentaires reconnus par signature de chemin
         assert_eq!(refine_browser(CHROMIUM, "/ffs/data/data/com.sec.android.app.sbrowser/app_sbrowser/Default/History"), "Samsung Internet");

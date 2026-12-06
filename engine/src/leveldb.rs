@@ -165,6 +165,11 @@ fn entries(b: &[u8]) -> Vec<(Vec<u8>, Vec<u8>)> {
     out
 }
 
+/// Décompression Snappy brute, pour les autres lecteurs (IndexedDB Firefox).
+pub(crate) fn snappy_raw(src: &[u8]) -> Option<Vec<u8>> {
+    snappy(src)
+}
+
 /// Décompression Snappy brute (format « block », sans en-tête de trame).
 fn snappy(src: &[u8]) -> Option<Vec<u8>> {
     let mut p = 0;

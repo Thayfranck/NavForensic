@@ -203,3 +203,24 @@ pub fn firefox_session(path: &Path) -> R<Vec<Category>> {
     }
     Ok(vec![Category::new("Onglets ouverts (session)", &["URL", "Titre", "Date", "Etat"], out)])
 }
+
+/// Safari iOS `BrowserState.db` : onglets ouverts, dont navigation privée.
+pub fn safari_tabs(db: &crate::db::ReadOnlyDb) -> R<Vec<Category>> {
+    let private = if db.columns("tabs").contains("private_browsing") { "private_browsing" } else { "0" };
+    let sql = format!("SELECT url, title, last_viewed_time, {private} FROM tabs ORDER BY last_viewed_time DESC");
+    let mut st = db.conn.prepare(&sql).map_err(|e| e.to_string())?;
+    let rows = st
+        .query_map([], |r| {
+            let mut x = Row::new();
+            x.set("URL", Cell::opt_text(r.get(0)?));
+            x.set("Titre", Cell::opt_text(r.get(1)?));
+            x.set("Date", Cell::opt_time(r.get::<_, Option<f64>>(2)?.and_then(crate::time::from_safari)));
+            x.set("Etat", Cell::text("Ouvert"));
+            x.set("Navigation privee", Cell::text(if r.get::<_, Option<i64>>(3)?.unwrap_or(0) != 0 { "Oui" } else { "Non" }));
+            Ok(x)
+        })
+        .map_err(|e| e.to_string())?
+        .flatten()
+        .collect();
+    Ok(vec![Category::new("Onglets ouverts (session)", &["URL", "Titre", "Date", "Etat", "Navigation privee"], rows)])
+}
