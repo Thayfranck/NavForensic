@@ -31,6 +31,11 @@ CREATE INDEX idx_lignes_categorie ON lignes(categorie_id);
 CREATE INDEX idx_lignes_artefact ON lignes(artefact_id);
 CREATE TABLE bibliotheque (
     id INTEGER PRIMARY KEY, categorie TEXT, titre TEXT, description TEXT, requete TEXT);
+-- Toutes les lignes avec leur navigateur, leur source et leur catégorie :
+-- json_extract(valeurs, '$.Colonne') lit une colonne (nom entre guillemets doubles s'il contient des espaces) ; dates en ms UTC.
+CREATE VIEW v_lignes AS
+    SELECT l.id, a.navigateur, a.preuve, a.chemin, c.nom AS categorie, l.valeurs
+    FROM lignes l JOIN categories c ON c.id = l.categorie_id JOIN artefacts a ON a.id = l.artefact_id;
 ";
 
 /// Requêtes prêtes à l'emploi : (catégorie, titre, description, requête).
@@ -65,6 +70,86 @@ pub const BIBLIOTHEQUE: &[(&str, &str, &str, &str)] = &[
     ("Intégrité", "Empreintes des sources",
      "Chemin et SHA-256 de chaque source chargée.",
      "SELECT navigateur, preuve, chemin, sha256 FROM artefacts ORDER BY navigateur;"),
+    // --- Effacements -----------------------------------------------------------
+    ("Effacements", "Effacements détectés (identifiants manquants)",
+     "Blocs d'identifiants manquants dans les visites et téléchargements ; les dates encadrent la période effacée. Un trou en « Debut » peut venir de l'expiration automatique.",
+     "SELECT navigateur, preuve, json_extract(valeurs,'$.Table') AS table_, json_extract(valeurs,'$.Position') AS position, json_extract(valeurs,'$.\"Premier id manquant\"') AS premier_id, json_extract(valeurs,'$.\"Dernier id manquant\"') AS dernier_id, json_extract(valeurs,'$.\"Lignes manquantes\"') AS lignes_manquantes, datetime(CAST(json_extract(valeurs,'$.\"Date avant\"') AS INTEGER)/1000,'unixepoch') AS date_avant_utc, datetime(CAST(json_extract(valeurs,'$.\"Date apres\"') AS INTEGER)/1000,'unixepoch') AS date_apres_utc FROM v_lignes WHERE categorie = 'Effacements detectes (identifiants manquants)' ORDER BY lignes_manquantes DESC;"),
+    ("Effacements", "Volume effacé par navigateur et par table",
+     "Total des lignes manquantes hors expiration de début de table.",
+     "SELECT navigateur, json_extract(valeurs,'$.Table') AS table_, COUNT(*) AS trous, SUM(json_extract(valeurs,'$.\"Lignes manquantes\"')) AS lignes_manquantes FROM v_lignes WHERE categorie = 'Effacements detectes (identifiants manquants)' AND json_extract(valeurs,'$.Position') NOT LIKE 'Debut%' GROUP BY navigateur, table_ ORDER BY lignes_manquantes DESC;"),
+    ("Effacements", "Sites engagés absents de l'historique",
+     "Origines au score d'engagement (Preferences) dont aucune URL ne figure dans l'historique : visites probablement effacées.",
+     "WITH h AS (SELECT DISTINCT lower(substr(r, 1, instr(r || '/', '/') - 1)) AS hote FROM (SELECT substr(u, instr(u, '://') + 3) AS r FROM (SELECT json_extract(valeurs,'$.URL') AS u FROM v_lignes WHERE categorie IN ('Visites','Historique (URLs)')) WHERE u LIKE '%://%')) SELECT e.navigateur, json_extract(e.valeurs,'$.Origine') AS origine, json_extract(e.valeurs,'$.Score') AS score, datetime(CAST(json_extract(e.valeurs,'$.\"Dernier engagement\"') AS INTEGER)/1000,'unixepoch') AS dernier_engagement_utc FROM v_lignes e WHERE e.categorie = 'Engagement par site (persiste apres effacement)' AND lower(replace(replace(replace(replace(json_extract(e.valeurs,'$.Origine'),'https://',''),'http://',''),':443',''),':80','')) NOT IN (SELECT hote FROM h) ORDER BY CAST(score AS REAL) DESC;"),
+    ("Effacements", "Sites HTTPS mémorisés absents de l'historique",
+     "Hôtes HSTS (SiteSecurityServiceState) sans aucune URL correspondante dans l'historique.",
+     "WITH h AS (SELECT DISTINCT lower(substr(r, 1, instr(r || '/', '/') - 1)) AS hote FROM (SELECT substr(u, instr(u, '://') + 3) AS r FROM (SELECT json_extract(valeurs,'$.URL') AS u FROM v_lignes WHERE categorie IN ('Visites','Historique (URLs)')) WHERE u LIKE '%://%')) SELECT s.navigateur, json_extract(s.valeurs,'$.Hote') AS hote, json_extract(s.valeurs,'$.\"Score (visites)\"') AS score, date(CAST(json_extract(s.valeurs,'$.\"Dernier acces\"') AS INTEGER)/1000,'unixepoch') AS dernier_acces FROM v_lignes s WHERE s.categorie = 'Sites HTTPS memorises (HSTS)' AND lower(json_extract(s.valeurs,'$.Hote')) NOT IN (SELECT hote FROM h) ORDER BY dernier_acces DESC;"),
+    // --- Saisies -----------------------------------------------------------------
+    ("Saisies", "URLs saisies au clavier",
+     "Visites dont l'adresse a été tapée dans la barre d'adresse (Chromium : Transition, Firefox : Type).",
+     "SELECT datetime(CAST(json_extract(valeurs,'$.\"Date visite\"') AS INTEGER)/1000,'unixepoch') AS date_utc, navigateur, json_extract(valeurs,'$.URL') AS url, json_extract(valeurs,'$.Titre') AS titre FROM v_lignes WHERE categorie = 'Visites' AND 'Saisie URL' IN (json_extract(valeurs,'$.Transition'), json_extract(valeurs,'$.Type')) ORDER BY date_utc DESC;"),
+    ("Saisies", "Texte tapé dans la barre d'adresse",
+     "Début de saisie et page finalement ouverte (Network Action Predictor, moz_inputhistory).",
+     "SELECT navigateur, json_extract(valeurs,'$.\"Texte saisi\"') AS texte_saisi, json_extract(valeurs,'$.URL') AS url, categorie FROM v_lignes WHERE categorie LIKE 'Saisies barre d''adresse%' ORDER BY texte_saisi;"),
+    // --- Traces persistantes ---------------------------------------------------------
+    ("Traces persistantes", "Engagement par site",
+     "Score d'engagement (Preferences Chromium), conservé après « Effacer l'historique ».",
+     "SELECT navigateur, json_extract(valeurs,'$.Origine') AS origine, CAST(json_extract(valeurs,'$.Score') AS REAL) AS score, datetime(CAST(json_extract(valeurs,'$.\"Dernier engagement\"') AS INTEGER)/1000,'unixepoch') AS dernier_engagement_utc FROM v_lignes WHERE categorie = 'Engagement par site (persiste apres effacement)' ORDER BY score DESC;"),
+    ("Traces persistantes", "Autorisations sensibles accordées",
+     "Caméra, micro, géolocalisation, notifications… autorisées par site (permissions.sqlite).",
+     "SELECT navigateur, json_extract(valeurs,'$.Origine') AS origine, json_extract(valeurs,'$.Autorisation') AS autorisation, datetime(CAST(json_extract(valeurs,'$.Date') AS INTEGER)/1000,'unixepoch') AS date_utc FROM v_lignes WHERE categorie = 'Autorisations par site' AND json_extract(valeurs,'$.Decision') = 'Autorisee' ORDER BY date_utc DESC;"),
+    ("Traces persistantes", "Sites HTTPS mémorisés (HSTS) récents",
+     "Hôtes HSTS du plus récemment accédé au plus ancien.",
+     "SELECT navigateur, json_extract(valeurs,'$.Hote') AS hote, json_extract(valeurs,'$.\"Score (visites)\"') AS score, date(CAST(json_extract(valeurs,'$.\"Dernier acces\"') AS INTEGER)/1000,'unixepoch') AS dernier_acces FROM v_lignes WHERE categorie = 'Sites HTTPS memorises (HSTS)' ORDER BY dernier_acces DESC LIMIT 500;"),
+    // --- Téléchargements -------------------------------------------------------------
+    ("Téléchargements", "Origine des fichiers (Zone.Identifier)",
+     "URL et page d'origine des fichiers téléchargés, relevées dans les flux NTFS.",
+     "SELECT json_extract(valeurs,'$.Fichier') AS fichier, json_extract(valeurs,'$.Zone') AS zone, json_extract(valeurs,'$.URL') AS url, json_extract(valeurs,'$.\"Page d''origine\"') AS page_origine, json_extract(valeurs,'$.Taille') AS taille_o, preuve FROM v_lignes WHERE categorie = 'Fichiers telecharges (Zone.Identifier)' ORDER BY fichier;"),
+    ("Téléchargements", "Fichiers sans trace dans l'historique des téléchargements",
+     "Fichiers à Zone.Identifier dont l'URL n'apparaît dans aucun historique de téléchargement : historique effacé, autre navigateur ou autre logiciel.",
+     "SELECT json_extract(z.valeurs,'$.Fichier') AS fichier, json_extract(z.valeurs,'$.URL') AS url, json_extract(z.valeurs,'$.\"Page d''origine\"') AS page_origine FROM v_lignes z WHERE z.categorie = 'Fichiers telecharges (Zone.Identifier)' AND json_extract(z.valeurs,'$.URL') <> '' AND json_extract(z.valeurs,'$.URL') NOT IN (SELECT url FROM telechargements WHERE url IS NOT NULL) ORDER BY fichier;"),
+    // --- Cache ---------------------------------------------------------------------------
+    ("Cache", "Éléments du cache (index) sur une période",
+     "Remplacer les deux dates (UTC) ; URL, statut, type et fichier de contenu.",
+     "SELECT datetime(CAST(json_extract(valeurs,'$.Date') AS INTEGER)/1000,'unixepoch') AS date_utc, navigateur, json_extract(valeurs,'$.URL') AS url, json_extract(valeurs,'$.Statut') AS statut, json_extract(valeurs,'$.Type') AS type, json_extract(valeurs,'$.Fichier') AS fichier FROM v_lignes WHERE categorie = 'Cache (index : URL, date, type)' AND date_utc BETWEEN '2026-01-01 00:00:00' AND '2026-12-31 23:59:59' ORDER BY date_utc;"),
+    ("Cache", "Types de contenus en cache par domaine",
+     "Nombre d'éléments en cache par domaine et type MIME.",
+     "SELECT substr(json_extract(valeurs,'$.URL'), instr(json_extract(valeurs,'$.URL'),'://')+3, instr(substr(json_extract(valeurs,'$.URL'), instr(json_extract(valeurs,'$.URL'),'://')+3)||'/','/')-1) AS domaine, json_extract(valeurs,'$.Type') AS type, COUNT(*) AS elements FROM v_lignes WHERE categorie = 'Cache (index : URL, date, type)' GROUP BY domaine, type ORDER BY elements DESC LIMIT 200;"),
+    // --- Applications web (IndexedDB) ------------------------------------------------------
+    ("Applications web", "Contacts, comptes et e-mails (IndexedDB)",
+     "Numéros, comptes WhatsApp (…@c.us) et adresses relevés dans les bases IndexedDB, par site.",
+     "SELECT json_extract(valeurs,'$.Origine') AS origine, json_extract(valeurs,'$.Type') AS type, json_extract(valeurs,'$.Valeur') AS valeur, json_extract(valeurs,'$.Occurrences') AS occurrences, navigateur FROM v_lignes WHERE categorie = 'Applications web (IndexedDB)' AND json_extract(valeurs,'$.Type') IN ('Email','Telephone / compte') ORDER BY origine, type;"),
+    ("Applications web", "Textes des applications web (IndexedDB)",
+     "Phrases relevées dans les bases IndexedDB (messages, brouillons, titres…), par site.",
+     "SELECT json_extract(valeurs,'$.Origine') AS origine, json_extract(valeurs,'$.Valeur') AS texte, json_extract(valeurs,'$.Occurrences') AS occurrences FROM v_lignes WHERE categorie = 'Applications web (IndexedDB)' AND json_extract(valeurs,'$.Type') = 'Texte' ORDER BY origine;"),
+    // --- Réseaux sociaux / messageries ---------------------------------------------------------
+    ("Réseaux sociaux", "Comptes connectés (cookies de session)",
+     "Cookies d'identifiant ou de session des réseaux sociaux : c_user (Facebook), ds_user_id (Instagram), twid (X)… La valeur est chiffrée sous Chromium.",
+     "SELECT navigateur, json_extract(valeurs,'$.Hote') AS hote, json_extract(valeurs,'$.Nom') AS cookie, coalesce(json_extract(valeurs,'$.Valeur'), json_extract(valeurs,'$.\"Valeur / chiffrement\"')) AS valeur, datetime(CAST(json_extract(valeurs,'$.\"Dernier acces\"') AS INTEGER)/1000,'unixepoch') AS dernier_acces_utc FROM v_lignes WHERE categorie = 'Cookies' AND json_extract(valeurs,'$.Nom') IN ('c_user','xs','ds_user_id','sessionid','twid','auth_token','uid_tt','li_at','reddit_session','wa_ul','stel_ssid','sc-a-session') ORDER BY hote, cookie;"),
+    ("Réseaux sociaux", "Contacts WhatsApp (liens wa.me / send?phone=)",
+     "Numéros de téléphone ouverts via un lien WhatsApp, dans toutes les URL.",
+     "SELECT DISTINCT navigateur, categorie, json_extract(valeurs,'$.URL') AS url FROM v_lignes WHERE json_extract(valeurs,'$.URL') LIKE '%wa.me/%' OR json_extract(valeurs,'$.URL') LIKE '%whatsapp.com/send%phone=%' ORDER BY url;"),
+    ("Réseaux sociaux", "Invitations de groupes et serveurs",
+     "Liens d'invitation WhatsApp, Discord et Telegram dans toutes les URL.",
+     "SELECT DISTINCT navigateur, categorie, json_extract(valeurs,'$.URL') AS url FROM v_lignes WHERE json_extract(valeurs,'$.URL') LIKE '%chat.whatsapp.com/%' OR json_extract(valeurs,'$.URL') LIKE '%discord.gg/%' OR json_extract(valeurs,'$.URL') LIKE '%discord.com/invite/%' OR json_extract(valeurs,'$.URL') LIKE '%t.me/+%' OR json_extract(valeurs,'$.URL') LIKE '%t.me/joinchat%' ORDER BY url;"),
+    ("Réseaux sociaux", "Profils Facebook consultés (profile.php?id=)",
+     "Identifiants numériques des profils Facebook ouverts, avec le titre de la page (nom affiché).",
+     "SELECT navigateur, json_extract(valeurs,'$.URL') AS url, json_extract(valeurs,'$.Titre') AS titre, datetime(CAST(json_extract(valeurs,'$.\"Date visite\"') AS INTEGER)/1000,'unixepoch') AS date_utc FROM v_lignes WHERE json_extract(valeurs,'$.URL') LIKE '%facebook.com/profile.php?id=%' ORDER BY date_utc DESC;"),
+    ("Réseaux sociaux", "Activité par réseau social et par jour",
+     "Visites par jour sur WhatsApp, Snapchat, Discord, Facebook, Instagram, Telegram, X, TikTok.",
+     "SELECT date(CAST(json_extract(valeurs,'$.\"Date visite\"') AS INTEGER)/1000,'unixepoch') AS jour, CASE WHEN json_extract(valeurs,'$.URL') LIKE '%whatsapp.%' OR json_extract(valeurs,'$.URL') LIKE '%wa.me%' THEN 'WhatsApp' WHEN json_extract(valeurs,'$.URL') LIKE '%snapchat.%' THEN 'Snapchat' WHEN json_extract(valeurs,'$.URL') LIKE '%discord%' THEN 'Discord' WHEN json_extract(valeurs,'$.URL') LIKE '%facebook.%' OR json_extract(valeurs,'$.URL') LIKE '%messenger.com%' THEN 'Facebook' WHEN json_extract(valeurs,'$.URL') LIKE '%instagram.%' THEN 'Instagram' WHEN json_extract(valeurs,'$.URL') LIKE '%telegram.%' OR json_extract(valeurs,'$.URL') LIKE '%t.me/%' THEN 'Telegram' WHEN json_extract(valeurs,'$.URL') LIKE '%://x.com%' OR json_extract(valeurs,'$.URL') LIKE '%twitter.com%' THEN 'X' WHEN json_extract(valeurs,'$.URL') LIKE '%tiktok.%' THEN 'TikTok' END AS service, COUNT(*) AS visites FROM v_lignes WHERE categorie = 'Visites' AND service IS NOT NULL GROUP BY jour, service ORDER BY jour DESC, visites DESC;"),
+    // --- Onglets, dark web, comptes ------------------------------------------------------------
+    ("Onglets", "Onglets encore ouverts",
+     "Onglets de la dernière session de chaque profil, non fermés.",
+     "SELECT navigateur, datetime(CAST(json_extract(valeurs,'$.Date') AS INTEGER)/1000,'unixepoch') AS date_utc, json_extract(valeurs,'$.URL') AS url, json_extract(valeurs,'$.Titre') AS titre, json_extract(valeurs,'$.\"Navigation privee\"') AS navigation_privee, preuve FROM v_lignes WHERE categorie = 'Onglets ouverts (session)' AND json_extract(valeurs,'$.Etat') = 'Ouvert' ORDER BY date_utc DESC;"),
+    ("Dark web", "Adresses .onion dans toutes les lignes",
+     "Toute ligne mentionnant une adresse .onion, quelle que soit la catégorie.",
+     "SELECT navigateur, categorie, preuve, valeurs FROM v_lignes WHERE valeurs LIKE '%.onion%' LIMIT 1000;"),
+    ("Comptes", "Identifiants enregistrés",
+     "Sites pour lesquels un identifiant est mémorisé (sans mot de passe).",
+     "SELECT navigateur, coalesce(json_extract(valeurs,'$.\"URL origine\"'), json_extract(valeurs,'$.Hote')) AS site, json_extract(valeurs,'$.\"Nom utilisateur\"') AS utilisateur, json_extract(valeurs,'$.Utilisations') AS utilisations FROM v_lignes WHERE categorie LIKE 'Identifiants%' ORDER BY site;"),
+    ("Résultats cochés", "Tables des résultats exportés",
+     "Tables res_… créées pour les résultats cochés à l'export (à interroger par SELECT * FROM <table>).",
+     "SELECT name AS table_resultat FROM sqlite_master WHERE type = 'table' AND name LIKE 'res\\_%' ESCAPE '\\' ORDER BY name;"),
 ];
 
 #[derive(Debug, Clone, Serialize)]
@@ -289,5 +374,21 @@ mod tests {
     fn noms_de_colonnes() {
         assert_eq!(snake_col("Dernière utilisation"), "derniere_utilisation");
         assert_eq!(snake_col("Taille (o)"), "taille_o");
+    }
+
+    #[test]
+    fn toutes_les_requetes_de_la_bibliotheque_s_executent() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("b.sqlite");
+        export_sqlite(&sample(), &p, "UTC", &BTreeSet::new(), &[]).unwrap();
+        let c = Connection::open(&p).unwrap();
+        for (cat, titre, _, req) in BIBLIOTHEQUE {
+            let mut st = c.prepare(req).unwrap_or_else(|e| panic!("{cat} / {titre} : {e}"));
+            let n = st.column_count();
+            let mut rows = st.query([]).unwrap();
+            while let Some(r) = rows.next().unwrap_or_else(|e| panic!("{cat} / {titre} : {e}")) {
+                let _ = (0..n).map(|i| r.get_ref(i).unwrap()).count();
+            }
+        }
     }
 }

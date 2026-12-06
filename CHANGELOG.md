@@ -4,6 +4,27 @@ Toutes les modifications notables de NavForensics sont consignées ici.
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) ;
 le versionnement suit [SemVer](https://semver.org/lang/fr/) à partir de 2.x.
 
+## [2.20.0]
+
+### Ajouté
+- **Bibliothèque de requêtes SQLite enrichie** (25 nouvelles requêtes, table `bibliotheque`) :
+  effacements détectés et volume effacé, sites engagés ou HSTS absents de l'historique (visites
+  probablement effacées), URLs saisies et texte tapé dans la barre d'adresse, engagement,
+  autorisations sensibles accordées, HSTS récents, origine des fichiers (Zone.Identifier) et
+  fichiers sans trace dans l'historique des téléchargements, cache par période et par type,
+  contacts / comptes / e-mails et textes IndexedDB, comptes de réseaux sociaux connectés
+  (cookies), liens wa.me, invitations de groupes et serveurs, profils Facebook consultés,
+  activité par réseau social et par jour, onglets encore ouverts, .onion dans toutes les lignes,
+  identifiants enregistrés, tables `res_…` exportées.
+- Vue SQL **`v_lignes`** : chaque ligne avec navigateur, source et catégorie, colonnes lisibles
+  par `json_extract(valeurs, '$."Colonne"')`. Les requêtes fonctionnent quels que soient les
+  résultats cochés à l'export.
+
+### Modifié
+- Colonne Résultats : les blocs à sous-lignes (Derniers onglets ouverts, URLs saisies,
+  Engagement par site, Réseaux sociaux / messageries) sont **fermés par défaut** et se déplient
+  par leur chevron, comme les éléments d'identité et les mots de passe.
+
 ## [2.19.0]
 
 ### Ajouté

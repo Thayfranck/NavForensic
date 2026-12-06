@@ -813,6 +813,7 @@ const HELP_GUIDE: { t: string; items: string[] }[] = [
     items: [
       "Colonne gauche : un bloc par navigateur, avec ses sous-onglets (historique, favoris, cookies, téléchargements…). Chaque entrée affiche son nombre entre parenthèses.",
       "Colonne Résultats : éléments d'identité (par catégories dépliantes : paiement, téléphones, emails, adresses, identité civile, sécurité sociale, véhicules), téléchargements, géolocalisations (adresses saisies, recherches cartographiques et coordonnées GPS sur carte, sans doublons), derniers onglets ouverts (état Ouvert / Fermé / Session précédente) avec la sous-partie « Onglets encore ouverts », VPN, éléments récupérés, crypto-actifs, top des domaines, dark web (.onion), réseaux sociaux, stockage cloud, synchronisation, appareils synchronisés, appareils Cast (Media Router), extensions, IOC, mots de passe Firefox, recherches / mots-clés, éléments marqués.",
+      "Colonne Résultats : les blocs qui ont des sous-lignes (onglets, URLs saisies, engagement, réseaux sociaux, identité, mots de passe) sont fermés par défaut ; cliquez sur le chevron ▸ pour les déplier.",
       "Les colonnes d'affichage s'adaptent automatiquement au contenu. Double-clic sur la poignée à droite d'un en-tête : la colonne s'ajuste à la largeur de son texte le plus long.",
       "Tailles affichées en octets, Ko, Mo ou Go (base 1024) ; la valeur exacte en octets apparaît au survol et dans le détail. Le tri reste numérique et les exports conservent les octets.",
     ],
@@ -1051,9 +1052,37 @@ function rowTimeMs(r: Row): number | null {
 export function App() {
   const [over, setOver] = useState<Overview[]>([]);
   const [groups, setGroups] = useState<BrowserGroup[]>([]);
-  // Éléments d'identité : bloc et catégories fermés par défaut.
+  // Colonne Résultats : tout bloc qui a des sous-lignes est fermé par défaut.
   const [collapsed, setCollapsed] = useState<Set<string>>(
-    () => new Set(["identity", ...IDENT_GROUPS.map((g) => "identity:" + g.key), "passwords"])
+    () =>
+      new Set([
+        "identity",
+        ...IDENT_GROUPS.map((g) => "identity:" + g.key),
+        "passwords",
+        "res:opentabs",
+        "res:typed",
+        "res:engagement",
+        "res:social",
+      ])
+  );
+  const toggleCollapsed = (k: string) =>
+    setCollapsed((prev) => {
+      const n = new Set(prev);
+      if (n.has(k)) n.delete(k);
+      else n.add(k);
+      return n;
+    });
+  // Chevron d'un bloc dépliable (le clic ne sélectionne pas la vue).
+  const chev = (k: string) => (
+    <span
+      className="chev"
+      onClick={(e) => {
+        e.stopPropagation();
+        toggleCollapsed(k);
+      }}
+    >
+      {collapsed.has(k) ? "▸" : "▾"}
+    </span>
   );
   const [sel, setSel] = useState<Selection | null>(null);
   const [view, setView] = useState<View | null>(null);
@@ -2540,12 +2569,14 @@ export function App() {
                 className={"node top" + (sel?.kind === "opentabs" ? " sel" : "")}
                 onClick={() => setSel({ kind: "opentabs" })}
                 title="Onglets des sessions enregistrées (Chromium, Firefox), du plus récent au plus ancien"
-              >🗂️ Derniers onglets ouverts ({resCounts.opentabs ?? 0})</div>
-              <div
-                className={"node child" + (sel?.kind === "opentabs_live" ? " sel" : "")}
-                onClick={() => setSel({ kind: "opentabs_live" })}
-                title="Onglets présents dans la dernière session de chaque profil (non fermés)"
-              >🟢 Onglets encore ouverts ({resCounts.opentabs_live ?? 0})</div>
+              >{chev("res:opentabs")}🗂️ Derniers onglets ouverts ({resCounts.opentabs ?? 0})</div>
+              {!collapsed.has("res:opentabs") && (
+                <div
+                  className={"node child" + (sel?.kind === "opentabs_live" ? " sel" : "")}
+                  onClick={() => setSel({ kind: "opentabs_live" })}
+                  title="Onglets présents dans la dernière session de chaque profil (non fermés)"
+                >🟢 Onglets encore ouverts ({resCounts.opentabs_live ?? 0})</div>
+              )}
               {(
                 [
                   ["typed", "⌨️ URLs saisies au clavier", "Visites dont l'URL a été tapée dans la barre d'adresse (transition « Saisie URL »)", "top"],
@@ -2558,14 +2589,20 @@ export function App() {
                   ["cacheidx", "🗃️ Cache (index)", "Éléments du cache HTTP lus par l'index : URL, date, statut, type, serveur, fichier de contenu", "top"],
                   ["idb", "💬 Applications web (IndexedDB)", "E-mails, numéros, URL et textes trouvés dans les bases IndexedDB des sites (WhatsApp Web, Telegram, Discord…)", "top"],
                 ] as [string, string, string, string][]
-              ).map(([k, label, tip, lvl]) => (
-                <div
-                  key={k}
-                  className={`node ${lvl}` + (sel?.kind === "merged" && sel.key === k ? " sel" : "")}
-                  onClick={() => setSel({ kind: "merged", key: k, label: label.replace(/^\S+ /, "") })}
-                  title={tip}
-                >{label} ({resCounts["merged_" + k] ?? 0})</div>
-              ))}
+              ).map(([k, label, tip, lvl], i, all) => {
+                // Sous-ligne : rattachée au dernier bloc de premier niveau qui la précède.
+                const parent = all.slice(0, i + 1).reverse().find((x) => x[3] === "top")?.[0] ?? k;
+                if (lvl === "child" && collapsed.has("res:" + parent)) return null;
+                const hasChildren = lvl === "top" && all[i + 1]?.[3] === "child";
+                return (
+                  <div
+                    key={k}
+                    className={`node ${lvl}` + (sel?.kind === "merged" && sel.key === k ? " sel" : "")}
+                    onClick={() => setSel({ kind: "merged", key: k, label: label.replace(/^\S+ /, "") })}
+                    title={tip}
+                  >{hasChildren && chev("res:" + k)}{label} ({resCounts["merged_" + k] ?? 0})</div>
+                );
+              })}
               {(
                 [
                   ["social", "👥 Réseaux sociaux / messageries", ["Reseau social", "Messagerie"]],
@@ -2576,9 +2613,9 @@ export function App() {
                   key={k}
                   className={"node top" + (sel?.kind === "online" && sel.label === label ? " sel" : "")}
                   onClick={() => setSel({ kind: "online", types, label })}
-                >{label} ({resCounts[k] ?? 0})</div>
+                >{k === "social" && chev("res:social")}{label} ({resCounts[k] ?? 0})</div>
               )).flatMap((node, i) =>
-                i !== 0
+                i !== 0 || collapsed.has("res:social")
                   ? [node]
                   : [
                       node,

@@ -1,4 +1,4 @@
-# NavForensics 2.19.0 (Tauri + React)
+# NavForensics 2.20.0 (Tauri + React)
 
 NavForensics est une application de bureau forensique écrite en Rust (Tauri 2) + React/TypeScript. Elle lit **en lecture seule** les bases de données des navigateurs extraites via X-Ways ou d'une image E01 (Chromium, Firefox, Safari, Internet Explorer / Edge Legacy, sur bureau comme sur mobile), en tire des vues d'analyse (chronologie interactive, domaines, identité, géolocalisations, téléchargements, VPN, crypto-actifs, mots de passe Firefox, etc.), **récupère les enregistrements supprimés** par carving SQLite, et génère un rapport horodaté — **HTML ou PDF** — avec empreinte **SHA-256** pour chaque export.
 
@@ -212,6 +212,8 @@ Extraction des adresses (Bitcoin legacy/P2SH/bech32, Ethereum/EVM, Litecoin, Tro
 > **Note sur le déchiffrement Firefox.** Le déchiffrement suit l'algorithme NSS de référence. Il doit être vérifié sur un profil réel avant usage probatoire.
 
 ### Base SQLite unique
+
+Bibliothèque de requêtes (table `bibliotheque`) couvrant aussi les ajouts récents : effacements détectés, sites présents dans les traces persistantes mais absents de l'historique, URLs saisies, autorisations, HSTS, origine des téléchargements (Zone.Identifier) et fichiers sans trace dans l'historique, cache, IndexedDB (contacts, textes), comptes de réseaux sociaux connectés, liens wa.me, invitations de groupes, profils Facebook consultés, activité par réseau social, onglets encore ouverts, .onion. La vue `v_lignes` expose chaque ligne avec son navigateur, sa source et sa catégorie (`json_extract(valeurs, '$."Colonne"')`).
 
 - Menu **Export › Base SQLite (tous navigateurs)** : tous les artefacts chargés dans un seul fichier SQLite.
 - Tables `artefacts`, `categories` et `lignes` (contenu brut, JSON), reliées par clés étrangères ; tables de synthèse `chronologie`, `telechargements`, `domaines`, `medias_consultes` reliées aux sources par la colonne `navigateur` ; table `bibliotheque` avec 10 requêtes prêtes à l'emploi ; table `meta`.
