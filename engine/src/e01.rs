@@ -256,11 +256,16 @@ pub(crate) fn safe_name(name: &str) -> Option<String> {
 
 /// Enfants d'un répertoire : (nom, est_répertoire). Noms Win32 dédoublonnés.
 fn list_dir(fs: &NtfsFs<OffsetReaderAny>, path: &str) -> Vec<(String, bool)> {
-    list_dir_sized(fs, path).into_iter().map(|(n, d, _)| (n, d)).collect()
+    list_dir_sized(fs, path, |_, n| !n.starts_with('$')).into_iter().map(|(n, d, _)| (n, d)).collect()
 }
 
-/// Comme `list_dir`, avec la taille (attribut $FILE_NAME, indicative).
-fn list_dir_sized(fs: &NtfsFs<OffsetReaderAny>, path: &str) -> Vec<(String, bool, u64)> {
+/// Les métafichiers `$MFT`, `$Extend`… n'existent qu'à la racine ; `$Recycle.Bin` y reste visible.
+fn keep_ntfs_name(dir: &str, name: &str) -> bool {
+    !(dir.is_empty() && name.starts_with('$')) || name.eq_ignore_ascii_case("$Recycle.Bin")
+}
+
+/// Comme `list_dir`, avec la taille (attribut $FILE_NAME, indicative) ; `keep(dossier, nom)` filtre.
+fn list_dir_sized(fs: &NtfsFs<OffsetReaderAny>, path: &str, keep: fn(&str, &str) -> bool) -> Vec<(String, bool, u64)> {
     let rec = match fs.resolve_path(path) {
         Ok(n) => n,
         Err(_) => return vec![],
@@ -278,7 +283,7 @@ fn list_dir_sized(fs: &NtfsFs<OffsetReaderAny>, path: &str) -> Vec<(String, bool
     for e in entries {
         if let Some(fnm) = e.file_name {
             let name = fnm.name;
-            if name == "." || name.starts_with('$') {
+            if name == "." || !keep(path, &name) {
                 continue;
             }
             let is_dir = fnm.flags & FILE_ATTR_DIR != 0;
@@ -758,7 +763,7 @@ struct NtfsVol(NtfsFs<OffsetReaderAny>);
 
 impl VolumeFs for NtfsVol {
     fn list(&mut self, rel: &str) -> Vec<FsEntry> {
-        list_dir_sized(&self.0, rel).into_iter().map(|(name, is_dir, size)| FsEntry { name, is_dir, size }).collect()
+        list_dir_sized(&self.0, rel, keep_ntfs_name).into_iter().map(|(name, is_dir, size)| FsEntry { name, is_dir, size }).collect()
     }
     fn read(&mut self, rel: &str, cap: u64) -> Option<Vec<u8>> {
         // La taille de l'index peut être périmée : on lit au plus cap+1 octets.
@@ -793,6 +798,8 @@ impl VolumeFs for Ext4Vol {
 struct FatVol {
     fs: FatFs<OffsetReaderAny>,
     known: std::collections::HashMap<String, FatEntry>,
+    /// Premiers clusters des dossiers déjà listés : une entrée corrompue pointant vers un ancêtre ne boucle pas.
+    listed: std::collections::HashSet<u32>,
 }
 
 impl VolumeFs for FatVol {
@@ -801,8 +808,8 @@ impl VolumeFs for FatVol {
             self.fs.root().unwrap_or_default()
         } else {
             match self.known.get(rel).cloned() {
-                Some(d) => self.fs.list(&d).unwrap_or_default(),
-                None => return vec![],
+                Some(d) if self.listed.insert(d.first) => self.fs.list(&d).unwrap_or_default(),
+                _ => return vec![],
             }
         };
         let mut out = Vec::new();
@@ -843,7 +850,7 @@ pub(crate) fn volumes(image_path: &str) -> R<Vec<(String, Box<dyn VolumeFs>)>> {
     for (i, (base, len)) in fat.iter().copied().enumerate() {
         let Ok(reader) = open_window(&img, base, wide(len)) else { continue };
         if let Ok(fs) = FatFs::open(reader) {
-            out.push((format!("FAT {}/{}", i + 1, fat.len()), Box::new(FatVol { fs, known: Default::default() })));
+            out.push((format!("FAT {}/{}", i + 1, fat.len()), Box::new(FatVol { fs, known: Default::default(), listed: Default::default() })));
         }
     }
     if out.is_empty() {
@@ -966,6 +973,13 @@ mod tests {
         let r = extract_browser_files_with(img.to_str().unwrap(), tmp.path(), &|m| msgs.borrow_mut().push(m.to_string()));
         assert!(r.is_err());
         assert_eq!(msgs.borrow().first().map(String::as_str), Some("Ouverture de l'image…"));
+    }
+
+    #[test]
+    fn keep_ntfs_name_garde_la_corbeille() {
+        assert!(!super::keep_ntfs_name("", "$MFT"));
+        assert!(super::keep_ntfs_name("", "$Recycle.Bin"));
+        assert!(super::keep_ntfs_name("$Recycle.Bin/S-1-5", "$R1.txt"));
     }
 
     #[test]

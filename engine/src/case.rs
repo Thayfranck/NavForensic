@@ -28,8 +28,18 @@ pub struct CaseFile {
     pub hashes: BTreeMap<String, String>,
 }
 
+/// Clé « évidence #n » (n = rang parmi les bases de même libellé, dans l'ordre de
+/// chargement) : plusieurs profils portent le même libellé (« Default / History »).
 pub fn hashes_of(arts: &[Artifact]) -> BTreeMap<String, String> {
-    arts.iter().filter(|a| a.sha256 != "—").map(|a| (a.evidence.clone(), a.sha256.clone())).collect()
+    let mut count: BTreeMap<&str, usize> = BTreeMap::new();
+    arts.iter()
+        .filter(|a| a.sha256 != "—")
+        .map(|a| {
+            let n = count.entry(&a.evidence).or_default();
+            *n += 1;
+            (format!("{} #{n}", a.evidence), a.sha256.clone())
+        })
+        .collect()
 }
 
 /// Écarts entre les empreintes enregistrées et les bases rechargées, triés.
@@ -102,6 +112,15 @@ mod tests {
     }
 
     #[test]
+    fn libelles_identiques_gardes_separement() {
+        let ev = "Default / History";
+        let saved = hashes_of(&[art(ev, "h1"), art("x", "—"), art(ev, "h2")]);
+        assert_eq!(saved.len(), 2);
+        let r = compare_hashes(&saved, &[art(ev, "h1"), art(ev, "h2x")], &[]);
+        assert_eq!(r, vec![format!("Empreinte différente : {ev} #2")]);
+    }
+
+    #[test]
     fn format_inconnu_refuse() {
         let t = tempfile::tempdir().unwrap();
         let p = t.path().join("c.nfcase");
@@ -111,11 +130,11 @@ mod tests {
 
     #[test]
     fn comparer_empreintes_signale_absente_et_modifiee() {
-        let saved: BTreeMap<String, String> = [("S1/a".into(), "h1".into()), ("S1/b".into(), "h2".into())].into();
+        let saved: BTreeMap<String, String> = [("S1/a #1".into(), "h1".into()), ("S1/b #1".into(), "h2".into())].into();
         let msgs = compare_hashes(&saved, &[art("S1/a", "h1x")], &["D:/img.E01".into()]);
         assert_eq!(
             msgs,
-            ["Base absente au rechargement : S1/b", "Empreinte différente : S1/a", "Source introuvable : D:/img.E01"]
+            ["Base absente au rechargement : S1/b #1", "Empreinte différente : S1/a #1", "Source introuvable : D:/img.E01"]
         );
     }
 }

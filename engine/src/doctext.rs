@@ -6,6 +6,8 @@ use std::io::Read;
 
 const MAX_MEMBER: u64 = 32 * 1024 * 1024;
 const MAX_MEMBERS: usize = 2000;
+/// Budget cumulé de texte produit par fichier (les plafonds par membre ne bornent pas la somme).
+const TOTAL_MAX_BYTES: u64 = 128 << 20;
 
 /// (sous-partie, texte) ; sous-partie vide = le fichier lui-même.
 pub fn texts(name: &str, data: &[u8]) -> Vec<(String, String)> {
@@ -56,19 +58,38 @@ fn find(h: &[u8], n: &[u8]) -> Option<usize> {
 }
 
 pub(crate) fn texts_capped(name: &str, data: &[u8], cap: u64) -> Vec<(String, String)> {
-    let mut out = Vec::new();
+    texts_budget(name, data, cap, TOTAL_MAX_BYTES)
+}
+
+/// Ajoute les textes d'une unité s'ils tiennent tous dans le budget restant.
+fn push(out: &mut Vec<(String, String)>, rem: &mut u64, sub: &str, ts: Vec<String>) {
+    let n: u64 = ts.iter().map(|t| t.len() as u64).sum();
+    if n <= *rem {
+        *rem -= n;
+        out.extend(ts.into_iter().map(|t| (sub.to_string(), t)));
+    }
+}
+
+/// Invariant : la somme des longueurs des textes renvoyés est <= `total`.
+fn texts_budget(name: &str, data: &[u8], cap: u64, total: u64) -> Vec<(String, String)> {
+    let (mut out, mut rem) = (Vec::new(), total);
     if data.starts_with(b"PK\x03\x04") {
         let Ok(mut z) = zip::ZipArchive::new(std::io::Cursor::new(data)) else {
-            return plain(data).into_iter().map(|t| (String::new(), t)).collect();
+            push(&mut out, &mut rem, "", plain(data));
+            return out;
         };
         for i in 0..z.len().min(MAX_MEMBERS) {
+            let lim = cap.min(rem);
+            if lim == 0 {
+                break;
+            }
             let Ok(mut f) = z.by_index(i) else { continue };
-            if f.is_dir() || f.size() > cap {
+            if f.is_dir() || f.size() > lim {
                 continue;
             }
             let member = f.name().to_string();
             let mut buf = Vec::new();
-            if f.by_ref().take(cap).read_to_end(&mut buf).is_err() {
+            if f.by_ref().take(lim).read_to_end(&mut buf).is_err() {
                 continue;
             }
             let low = member.to_ascii_lowercase();
@@ -79,10 +100,13 @@ pub(crate) fn texts_capped(name: &str, data: &[u8], cap: u64) -> Vec<(String, St
             } else {
                 plain(&buf)
             };
-            out.extend(parts.into_iter().map(|t| (member.clone(), t)));
+            push(&mut out, &mut rem, &member, parts);
         }
     } else if data.starts_with(b"%PDF") {
-        out.extend(pdf(data, cap).into_iter().map(|t| (String::new(), t)));
+        // Le PDF brut d'abord, puis chaque flux décompressé tant que le budget le permet.
+        for t in pdf(data, cap.min(rem)) {
+            push(&mut out, &mut rem, "", vec![t]);
+        }
     } else {
         let low = name.to_ascii_lowercase();
         let parts = if low.ends_with(".html") || low.ends_with(".htm") || low.ends_with(".xml") {
@@ -90,7 +114,7 @@ pub(crate) fn texts_capped(name: &str, data: &[u8], cap: u64) -> Vec<(String, St
         } else {
             plain(data)
         };
-        out.extend(parts.into_iter().map(|t| (String::new(), t)));
+        push(&mut out, &mut rem, "", parts);
     }
     out
 }
@@ -144,6 +168,22 @@ mod tests {
     fn utf16le() {
         let s: Vec<u8> = format!("x {}.onion", a()).encode_utf16().flat_map(|u| u.to_le_bytes()).collect();
         assert!(found(&texts("x.txt", &s)));
+    }
+
+    #[test]
+    fn texte_commencant_par_pk_scanne() {
+        let d = format!("PK notes http://{}.onion", a());
+        assert!(found(&texts("x.txt", d.as_bytes())));
+    }
+
+    #[test]
+    fn budget_total_plafonne() {
+        let m = [b'x'; 100];
+        let names: Vec<String> = (0..10).map(|i| format!("{i}.bin")).collect();
+        let files: Vec<(&str, &[u8])> = names.iter().map(|n| (n.as_str(), &m[..])).collect();
+        let r = texts_budget("x.zip", &zip_of(&files), 1000, 250);
+        let somme: usize = r.iter().map(|(_, t)| t.len()).sum();
+        assert!(somme <= 250 && somme >= 200, "somme = {somme}");
     }
 
     #[test]

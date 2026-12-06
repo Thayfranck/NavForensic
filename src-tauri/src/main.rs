@@ -63,14 +63,13 @@ fn now_ms() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
 }
 
-/// Inscrit une source chargée par les boutons simples (scellé = nom du premier élément).
-fn register(sources: &Mutex<Vec<SourceSpec>>, kind: &str, paths: Vec<String>) {
-    let scelle = paths
-        .first()
-        .and_then(|p| Path::new(p).file_name())
-        .map(|n| n.to_string_lossy().to_string())
-        .unwrap_or_else(|| kind.to_string());
-    lock_src(sources).push(SourceSpec { scelle, kind: kind.into(), paths, deep: false, added_ms: now_ms() });
+/// Inscrit une source chargée par les boutons simples, si elle a chargé quelque chose.
+/// Scellé vide : à la réouverture du cas, elle est rejouée par le même code, libellés inchangés.
+fn register(sources: &Mutex<Vec<SourceSpec>>, kind: &str, paths: Vec<String>, sum: Result<LoadSummary, String>) -> Result<LoadSummary, String> {
+    if sum.as_ref().is_ok_and(|s| s.loaded > 0) {
+        lock_src(sources).push(SourceSpec { scelle: String::new(), kind: kind.into(), paths, deep: false, added_ms: now_ms() });
+    }
+    sum
 }
 
 type Arts = Mutex<Vec<Artifact>>;
@@ -277,12 +276,9 @@ fn load_into_with(
 
 #[tauri::command]
 fn add_paths(state: tauri::State<AppState>, paths: Vec<String>) -> Result<LoadSummary, String> {
-    register(&state.sources, "fichiers", paths.clone());
     let arts = &state.arts;
-    run(move || {
-        let mut a = lock(arts);
-        load_into(&mut a, paths)
-    })
+    let p = paths.clone();
+    register(&state.sources, "fichiers", paths, run(move || load_into(&mut lock(arts), p)))
 }
 
 #[tauri::command]
@@ -290,9 +286,8 @@ async fn load_e01(app: tauri::AppHandle, path: String) -> Result<LoadSummary, St
     // Hors du thread principal : la fenêtre reste réactive et affiche l'avancement.
     tauri::async_runtime::spawn_blocking(move || {
         let state = tauri::Manager::state::<AppState>(&app);
-        register(&state.sources, "e01", vec![path.clone()]);
         let emit = emitter(&app);
-        load_e01_job(&state.arts, &path, &emit)
+        register(&state.sources, "e01", vec![path.clone()], load_e01_job(&state.arts, &path, &emit))
     })
     .await
     .map_err(|e| e.to_string())?
@@ -327,9 +322,31 @@ fn load_e01_job(
     })?
 }
 
+/// Source sans scellé (boutons simples) : rejouée par le code de son premier chargement.
+fn load_legacy(arts: &Mutex<Vec<Artifact>>, spec: &SourceSpec, emit: &(dyn Fn(&str, u32, u32) + Sync)) -> LoadSummary {
+    let present: Vec<String> = spec.paths.iter().filter(|p| Path::new(p).exists()).cloned().collect();
+    let mut sum = LoadSummary { loaded: 0, errors: vec![] };
+    let mut merge = |s: LoadSummary| {
+        sum.loaded += s.loaded;
+        sum.errors.extend(s.errors);
+    };
+    match spec.kind.as_str() {
+        "auto" => merge(load_into(&mut lock(arts), autodetect_paths())),
+        "fichiers" => merge(load_into(&mut lock(arts), present)),
+        "dossier" => present.iter().for_each(|p| merge(load_into(&mut lock(arts), nf::scan_folder(p)))),
+        "cache" => present.iter().for_each(|p| merge(cache_job(arts, p))),
+        "e01" => present.iter().for_each(|p| merge(load_e01_job(arts, p, emit).unwrap_or_else(|e| LoadSummary { loaded: 0, errors: vec![e] }))),
+        k => merge(LoadSummary { loaded: 0, errors: vec![format!("Type de source inconnu : {k}")] }),
+    }
+    sum
+}
+
 /// Charge une source nommée (plusieurs images E01 possibles), avec l'analyse
 /// approfondie si demandée. Les chemins absents sont signalés, pas bloquants.
 fn load_source(arts: &Mutex<Vec<Artifact>>, spec: &SourceSpec, emit: &(dyn Fn(&str, u32, u32) + Sync)) -> LoadSummary {
+    if spec.scelle.is_empty() {
+        return load_legacy(arts, spec, emit);
+    }
     let mut sum = LoadSummary { loaded: 0, errors: vec![] };
     let sc = spec.scelle.as_str();
     let merge = |sum: &mut LoadSummary, s: LoadSummary| {
@@ -475,8 +492,13 @@ async fn open_case(app: tauri::AppHandle, path: String) -> Result<OpenedCase, St
             summary.errors.extend(s.errors.into_iter().filter(|e| !e.starts_with("Source introuvable")));
         }
         *lock_src(&state.sources) = file.sources.clone();
-        *lock_tags(&state.tags) = serde_json::from_value(file.tags.clone()).unwrap_or_default();
-        let warnings = nf::case::compare_hashes(&file.hashes, &lock(&state.arts), &missing);
+        let (tags, tag_err) = match serde_json::from_value(file.tags.clone()) {
+            Ok(t) => (t, None),
+            Err(e) => (vec![], Some(format!("Marquages illisibles dans le cas : {e}"))),
+        };
+        *lock_tags(&state.tags) = tags;
+        let mut warnings = nf::case::compare_hashes(&file.hashes, &lock(&state.arts), &missing);
+        warnings.extend(tag_err);
         Ok(OpenedCase { case: file.case, summary, warnings })
     })
     .await
@@ -485,32 +507,27 @@ async fn open_case(app: tauri::AppHandle, path: String) -> Result<OpenedCase, St
 
 #[tauri::command]
 fn add_folder(state: tauri::State<AppState>, folder: String) -> Result<LoadSummary, String> {
-    register(&state.sources, "dossier", vec![folder.clone()]);
     let arts = &state.arts;
-    run(move || {
-        let found = nf::scan_folder(&folder);
-        let mut a = lock(arts);
-        load_into(&mut a, found)
-    })
+    let f = folder.clone();
+    register(&state.sources, "dossier", vec![folder], run(move || load_into(&mut lock(arts), nf::scan_folder(&f))))
 }
 
 #[tauri::command]
 fn add_cache(state: tauri::State<AppState>, folder: String) -> Result<LoadSummary, String> {
-    register(&state.sources, "cache", vec![folder.clone()]);
     let arts = &state.arts;
-    run(move || {
-        let art = nf::carve_cache_urls(Path::new(&folder), None);
-        let ok = !art.categories.is_empty();
-        lock(arts).push(art);
-        LoadSummary {
-            loaded: if ok { 1 } else { 0 },
-            errors: if ok {
-                vec![]
-            } else {
-                vec!["Aucune URL extraite".into()]
-            },
-        }
-    })
+    let f = folder.clone();
+    let sum = run(move || cache_job(arts, &f));
+    register(&state.sources, "cache", vec![folder], sum)
+}
+
+fn cache_job(arts: &Mutex<Vec<Artifact>>, folder: &str) -> LoadSummary {
+    let art = nf::carve_cache_urls(Path::new(folder), None);
+    let ok = !art.categories.is_empty();
+    lock(arts).push(art);
+    LoadSummary {
+        loaded: if ok { 1 } else { 0 },
+        errors: if ok { vec![] } else { vec!["Aucune URL extraite".into()] },
+    }
 }
 
 #[tauri::command]
@@ -1426,9 +1443,8 @@ fn autodetect_paths() -> Vec<String> {
 
 #[tauri::command]
 fn autodetect(state: tauri::State<AppState>) -> Result<LoadSummary, String> {
-    lock_src(&state.sources).push(SourceSpec { scelle: "Poste local".into(), kind: "auto".into(), paths: vec![], deep: false, added_ms: now_ms() });
     let arts = &state.arts;
-    run(move || {
+    let sum = run(move || {
         let paths = autodetect_paths();
         if paths.is_empty() {
             return LoadSummary {
@@ -1442,7 +1458,8 @@ fn autodetect(state: tauri::State<AppState>) -> Result<LoadSummary, String> {
         }
         let mut a = lock(arts);
         load_into(&mut a, paths)
-    })
+    });
+    register(&state.sources, "auto", vec![], sum)
 }
 
 #[tauri::command]

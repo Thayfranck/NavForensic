@@ -32,6 +32,18 @@ le versionnement suit [SemVer](https://semver.org/lang/fr/) à partir de 2.x.
   coordonnées GPS (carte intégrée), sans doublons ; la vue « Points géolocalisés » disparaît.
 - Recherche des adresses .onion nettement plus rapide sur les gros fichiers.
 
+### Corrigé (repris de la PR #1, implémentation parallèle fusionnée)
+- .onion : pas de faux positif sur le base64 aléatoire ni la prose découpée ; caractères
+  non ASCII (K de Kelvin) exclus ; adresse sans suffixe exigée en jeton isolé d'une seule casse.
+- Analyse approfondie : zones système (Windows, Program Files) parcourues « noms seulement »
+  pour retrouver un Tor caché ; corbeille NTFS (`$Recycle.Bin`) visitée ; boucles de dossiers
+  FAT et volumes anormaux (plafond de 20 millions d'entrées) maîtrisés.
+- Documents : budget total de texte extrait par fichier (128 Mo).
+- Cas : bases de même libellé contrôlées séparément ; une source chargée par les boutons
+  simples est rejouée à l'identique (plus de fausses « bases absentes ») ; marquages illisibles
+  signalés.
+- Un seul chargement à la fois sous la fenêtre de progression.
+
 ## [2.14.0]
 
 ### Ajouté

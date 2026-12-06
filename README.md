@@ -123,7 +123,7 @@ cargo test -p navforensics-engine
 ### Navigateurs et artefacts
 
 - **Chromium** : History (historique, visites, téléchargements, recherches), Cookies, Web Data (autofill), Login Data (métadonnées), Bookmarks, Shortcuts, Top Sites, Favicons, Preferences, Session (SNSS).
-- **Navigateurs reconnus par signature de chemin** : Google Chrome, Microsoft Edge, Brave, Opera / Opera GX, Vivaldi, Yandex, Arc, Chromium, Samsung Internet, UC Browser, y compris les paquets Android (`com.*`) et les conteneurs iOS.
+- **Navigateurs reconnus par signature de chemin** : Google Chrome, Microsoft Edge, Brave, Opera / Opera GX, Vivaldi, Yandex, Arc, Chromium, **Tor Browser** (profil reconnu par le chemin ou par le contenu de `prefs.js`, y compris dossier renommé ; `Data/Tor/state` et `torrc` analysés), **Mi Browser** (`browser2.db`), Samsung Internet, UC Browser, y compris les paquets Android (`com.*`) et les conteneurs iOS.
 - **Firefox** : places, cookies, formhistory, logins.json, favicons, sessionstore.
 - **Safari** : History.db, Downloads.plist, Bookmarks.plist (macOS et iOS).
 - **Internet Explorer / Edge Legacy** : `WebCacheV01.dat` (base ESE/EDB) lue par un parseur Rust pur — historique, cache, cookies, stockage DOM, avec le compte Windows isolé dans une colonne dédiée.

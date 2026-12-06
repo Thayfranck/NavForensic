@@ -1336,7 +1336,11 @@ export function App() {
     const id = setInterval(() => setTick((t) => t + 1), 1000);
     return () => clearInterval(id);
   }, [progress !== null]);
+  // Les raccourcis clavier restent actifs sous la modale : un seul chargement à la fois.
+  const busy = useRef(false);
   const withProgress = async <T,>(title: string, job: () => Promise<T>): Promise<T> => {
+    if (busy.current) throw new Error("Un chargement est déjà en cours.");
+    busy.current = true;
     setProgress({ title, message: "", done: 0, total: 0, start: Date.now() });
     const unlisten = await listen<{ message: string; done: number; total: number }>("load-progress", (e) =>
       setProgress((p) => (p ? { ...p, ...e.payload } : p)),
@@ -1346,6 +1350,7 @@ export function App() {
     } finally {
       unlisten();
       setProgress(null);
+      busy.current = false;
     }
   };
 

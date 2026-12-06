@@ -16,6 +16,8 @@ fn tree(root: &Path) {
     c.execute_batch("CREATE TABLE moz_places(id INTEGER PRIMARY KEY, url TEXT, title TEXT, visit_count INTEGER, last_visit_date INTEGER); CREATE TABLE moz_historyvisits(id INTEGER PRIMARY KEY, place_id INT, visit_date INT, visit_type INT, from_visit INT);").unwrap();
     drop(c);
     write(root, "Users/u/AppData/Roaming/x/state", STATE.as_bytes());
+    // Zone système : parcourue « noms seulement », Tor y reste détecté.
+    write(root, "Windows/Temp/cache/state", STATE.as_bytes());
     write(root, "Users/u/Desktop/Tor Browser/Browser/TorBrowser/Data/Tor/torrc", b"UseBridges 1\nBridge obfs4 1.2.3.4:443 X\n");
     write(root, "Users/u/AppData/Roaming/Mozilla/Firefox/Profiles/a.default/prefs.js", b"user_pref(\"browser.startup.page\", 3);\n");
 }
@@ -31,6 +33,7 @@ fn tor_dissimule_trouve_et_extrait() {
     assert_eq!(prof.dir, "Users/u/Documents/compta/2019");
     assert!(prof.hidden);
     assert!(hits.iter().any(|h| h.signature == "Fichier state Tor" && h.hidden));
+    assert!(hits.iter().any(|h| h.dir == "Windows/Temp/cache" && h.signature == "Fichier state Tor"), "Tor caché sous Windows");
     assert!(hits.iter().filter(|h| h.dir.contains("Desktop/Tor Browser")).all(|h| !h.hidden));
     assert!(hits.iter().any(|h| h.dir.contains("Desktop/Tor Browser")));
     assert!(!hits.iter().any(|h| h.dir.contains("Firefox")), "prefs.js Firefox ordinaire");

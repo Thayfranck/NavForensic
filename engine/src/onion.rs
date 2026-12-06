@@ -86,7 +86,8 @@ fn re(cell: &'static OnceLock<Regex>, pat: &str) -> &'static Regex {
 
 fn strict_re() -> &'static Regex {
     static R: OnceLock<Regex> = OnceLock::new();
-    re(&R, r"(?i)\b(?:[a-z0-9-]+\.)*([a-z2-7]{56}|[a-z2-7]{16})\.onion\b")
+    // Classes ASCII explicites : sous (?i), [a-z] accepte aussi le K de Kelvin (U+212A) et ſ (U+017F).
+    re(&R, r"\b(?:[a-zA-Z0-9-]+\.)*([a-zA-Z2-7]{56}|[a-zA-Z2-7]{16})\.(?i:onion)\b")
 }
 
 fn context(text: &str, start: usize, end: usize) -> String {
@@ -145,8 +146,19 @@ fn scan(text: &str, first_form: Option<&'static str>, out: &mut Vec<OnionHit>, s
         // si ses 56 lettres ne sont pas contiguës.
         let pos: Vec<(u8, usize)> = raw.bytes().enumerate().filter(|(_, b)| b.is_ascii_alphanumeric()).map(|(i, b)| (b.to_ascii_lowercase(), i)).collect();
         let letters: Vec<u8> = pos.iter().map(|p| p.0).collect();
+        // De la prose découpée produit des fenêtres séparées : on exige alors « onion » à proximité.
+        let b = norm.as_bytes();
+        let near_onion = b[m.start()..(m.end() + 64).min(b.len())].to_ascii_lowercase().windows(5).any(|w| w == b"onion");
         for (i, w) in letters.windows(56).enumerate() {
             let separated = pos[i + 55].1 - pos[i].1 != 55;
+            if separated && !near_onion {
+                continue;
+            }
+            // Sans séparateur : jeton isolé de 56 caractères, d'une seule casse (sinon tout
+            // texte base64 d'un disque finit par produire une fenêtre valide).
+            if !separated && !standalone_token(b, m.start() + pos[i].1, m.start() + pos[i + 55].1 + 1) {
+                continue;
+            }
             // Une adresse v3 se termine par « d » (version 3) ; de la prose découpée
             // en mots ne contient presque jamais de chiffre 2-7 : exigé si séparateurs.
             if w[55] != b'd' || (separated && !w.iter().any(|b| (b'2'..=b'7').contains(b))) {
@@ -159,6 +171,14 @@ fn scan(text: &str, first_form: Option<&'static str>, out: &mut Vec<OnionHit>, s
             }
         }
     }
+}
+
+/// `b[start..end]` est un jeton alphanumérique entier, d'une seule casse.
+fn standalone_token(b: &[u8], start: usize, end: usize) -> bool {
+    let tok = &b[start..end];
+    (start == 0 || !b[start - 1].is_ascii_alphanumeric())
+        && b.get(end).is_none_or(|c| !c.is_ascii_alphanumeric())
+        && (!tok.iter().any(u8::is_ascii_uppercase) || !tok.iter().any(u8::is_ascii_lowercase))
 }
 
 /// Plages [début, fin) couvrant les 400 octets avant chaque « onion » et le mot lui-même, fusionnées.
@@ -227,6 +247,43 @@ mod tests {
     }
     fn forms(t: &str) -> Vec<(String, &'static str)> {
         find_onions(t).into_iter().map(|h| (h.address, h.form)).collect()
+    }
+
+    // Repris de la PR #1 : garde-fous contre les faux positifs.
+    #[test]
+    fn prose_fragmentee_sans_onion_ignoree() {
+        let a = a();
+        let spaced = a.as_bytes().chunks(8).map(|c| std::str::from_utf8(c).unwrap()).collect::<Vec<_>>().join(" ");
+        assert!(find_onions(&spaced).is_empty());
+        assert_eq!(forms(&format!("{spaced} .onion")), vec![(format!("{a}.onion"), "Obfusque")]);
+    }
+
+    #[test]
+    fn kelvin_non_ascii_exclu() {
+        let a = a();
+        assert!(find_onions(&format!("{}\u{212A}{}.onion", &a[..27], &a[28..])).iter().all(|h| h.address.is_ascii()));
+    }
+
+    #[test]
+    fn base64_aleatoire_sans_faux_positif() {
+        const ALPH: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        let mut x: u64 = 7;
+        let mut text = String::with_capacity(4 << 20);
+        while text.len() < 4 << 20 {
+            x = x.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            text.push(if (x >> 20) % 77 == 0 { '\n' } else { ALPH[((x >> 33) % 64) as usize] as char });
+        }
+        let bad: Vec<_> = forms(&text).into_iter().filter(|(_, f)| matches!(*f, "Sans suffixe" | "Obfusque")).collect();
+        assert!(bad.is_empty(), "{bad:?}");
+    }
+
+    #[test]
+    fn sans_suffixe_dans_un_jeton_plus_long_ignore() {
+        let a = a();
+        assert!(find_onions(&format!("x{a}")).is_empty());
+        let mixed: String = a.chars().enumerate().map(|(i, c)| if i % 2 == 0 { c.to_ascii_uppercase() } else { c }).collect();
+        assert!(find_onions(&format!("clé: {mixed} fin")).is_empty());
+        assert_eq!(forms(&format!("clé: {} fin", a.to_ascii_uppercase())), vec![(format!("{a}.onion"), "Sans suffixe")]);
     }
 
     #[test]

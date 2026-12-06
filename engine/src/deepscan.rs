@@ -73,26 +73,39 @@ fn ext_excluded(name: &str) -> bool {
     name.rsplit_once('.').is_some_and(|(_, e)| EXCLUDED_EXT.contains(&e.to_ascii_lowercase().as_str()))
 }
 
-/// Parcours en profondeur ; `visit` reçoit chaque fichier non exclu (y compris
-/// ceux dont l'extension est exclue, pour les signatures de nom).
-pub fn walk(fs: &mut dyn VolumeFs, visit: &mut dyn FnMut(&mut dyn VolumeFs, &str, &FsEntry), progress: &dyn Fn(&str)) {
-    let mut stack = vec![(String::new(), 0usize)];
-    let mut n: u64 = 0;
-    while let Some((dir, depth)) = stack.pop() {
+/// Garde-fou contre un volume corrompu : au-delà, le parcours s'arrête.
+const MAX_ENTRIES: u64 = 20_000_000;
+
+/// Visiteur : (volume, chemin relatif, entrée, zone système). En zone système
+/// (Windows, Program Files…), seuls les noms et fichiers de configuration Tor comptent.
+pub type Visit<'a> = dyn FnMut(&mut dyn VolumeFs, &str, &FsEntry, bool) + 'a;
+
+/// Parcours en profondeur ; `visit` reçoit chaque fichier (y compris ceux dont
+/// l'extension est exclue, pour les signatures de nom), sauf fichiers d'échange.
+pub fn walk(fs: &mut dyn VolumeFs, visit: &mut Visit, progress: &dyn Fn(&str)) {
+    let mut stack = vec![(String::new(), 0usize, false)];
+    let (mut n, mut entries): (u64, u64) = (0, 0);
+    while let Some((dir, depth, excl_dir)) = stack.pop() {
         for e in fs.list(&dir) {
             if e.name == "." || e.name == ".." {
                 continue;
             }
+            entries += 1;
+            if entries > MAX_ENTRIES {
+                progress(&format!("{MAX_ENTRIES} entrées atteintes — parcours interrompu (volume anormal ?)"));
+                return;
+            }
             let rel = if dir.is_empty() { e.name.clone() } else { format!("{dir}/{}", e.name) };
-            if is_excluded(&rel) {
+            if !e.is_dir && EXCLUDED_FILES.contains(&e.name.to_lowercase().as_str()) {
                 continue;
             }
+            let excl = excl_dir || is_excluded(&rel);
             if e.is_dir {
                 if depth < MAX_DEPTH {
-                    stack.push((rel, depth + 1));
+                    stack.push((rel, depth + 1, excl));
                 }
             } else {
-                visit(fs, &rel, &e);
+                visit(fs, &rel, &e, excl);
                 n += 1;
                 if n % 500 == 0 {
                     progress(&format!("{n} fichiers parcourus — {dir}"));
@@ -160,7 +173,7 @@ fn scan(fs: &mut dyn VolumeFs, out: &Path, progress: &dyn Fn(&str), onions: bool
     let mut seen_hit: HashSet<(String, &'static str)> = HashSet::new();
     let mut to_extract: Vec<String> = Vec::new();
     {
-        let mut visit = |fs: &mut dyn VolumeFs, rel: &str, e: &FsEntry| {
+        let mut visit = |fs: &mut dyn VolumeFs, rel: &str, e: &FsEntry, excluded: bool| {
             r.files_seen += 1;
             let dir = parent(rel).to_string();
             let low = e.name.to_ascii_lowercase();
@@ -179,8 +192,9 @@ fn scan(fs: &mut dyn VolumeFs, out: &Path, progress: &dyn Fn(&str), onions: bool
             if rx(&EXE, r"(?i)^(?:tor|lyrebird|obfs4proxy|snowflake-client|conjure-client)(?:\.exe)?$").is_match(&e.name) {
                 hit("Executable Tor / transport", &mut r);
             }
-            let read_for_onion = onions && !ext_excluded(&e.name);
-            let tor_candidate = low == "prefs.js" || low.starts_with("torrc") || no_ext;
+            let read_for_onion = onions && !excluded && !ext_excluded(&e.name);
+            // En zone système, les fichiers sans extension volumineux ne peuvent pas être un state Tor.
+            let tor_candidate = low == "prefs.js" || low.starts_with("torrc") || (no_ext && !(excluded && e.size > 1 << 20));
             if !(read_for_onion || tor_candidate) {
                 return;
             }
@@ -301,9 +315,12 @@ mod tests {
             std::fs::write(f, b"x").unwrap();
         }
         let mut seen = vec![];
-        walk(&mut LocalDir(t.path().into()), &mut |_, rel, _| seen.push(rel.to_string()), &|_| {});
+        walk(&mut LocalDir(t.path().into()), &mut |_, rel, _, excl| seen.push((rel.to_string(), excl)), &|_| {});
         seen.sort();
-        assert_eq!(seen, ["Users/u/Desktop/d.docx", "a/b/c.txt"]);
+        assert_eq!(
+            seen,
+            [("Users/u/Desktop/d.docx".into(), false), ("Windows/x.txt".into(), true), ("a/b/c.txt".into(), false)]
+        );
     }
 
     #[test]
