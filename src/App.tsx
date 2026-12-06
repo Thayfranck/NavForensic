@@ -444,6 +444,7 @@ type Selection =
   | { kind: "extensions" }
   | { kind: "opentabs_live" }
   | { kind: "merged"; key: string; label: string }
+  | { kind: "social"; app: string; label: string }
   | { kind: "heatmap" }
   | { kind: "media" }
   | { kind: "html" }
@@ -790,6 +791,7 @@ const HELP_GUIDE: { t: string; items: string[] }[] = [
       "Origine des téléchargements : flux NTFS Zone.Identifier (zone, URL du fichier, page d'origine) des fichiers de Users (hors AppData) d'une image E01, ou de Téléchargements / Bureau / Documents en auto-détection.",
       "Cache (index) : cache HTTP Chromium lu par son index (blockfile ou Simple cache) — URL, date de réponse, statut, type, serveur, fichier de contenu.",
       "Applications web (IndexedDB) : e-mails, numéros / comptes (WhatsApp …@c.us), URL et textes extraits des bases IndexedDB de chaque site (Chromium et Firefox).",
+      "Réseaux sociaux / messageries : une sous-ligne par application (WhatsApp, Snapchat, Discord, Facebook / Messenger, Instagram, Telegram, X, TikTok, LinkedIn, Reddit) regroupe le compte connecté (cookie c_user, ds_user_id, twid… : identifiant utilisateur), les identifiants enregistrés, les contacts (numéros wa.me, comptes …@c.us, e-mails relevés dans IndexedDB), les profils consultés (avec le nom tiré du titre de la page), les conversations, groupes, serveurs et invitations, les fichiers reçus ou téléchargés et les pages visitées ; occurrences, première et dernière date, navigateurs.",
       "Firefox et dérivés : LibreWolf, Waterfox, Floorp, Zen et Mullvad Browser sont reconnus (chemin) ; Safari iOS : onglets ouverts de BrowserState.db, avec la navigation privée.",
     ],
   },
@@ -1298,6 +1300,9 @@ export function App() {
       } else if (sel.kind === "opentabs_live") {
         const v = await api.stillOpenTabs();
         setView({ title: "Onglets encore ouverts (dernière session de chaque profil)", sha: "—", ...v });
+      } else if (sel.kind === "social") {
+        const v = await api.socialView(sel.app);
+        setView({ title: `${sel.label} — compte, contacts, profils, conversations, fichiers`, sha: "—", ...v });
       } else if (sel.kind === "merged") {
         const v = await api.mergedView(sel.key);
         setView({ title: sel.label, sha: "—", ...v });
@@ -1929,6 +1934,8 @@ export function App() {
             ? sel.browser
             : sel.kind === "merged"
             ? sel.key
+            : sel.kind === "social"
+            ? sel.app
             : null;
         await api.exportView(sel.kind, term, noisy, path, tz, format);
       }
@@ -2496,7 +2503,34 @@ export function App() {
                   className={"node top" + (sel?.kind === "online" && sel.label === label ? " sel" : "")}
                   onClick={() => setSel({ kind: "online", types, label })}
                 >{label} ({resCounts[k] ?? 0})</div>
-              ))}
+              )).flatMap((node, i) =>
+                i !== 0
+                  ? [node]
+                  : [
+                      node,
+                      ...(
+                        [
+                          ["whatsapp", "WhatsApp"],
+                          ["snapchat", "Snapchat"],
+                          ["discord", "Discord"],
+                          ["facebook", "Facebook / Messenger"],
+                          ["instagram", "Instagram"],
+                          ["telegram", "Telegram"],
+                          ["x", "X (Twitter)"],
+                          ["tiktok", "TikTok"],
+                          ["linkedin", "LinkedIn"],
+                          ["reddit", "Reddit"],
+                        ] as [string, string][]
+                      ).map(([app, name]) => (
+                        <div
+                          key={"social_" + app}
+                          className={"node child" + (sel?.kind === "social" && sel.app === app ? " sel" : "")}
+                          onClick={() => setSel({ kind: "social", app, label: name })}
+                          title="Compte connecté (cookies), identifiants, contacts (numéros, comptes, e-mails IndexedDB), profils consultés, conversations, groupes / serveurs, invitations, fichiers reçus, pages visitées"
+                        >{name} ({resCounts["social_" + app] ?? 0})</div>
+                      )),
+                    ],
+              )}
               <div
                 className={"node top" + (sel?.kind === "geolocation" ? " sel" : "")}
                 onClick={() => setSel({ kind: "geolocation" })}

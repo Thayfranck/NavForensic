@@ -216,6 +216,7 @@ export const api = {
   openTabs: () => invoke<ViewData>("open_tabs"),
   extensions: () => invoke<ViewData>("extensions"),
   stillOpenTabs: () => invoke<ViewData>("still_open_tabs"),
+  socialView: (app: string) => invoke<ViewData>("social_view", { app }),
   mergedView: (key: string) => invoke<ViewData>("merged_view", { key }),
   addSource: (spec: SourceSpec) => invoke<LoadSummary>("add_source", { spec }),
   listSources: () => invoke<SourceSpec[]>("list_sources"),

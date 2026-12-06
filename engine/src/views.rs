@@ -142,7 +142,7 @@ pub fn build_timeline(arts: &[Artifact], include: &BTreeSet<String>) -> Vec<Row>
     events
 }
 
-fn host_of(url: &str) -> String {
+pub(crate) fn host_of(url: &str) -> String {
     let s = url.trim();
     let after = s.split("://").nth(1).unwrap_or(s);
     let host = after.split(['/', '?', '#']).next().unwrap_or("");
@@ -328,7 +328,7 @@ fn query_param(url: &str, keys: &[&str]) -> Option<String> {
     None
 }
 
-fn row_first_time(r: &Row, columns: &[String]) -> Option<i64> {
+pub(crate) fn row_first_time(r: &Row, columns: &[String]) -> Option<i64> {
     for c in columns {
         if let Some(Cell::Time(ms)) = r.get(c) {
             return Some(*ms);
@@ -803,7 +803,7 @@ pub const DARKWEB_COLUMNS: &[&str] = &[
 ];
 
 /// Navigateur affiché : Tor Browser est un Firefox, reconnu à son chemin.
-fn browser_label(art: &Artifact) -> String {
+pub(crate) fn browser_label(art: &Artifact) -> String {
     let p = art.path.to_lowercase().replace(['\\', '/', '_', ' '], "");
     if p.contains("torbrowser") {
         "Tor Browser".to_string()

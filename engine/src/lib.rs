@@ -33,6 +33,7 @@ pub mod traces;
 pub mod zone;
 pub mod cache;
 pub mod indexeddb;
+pub mod social;
 pub mod case;
 pub mod views;
 

@@ -1025,6 +1025,9 @@ fn results_counts(
         m.insert("darkweb".to_string(), nf::build_darkweb(&a).len());
         m.insert("opentabs".to_string(), nf::build_open_tabs(&a).len());
         m.insert("opentabs_live".to_string(), nf::build_still_open_tabs(&a).len());
+        for (k, _, _, _) in nf::social::SOCIAL_APPS {
+            m.insert(format!("social_{k}"), nf::social::build_social_app(&a, k).len());
+        }
         for (k, _, _) in nf::MERGED_VIEWS {
             m.insert(format!("merged_{k}"), nf::build_merged(&a, k).map_or(0, |v| v.1.len()));
         }
@@ -1283,6 +1286,13 @@ fn extensions(state: tauri::State<AppState>) -> Result<ViewData, String> {
         let a = lock(arts);
         ViewData { columns: cols_vec(nf::EXT_COLUMNS), rows: nf::build_extensions(&a) }
     })
+}
+
+/// Réseau social / messagerie : éléments d'une application (`nf::social::SOCIAL_APPS`).
+#[tauri::command]
+fn social_view(state: tauri::State<AppState>, app: String) -> Result<ViewData, String> {
+    let arts = &state.arts;
+    run(move || ViewData { columns: cols_vec(nf::social::SOCIAL_COLUMNS), rows: nf::social::build_social_app(&lock(arts), &app) })
 }
 
 /// Vue fusionnée (`nf::MERGED_VIEWS`) : une catégorie de toutes les sources.
@@ -1731,6 +1741,11 @@ fn export_view(
             "darkweb" => (cols_vec(nf::DARKWEB_COLUMNS), nf::build_darkweb(&a), "Dark web"),
             "opentabs" => (cols_vec(nf::OPEN_TABS_COLUMNS), nf::build_open_tabs(&a), "Derniers onglets ouverts"),
             "opentabs_live" => (cols_vec(nf::OPEN_TABS_COLUMNS), nf::build_still_open_tabs(&a), "Onglets encore ouverts"),
+            "social" => {
+                let key = term.clone().unwrap_or_default();
+                let name = nf::social::SOCIAL_APPS.iter().find(|a| a.0 == key).map_or("Reseau social", |a| a.1);
+                (cols_vec(nf::social::SOCIAL_COLUMNS), nf::social::build_social_app(&a, &key), name)
+            }
             "merged" => {
                 let key = term.clone().unwrap_or_default();
                 let (c, r) = nf::build_merged(&a, &key).ok_or("Vue inconnue")?;
@@ -1948,6 +1963,7 @@ fn main() {
             extensions,
             still_open_tabs,
             merged_view,
+            social_view,
             quit,
             heatmap,
             load_e01,

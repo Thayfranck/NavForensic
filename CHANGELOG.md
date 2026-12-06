@@ -4,6 +4,17 @@ Toutes les modifications notables de NavForensics sont consignées ici.
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) ;
 le versionnement suit [SemVer](https://semver.org/lang/fr/) à partir de 2.x.
 
+## [2.18.0]
+
+### Ajouté
+- **Réseaux sociaux / messageries par application** : sous-lignes WhatsApp, Snapchat, Discord,
+  Facebook / Messenger, Instagram, Telegram, X, TikTok, LinkedIn et Reddit. Chacune regroupe le
+  compte connecté (cookies de session, identifiant utilisateur), les identifiants enregistrés,
+  les contacts (numéros wa.me, comptes `…@c.us`, e-mails IndexedDB), les profils consultés, les
+  conversations, groupes, serveurs et invitations, les publications, les fichiers reçus ou
+  téléchargés et les pages visitées, avec occurrences, première et dernière date et navigateurs.
+  Vues exportables.
+
 ## [2.17.0]
 
 ### Ajouté
