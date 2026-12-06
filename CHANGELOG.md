@@ -4,6 +4,15 @@ Toutes les modifications notables de NavForensics sont consignées ici.
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) ;
 le versionnement suit [SemVer](https://semver.org/lang/fr/) à partir de 2.x.
 
+## [2.17.0]
+
+### Ajouté
+- **Ajustement automatique des colonnes** : double-clic sur la poignée à droite d'un en-tête,
+  la colonne prend la largeur de son texte le plus long (en-tête et lignes affichées).
+- **Tailles lisibles** : colonnes Taille, Reçu et Total affichées en octets, Ko, Mo ou Go
+  (base 1024) ; valeur exacte en octets au survol et dans le détail. Tri numérique conservé ;
+  les exports gardent les octets exacts.
+
 ## [2.16.1]
 
 ### Corrigé

@@ -1,4 +1,4 @@
-# NavForensics 2.16.1 (Tauri + React)
+# NavForensics 2.17.0 (Tauri + React)
 
 NavForensics est une application de bureau forensique écrite en Rust (Tauri 2) + React/TypeScript. Elle lit **en lecture seule** les bases de données des navigateurs extraites via X-Ways ou d'une image E01 (Chromium, Firefox, Safari, Internet Explorer / Edge Legacy, sur bureau comme sur mobile), en tire des vues d'analyse (chronologie interactive, domaines, identité, géolocalisations, téléchargements, VPN, crypto-actifs, mots de passe Firefox, etc.), **récupère les enregistrements supprimés** par carving SQLite, et génère un rapport horodaté — **HTML ou PDF** — avec empreinte **SHA-256** pour chaque export.
 
@@ -224,6 +224,8 @@ Extraction des adresses (Bitcoin legacy/P2SH/bech32, Ethereum/EVM, Litecoin, Tro
 
 - Colonnes déplaçables par glisser-déposer de l'en-tête ; l'ordre est mémorisé par type de vue.
 - Filtre texte par colonne (ligne sous les en-têtes), cumulable avec les autres filtres.
+- Double-clic sur la poignée à droite d'un en-tête : la colonne s'ajuste à la largeur de son texte le plus long.
+- Tailles affichées en octets, Ko, Mo ou Go (base 1024), valeur exacte en octets au survol ; tri numérique, exports en octets.
 - Clic droit sur une ligne, ou sur une sélection (Ctrl+clic) : **Copier la ligne / les lignes** place en-têtes et valeurs, séparées par des tabulations, dans le presse-papiers (collage direct dans Excel ou un rapport).
 
 ## Avertissement d'usage

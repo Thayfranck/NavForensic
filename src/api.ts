@@ -298,6 +298,35 @@ export function fmtCell(cell: Cell | undefined, tz: string): string {
   return d.toISOString().replace("T", " ").slice(0, 19) + " UTC";
 }
 
+/** Colonne de taille en octets (« Taille », « Taille (o) », « Recu (o) », « Total (o) »). */
+export function isSizeCol(col: string): boolean {
+  return /^(taille|recu|reçu|total)( \(o\))?$/i.test(col);
+}
+
+/** Taille lisible : 512 octets, 1,5 Ko, 3,2 Mo, 1,1 Go (base 1024, comme l'Explorateur Windows). */
+export function fmtSize(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes < 0) return String(bytes);
+  if (bytes < 1024) return `${bytes} octet${bytes > 1 ? "s" : ""}`;
+  const units = ["Ko", "Mo", "Go", "To"];
+  let v = bytes / 1024;
+  let i = 0;
+  while (v >= 1024 && i < units.length - 1) {
+    v /= 1024;
+    i++;
+  }
+  return `${v.toLocaleString("fr-FR", { maximumFractionDigits: v < 10 ? 2 : 1 })} ${units[i]}`;
+}
+
+/** Valeur affichée d'une cellule dans une colonne : tailles en Ko / Mo / Go. */
+export function fmtColCell(col: string, cell: Cell | undefined, tz: string): string {
+  return cell && cell.t === "int" && isSizeCol(col) ? fmtSize(cell.v) : fmtCell(cell, tz);
+}
+
+/** En-tête affiché : l'unité « (o) » disparaît puisque les tailles sont converties. */
+export function colLabel(col: string): string {
+  return isSizeCol(col) ? col.replace(/\s*\(o\)$/, "") : col;
+}
+
 export function cellSortKey(cell: Cell | undefined): string | number {
   if (!cell || cell.t === "null") return "";
   if (cell.t === "time" || cell.t === "int") return cell.v;

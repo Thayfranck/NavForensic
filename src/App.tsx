@@ -6,6 +6,8 @@ import {
   api,
   cellSortKey,
   fmtCell,
+  fmtColCell,
+  colLabel,
   type BrowserGroup,
   type CaseInfo,
   type HtmlItem,
@@ -775,7 +777,8 @@ const HELP_GUIDE: { t: string; items: string[] }[] = [
     items: [
       "Colonne gauche : un bloc par navigateur, avec ses sous-onglets (historique, favoris, cookies, téléchargements…). Chaque entrée affiche son nombre entre parenthèses.",
       "Colonne Résultats : éléments d'identité (par catégories dépliantes : paiement, téléphones, emails, adresses, identité civile, sécurité sociale, véhicules), téléchargements, géolocalisations (adresses saisies, recherches cartographiques et coordonnées GPS sur carte, sans doublons), derniers onglets ouverts (état Ouvert / Fermé / Session précédente) avec la sous-partie « Onglets encore ouverts », VPN, éléments récupérés, crypto-actifs, top des domaines, dark web (.onion), réseaux sociaux, stockage cloud, synchronisation, appareils synchronisés, appareils Cast (Media Router), extensions, IOC, mots de passe Firefox, recherches / mots-clés, éléments marqués.",
-      "Les colonnes d'affichage s'adaptent automatiquement au contenu.",
+      "Les colonnes d'affichage s'adaptent automatiquement au contenu. Double-clic sur la poignée à droite d'un en-tête : la colonne s'ajuste à la largeur de son texte le plus long.",
+      "Tailles affichées en octets, Ko, Mo ou Go (base 1024) ; la valeur exacte en octets apparaît au survol et dans le détail. Le tri reste numérique et les exports conservent les octets.",
     ],
   },
   {
@@ -1617,7 +1620,7 @@ export function App() {
     const colF = Object.entries(colFilters).filter(([, v]) => v.trim());
     if (colF.length) {
       rows = rows.filter((r) =>
-        colF.every(([c, v]) => fmtCell(r.values[c], tz).toLowerCase().includes(v.trim().toLowerCase()))
+        colF.every(([c, v]) => fmtColCell(c, r.values[c], tz).toLowerCase().includes(v.trim().toLowerCase()))
       );
     }
     const f = filter.trim().toLowerCase();
@@ -1844,18 +1847,34 @@ export function App() {
     },
     [widths, onResizeMove, onResizeEnd]
   );
-  // double-clic sur la poignee : revenir a la largeur par defaut
-  const onResizeReset = useCallback(
+  // double-clic sur la poignee : largeur ajustee au texte le plus long (en-tete et lignes affichees)
+  const onResizeAutofit = useCallback(
     (e: React.MouseEvent, idx: number) => {
       e.preventDefault();
       e.stopPropagation();
+      if (!view) return;
+      const col = view.columns[idx];
+      const th = e.currentTarget.parentElement as HTMLElement;
+      const td = scrollRef.current?.querySelector("tbody td") as HTMLElement | null;
+      const ctx = document.createElement("canvas").getContext("2d");
+      if (!ctx) return;
+      ctx.font = getComputedStyle(th).font;
+      // en-tete + flèche de tri
+      let w = ctx.measureText(colLabel(col) + " ▾").width;
+      ctx.font = getComputedStyle(td ?? th).font;
+      // shortcut: 5000 premieres lignes mesurees, suffisant pour l'ajustement visuel
+      for (const r of displayed.slice(0, 5000)) {
+        const t = fmtColCell(col, r.values[col], tz);
+        if (t) w = Math.max(w, ctx.measureText(t.length > 400 ? t.slice(0, 400) : t).width);
+      }
+      const width = Math.min(Math.max(Math.ceil(w) + 28, 50), 1400);
       setColW((prev) => {
         const base = prev.length ? prev.slice() : baseWidths.slice();
-        base[idx] = baseWidths[idx];
+        base[idx] = width;
         return base;
       });
     },
-    [baseWidths]
+    [view, displayed, tz, baseWidths]
   );
 
   const rowVirt = useVirtualizer({
@@ -1981,7 +2000,7 @@ export function App() {
   const copyRows = async (rows: Row[]) => {
     if (!view) return;
     const cols = view.columns;
-    const lines = [cols.join("\t"), ...rows.map((r) => cols.map((c) => fmtCell(r.values[c], tz).replace(/[\t\r\n]+/g, " ")).join("\t"))];
+    const lines = [cols.join("\t"), ...rows.map((r) => cols.map((c) => fmtColCell(c, r.values[c], tz).replace(/[\t\r\n]+/g, " ")).join("\t"))];
     try {
       await navigator.clipboard.writeText(lines.join("\r\n"));
     } catch {
@@ -2829,14 +2848,14 @@ export function App() {
                           style={{ position: "relative" }}
                           title="Glisser pour déplacer la colonne"
                         >
-                          {c}
+                          {colLabel(c)}
                           {sortCol === c ? (sortAsc ? " ▴" : " ▾") : ""}
                           <span
                             className="col-resizer"
                             onMouseDown={(e) => onResizeStart(e, oi)}
-                            onDoubleClick={(e) => onResizeReset(e, oi)}
+                            onDoubleClick={(e) => onResizeAutofit(e, oi)}
                             onClick={(e) => e.stopPropagation()}
-                            title="Glisser pour redimensionner · double-clic pour réinitialiser"
+                            title="Glisser pour redimensionner · double-clic pour ajuster à la largeur du texte"
                             style={{
                               position: "absolute",
                               top: 0,
@@ -2891,7 +2910,11 @@ export function App() {
                           return (
                           <td
                             key={c}
-                            title={fmtCell(r.values[c], tz)}
+                            title={
+                              fmtColCell(c, r.values[c], tz) !== fmtCell(r.values[c], tz)
+                                ? `${fmtCell(r.values[c], tz)} octets`
+                                : fmtCell(r.values[c], tz)
+                            }
                             style={
                               ci === 0 && tg
                                 ? { boxShadow: `inset 4px 0 0 ${tg.color || "#f59e0b"}` }
@@ -2911,7 +2934,7 @@ export function App() {
                                 }}
                               />
                             ) : null}
-                            {cellContent(fmtCell(r.values[c], tz))}
+                            {cellContent(fmtColCell(c, r.values[c], tz))}
                           </td>
                           );
                         })}
@@ -2938,7 +2961,10 @@ export function App() {
             {view.columns.map((c) => (
               <div className="field" key={c}>
                 <div className="k">{c}</div>
-                <div className="v">{fmtCell(detail.values[c], tz)}</div>
+                <div className="v">
+                  {fmtColCell(c, detail.values[c], tz)}
+                  {fmtColCell(c, detail.values[c], tz) !== fmtCell(detail.values[c], tz) ? ` (${fmtCell(detail.values[c], tz)} octets)` : ""}
+                </div>
               </div>
             ))}
             {detail.raw.length > 0 && (
