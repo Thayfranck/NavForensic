@@ -221,6 +221,7 @@ export const api = {
   exportResultsXlsx: (path: string, tz: string, options: ReportOptions) =>
     invoke<number>("export_results_xlsx", { path, tz, options }),
   exportViewChoices: () => invoke<[string, string][]>("export_view_choices"),
+  uploadsView: () => invoke<ViewData>("uploads_view"),
   socialView: (app: string) => invoke<ViewData>("social_view", { app }),
   mergedView: (key: string) => invoke<ViewData>("merged_view", { key }),
   addSource: (spec: SourceSpec) => invoke<LoadSummary>("add_source", { spec }),

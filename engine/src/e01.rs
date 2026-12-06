@@ -330,6 +330,7 @@ pub(crate) const FIREFOX_FILES: &[&str] = &[
     "extensions.json",
     "sessionstore.jsonlz4",
     "permissions.sqlite",
+    "content-prefs.sqlite",
     "SiteSecurityServiceState.txt",
     "SiteSecurityServiceState.bin",
 ];

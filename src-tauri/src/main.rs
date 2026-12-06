@@ -1025,6 +1025,7 @@ fn results_counts(
         m.insert("darkweb".to_string(), nf::build_darkweb(&a).len());
         m.insert("opentabs".to_string(), nf::build_open_tabs(&a).len());
         m.insert("opentabs_live".to_string(), nf::build_still_open_tabs(&a).len());
+        m.insert("uploads".to_string(), nf::uploads::build_uploads(&a).len());
         for (k, _, _, _) in nf::social::SOCIAL_APPS {
             m.insert(format!("social_{k}"), nf::social::build_social_app(&a, k).len());
         }
@@ -1288,6 +1289,13 @@ fn extensions(state: tauri::State<AppState>) -> Result<ViewData, String> {
     })
 }
 
+/// Envois de fichiers (uploads) établis ou probables.
+#[tauri::command]
+fn uploads_view(state: tauri::State<AppState>) -> Result<ViewData, String> {
+    let arts = &state.arts;
+    run(move || ViewData { columns: cols_vec(nf::uploads::UPLOADS_COLUMNS), rows: nf::uploads::build_uploads(&lock(arts)) })
+}
+
 /// Réseau social / messagerie : éléments d'une application (`nf::social::SOCIAL_APPS`).
 #[tauri::command]
 fn social_view(state: tauri::State<AppState>, app: String) -> Result<ViewData, String> {
@@ -1466,7 +1474,7 @@ fn autodetect_paths() -> Vec<String> {
                 if p.is_dir() {
                     for f in [
                         "places.sqlite", "cookies.sqlite", "formhistory.sqlite", "logins.json",
-                        "favicons.sqlite", "sessionstore.jsonlz4", "permissions.sqlite",
+                        "favicons.sqlite", "sessionstore.jsonlz4", "permissions.sqlite", "content-prefs.sqlite",
                         "SiteSecurityServiceState.txt", "SiteSecurityServiceState.bin",
                     ] {
                         exists_push(&mut out, p.join(f));
@@ -1494,7 +1502,7 @@ fn autodetect_paths() -> Vec<String> {
                     continue;
                 }
                 let prof = tor.join(nf::e01::TOR_PROFILE);
-                for f in ["places.sqlite", "cookies.sqlite", "formhistory.sqlite", "logins.json", "favicons.sqlite", "sessionstore.jsonlz4", "permissions.sqlite", "SiteSecurityServiceState.txt", "SiteSecurityServiceState.bin"] {
+                for f in ["places.sqlite", "cookies.sqlite", "formhistory.sqlite", "logins.json", "favicons.sqlite", "sessionstore.jsonlz4", "permissions.sqlite", "content-prefs.sqlite", "SiteSecurityServiceState.txt", "SiteSecurityServiceState.bin"] {
                     exists_push(&mut out, prof.join(f));
                 }
                 dir_files_push(&mut out, &prof.join("sessionstore-backups"));
@@ -1777,6 +1785,7 @@ fn export_view(
             "darkweb" => (cols_vec(nf::DARKWEB_COLUMNS), nf::build_darkweb(&a), "Dark web"),
             "opentabs" => (cols_vec(nf::OPEN_TABS_COLUMNS), nf::build_open_tabs(&a), "Derniers onglets ouverts"),
             "opentabs_live" => (cols_vec(nf::OPEN_TABS_COLUMNS), nf::build_still_open_tabs(&a), "Onglets encore ouverts"),
+            "uploads" => (cols_vec(nf::uploads::UPLOADS_COLUMNS), nf::uploads::build_uploads(&a), "Envois de fichiers"),
             "social" => {
                 let key = term.clone().unwrap_or_default();
                 let name = nf::social::SOCIAL_APPS.iter().find(|a| a.0 == key).map_or("Reseau social", |a| a.1);
@@ -2000,6 +2009,7 @@ fn main() {
             still_open_tabs,
             merged_view,
             social_view,
+            uploads_view,
             export_results_xlsx,
             export_view_choices,
             quit,

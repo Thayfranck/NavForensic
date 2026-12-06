@@ -845,6 +845,7 @@ pub fn chromium_preferences(path: &std::path::Path) -> R<Vec<Category>> {
         cats.push(Category::new("Configuration", &["Parametre", "Valeur"], conf));
     }
     cats.extend(crate::traces::chromium_site_traces(&data));
+    cats.extend(crate::uploads::chromium_upload_prefs(&data));
     Ok(cats)
 }
 

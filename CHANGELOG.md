@@ -4,6 +4,23 @@ Toutes les modifications notables de NavForensics sont consignées ici.
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) ;
 le versionnement suit [SemVer](https://semver.org/lang/fr/) à partir de 2.x.
 
+## [2.22.0]
+
+### Ajouté
+- **Envois de fichiers (uploads)** : vue Résultats, export, rapport et classeur. Trois niveaux :
+  - *Fort* : dossier ouvert dans le sélecteur de fichiers d'un envoi, par site et daté —
+    Firefox `content-prefs.sqlite` (`browser.upload.lastDir`) ; Chromium `Preferences`
+    (dernier dossier du sélecteur, dossiers accordés aux sites par l'API d'accès aux fichiers) ;
+  - *Moyen* : pages d'envoi ou d'édition de son contenu (YouTube Studio, TikTok Studio,
+    WeTransfer, SwissTransfer, VirusTotal, envoi GitHub, publication Instagram / X / Reddit /
+    Facebook, rédaction Gmail / Outlook) ;
+  - *Indice* : liens de transfert ou de partage créés ou reçus (WeTransfer, MEGA, Google Drive,
+    Dropbox, OneDrive, imgur, paste…), espaces de fichiers personnels, pages « upload ».
+- Firefox `content-prefs.sqlite` lu, extrait des images E01 et auto-détecté : dossiers d'envoi
+  et de téléchargement par site, zoom par site (visite mémorisée, survit à l'effacement).
+- Bibliothèque SQLite : « Dossiers ouverts pour un envoi, par site » et « Pages d'envoi et liens
+  de partage visités ».
+
 ## [2.21.0]
 
 ### Ajouté

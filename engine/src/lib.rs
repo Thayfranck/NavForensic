@@ -34,6 +34,7 @@ pub mod zone;
 pub mod cache;
 pub mod indexeddb;
 pub mod social;
+pub mod uploads;
 pub mod case;
 pub mod views;
 
@@ -265,6 +266,8 @@ pub fn detect(path: &Path) -> Option<&'static str> {
         Some("chromium_predictor")
     } else if traces::is_permissions(&dbh) {
         Some("firefox_permissions")
+    } else if uploads::is_content_prefs(&dbh) {
+        Some("firefox_contentprefs")
     } else if has("moz_places") {
         Some("firefox_places")
     } else if has("moz_cookies") {
@@ -399,6 +402,7 @@ fn labels(kind: &str) -> (&'static str, String) {
         "chromium_session" => "Session (SNSS)",
         "chromium_predictor" => "Network Action Predictor",
         "firefox_permissions" => "permissions.sqlite",
+        "firefox_contentprefs" => "content-prefs.sqlite",
         "firefox_hsts" => "SiteSecurityServiceState",
         "zone_identifiers" => "Zone.Identifier",
         "chromium_indexeddb" | "firefox_indexeddb" => "IndexedDB",
@@ -472,6 +476,7 @@ pub fn load_artifact(path_str: &str, evidence: Option<String>) -> Result<Artifac
                 "safari_tabs" => sessions::safari_tabs(&dbh)?,
                 "firefox_indexeddb" => indexeddb::firefox_indexeddb(&dbh)?,
                 "firefox_permissions" => traces::firefox_permissions(&dbh)?,
+                "firefox_contentprefs" => uploads::firefox_content_prefs(&dbh)?,
                 _ => vec![],
             };
             if kind == "firefox_places" {

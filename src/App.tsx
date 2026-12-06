@@ -445,6 +445,7 @@ type Selection =
   | { kind: "opentabs_live" }
   | { kind: "merged"; key: string; label: string }
   | { kind: "social"; app: string; label: string }
+  | { kind: "uploads" }
   | { kind: "heatmap" }
   | { kind: "media" }
   | { kind: "html" }
@@ -827,6 +828,7 @@ const HELP_GUIDE: { t: string; items: string[] }[] = [
       "Origine des téléchargements : flux NTFS Zone.Identifier (zone, URL du fichier, page d'origine) des fichiers de Users (hors AppData) d'une image E01, ou de Téléchargements / Bureau / Documents en auto-détection.",
       "Cache (index) : cache HTTP Chromium lu par son index (blockfile ou Simple cache) — URL, date de réponse, statut, type, serveur, fichier de contenu.",
       "Applications web (IndexedDB) : e-mails, numéros / comptes (WhatsApp …@c.us), URL et textes extraits des bases IndexedDB de chaque site (Chromium et Firefox).",
+      "Envois de fichiers (uploads) : ce que l'utilisateur a pu envoyer sur Internet. Fort : dossier ouvert dans le sélecteur de fichiers d'un envoi, par site et daté (Firefox content-prefs.sqlite, Chromium Preferences). Moyen : pages d'envoi ou d'édition de son contenu (YouTube Studio, TikTok Studio, WeTransfer, VirusTotal, GitHub upload, rédaction Gmail / Outlook). Indice : liens de partage (WeTransfer, MEGA, Drive, Dropbox… créés ou reçus), espaces de fichiers personnels, pages « upload ». Le contenu envoyé lui-même n'est pas conservé par le navigateur.",
       "Réseaux sociaux / messageries : une sous-ligne par application (WhatsApp, Snapchat, Discord, Facebook / Messenger, Instagram, Telegram, X, TikTok, LinkedIn, Reddit) regroupe le compte connecté (cookie c_user, ds_user_id, twid… : identifiant utilisateur), les identifiants enregistrés, les contacts (numéros wa.me, comptes …@c.us, e-mails relevés dans IndexedDB), les profils consultés (avec le nom tiré du titre de la page), les conversations, groupes, serveurs et invitations, les fichiers reçus ou téléchargés et les pages visitées ; occurrences, première et dernière date, navigateurs.",
       "Firefox et dérivés : LibreWolf, Waterfox, Floorp, Zen et Mullvad Browser sont reconnus (chemin) ; Safari iOS : onglets ouverts de BrowserState.db, avec la navigation privée.",
     ],
@@ -1375,6 +1377,9 @@ export function App() {
       } else if (sel.kind === "opentabs_live") {
         const v = await api.stillOpenTabs();
         setView({ title: "Onglets encore ouverts (dernière session de chaque profil)", sha: "—", ...v });
+      } else if (sel.kind === "uploads") {
+        const v = await api.uploadsView();
+        setView({ title: "Envois de fichiers (uploads) — Fort : dossier choisi pour un envoi ; Moyen : page d'envoi ; Indice : lien de partage, espace personnel", sha: "—", ...v });
       } else if (sel.kind === "social") {
         const v = await api.socialView(sel.app);
         setView({ title: `${sel.label} — compte, contacts, profils, conversations, fichiers`, sha: "—", ...v });
@@ -2577,6 +2582,11 @@ export function App() {
                   title="Onglets présents dans la dernière session de chaque profil (non fermés)"
                 >🟢 Onglets encore ouverts ({resCounts.opentabs_live ?? 0})</div>
               )}
+              <div
+                className={"node top" + (sel?.kind === "uploads" ? " sel" : "")}
+                onClick={() => setSel({ kind: "uploads" })}
+                title="Ce que l'utilisateur a pu envoyer sur Internet : dossier ouvert pour un envoi, par site (Firefox content-prefs, Chromium Preferences), pages d'envoi (YouTube Studio, TikTok, WeTransfer, VirusTotal, GitHub…), liens de partage et espaces de fichiers personnels"
+              >📤 Envois de fichiers (uploads) ({resCounts.uploads ?? 0})</div>
               {(
                 [
                   ["typed", "⌨️ URLs saisies au clavier", "Visites dont l'URL a été tapée dans la barre d'adresse (transition « Saisie URL »)", "top"],

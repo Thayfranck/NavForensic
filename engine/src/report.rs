@@ -137,6 +137,7 @@ pub fn view_choices() -> Vec<(String, String)> {
     let mut v = vec![
         ("opentabs".to_string(), "Derniers onglets ouverts".to_string()),
         ("opentabs_live".to_string(), "Onglets encore ouverts".to_string()),
+        ("uploads".to_string(), "Envois de fichiers (uploads)".to_string()),
     ];
     v.extend(crate::MERGED_VIEWS.iter().map(|(k, t, _)| (format!("merged:{k}"), t.to_string())));
     v.extend(crate::social::SOCIAL_APPS.iter().map(|a| (format!("social:{}", a.0), format!("Reseaux sociaux - {}", a.1))));
@@ -151,6 +152,8 @@ pub fn view_sections(arts: &[Artifact], keys: &[String], cap: Option<usize>) -> 
         let Some((_, title)) = titles.iter().find(|(k, _)| k == key) else { continue };
         let (columns, mut rows): (Vec<String>, Vec<Row>) = if key == "opentabs" {
             (crate::OPEN_TABS_COLUMNS.iter().map(|s| s.to_string()).collect(), crate::build_open_tabs(arts))
+        } else if key == "uploads" {
+            (crate::uploads::UPLOADS_COLUMNS.iter().map(|s| s.to_string()).collect(), crate::uploads::build_uploads(arts))
         } else if key == "opentabs_live" {
             (crate::OPEN_TABS_COLUMNS.iter().map(|s| s.to_string()).collect(), crate::build_still_open_tabs(arts))
         } else if let Some(k) = key.strip_prefix("merged:") {

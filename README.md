@@ -1,4 +1,4 @@
-# NavForensics 2.21.0 (Tauri + React)
+# NavForensics 2.22.0 (Tauri + React)
 
 NavForensics est une application de bureau forensique écrite en Rust (Tauri 2) + React/TypeScript. Elle lit **en lecture seule** les bases de données des navigateurs extraites via X-Ways ou d'une image E01 (Chromium, Firefox, Safari, Internet Explorer / Edge Legacy, sur bureau comme sur mobile), en tire des vues d'analyse (chronologie interactive, domaines, identité, géolocalisations, téléchargements, VPN, crypto-actifs, mots de passe Firefox, etc.), **récupère les enregistrements supprimés** par carving SQLite, et génère un rapport horodaté — **HTML ou PDF** — avec empreinte **SHA-256** pour chaque export.
 
@@ -172,6 +172,7 @@ Chaque entrée affiche son nombre d'éléments entre parenthèses.
 - **Comptes synchronisés & extensions** : compte de synchronisation lié au profil (Chromium `account_info`, Firefox Sync) et extensions installées avec leurs permissions (`Extensions/` + manifestes, `extensions.json` Firefox).
 - **Derniers onglets ouverts** (sessions Chromium et Firefox/Tor, avec titre, date et état Ouvert / Fermé / Session précédente) et sa sous-partie **Onglets encore ouverts** (dernière session de chaque profil).
 - **Téléchargements**, **Géolocalisations** (une seule vue, sans doublons : adresses saisies, recherches cartographiques et coordonnées GPS extraites des URLs, avec carte Leaflet/OpenStreetMap intégrée ; les liens OSM s'ouvrent dans le navigateur), **VPN détectés**, **Récupérés (supprimés)**, **Crypto-actifs**.
+- **Envois de fichiers (uploads)** : dossier ouvert pour un envoi, par site et daté (Firefox `content-prefs.sqlite` — `browser.upload.lastDir`, aussi dossier de téléchargement et zoom par site ; Chromium `Preferences` — dernier dossier du sélecteur, dossiers accordés aux sites), pages d'envoi (YouTube Studio, TikTok Studio, WeTransfer, SwissTransfer, VirusTotal, GitHub, imgur, rédaction Gmail / Outlook…), liens de partage créés ou reçus (WeTransfer, MEGA, Google Drive, Dropbox, OneDrive…) et espaces de fichiers personnels ; classés Fort / Moyen / Indice. Le navigateur ne conserve pas le contenu envoyé.
 - **Traces qui survivent à l'effacement** :
   - **URLs saisies au clavier** (transition « Saisie URL ») et **Saisies barre d'adresse** (texte tapé → page choisie : Network Action Predictor, `moz_inputhistory`) ;
   - **Effacements détectés** : identifiants manquants dans les tables de visites et de téléchargements, et compteur `sqlite_sequence` supérieur au dernier identifiant ; les dates voisines bornent la période effacée (un trou en début de table peut venir de l'expiration automatique) ;
