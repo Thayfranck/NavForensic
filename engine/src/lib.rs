@@ -12,6 +12,7 @@ pub mod carve;
 pub mod chromium_login;
 pub mod crypto;
 pub mod e01;
+pub mod vhd;
 pub mod fat;
 pub mod firefox_login;
 pub mod ioc;

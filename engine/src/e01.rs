@@ -4,7 +4,8 @@
 //! NTFS (`ntfs-core`), ext4 (`ext4-view`) ou FAT12/16/32/exFAT (`fat.rs`), en lecture seule →
 //! copie des fichiers de profil des navigateurs vers un répertoire temporaire,
 //! qui sont ensuite chargés comme des sources ordinaires. Prend aussi en charge
-//! une image brute (`.dd`, `.001`, `.raw`). APFS et F2FS sont détectés mais
+//! une image brute (`.dd`, `.001`, `.raw`) ou un disque virtuel VHD / VHDX
+//! (`vhd.rs`, chaîne de différenciation comprise). APFS et F2FS sont détectés mais
 //! non lus.
 //!
 //! Note : le lecteur EWF et le lecteur NTFS sont des bibliothèques dédiées ;
@@ -17,6 +18,7 @@ use ntfs_core::fs::NtfsFs;
 use ntfs_core::source::OffsetReader;
 use ext4_view::{Ext4, Ext4Read};
 use crate::fat::{Entry as FatEntry, FatFs};
+use crate::vhd::VDisk;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
@@ -27,12 +29,14 @@ const MAX_FILE: usize = 2 * 1024 * 1024 * 1024;
 
 type R<T> = Result<T, String>;
 
-/// Source de données brute : une image E01 (EWF) ou une image disque brute.
+/// Source de données brute : une image E01 (EWF), une image disque brute ou un VHD / VHDX.
 enum Image {
     /// Le lecteur est ouvert une seule fois : `EwfReader::open` analyse toute
     /// la table des chunks, trop coûteux à refaire pour chaque secteur lu.
     Ewf(PathBuf, Box<EwfReader>),
     Raw(PathBuf),
+    /// VHD / VHDX : clonable à bas coût (tables partagées).
+    Vhd(VDisk),
 }
 
 impl Image {
@@ -44,6 +48,8 @@ impl Image {
         Ok(if ext.starts_with('e') || ext.starts_with('l') {
             let r = EwfReader::open(path).map_err(|e| format!("Image E01 illisible : {e}"))?;
             Image::Ewf(path.to_path_buf(), Box::new(r))
+        } else if crate::vhd::is_virtual_disk(path) {
+            Image::Vhd(VDisk::open(path)?)
         } else {
             Image::Raw(path.to_path_buf())
         })
@@ -67,6 +73,7 @@ impl Image {
                 f.read_exact(buf).map_err(|e| e.to_string())?;
                 Ok(())
             }
+            Image::Vhd(d) => d.read_at(off, buf).map_err(|e| e.to_string()),
         }
     }
 }
@@ -82,6 +89,7 @@ fn open_window(img: &Image, base: u64, len: u64) -> R<OffsetReaderAny> {
             let f = std::fs::File::open(p).map_err(|e| e.to_string())?;
             OffsetReaderAny::Raw(OffsetReader::new(f, base, len).map_err(|e| e.to_string())?)
         }
+        Image::Vhd(d) => OffsetReaderAny::Vhd(OffsetReader::new(d.clone(), base, len).map_err(|e| e.to_string())?),
     })
 }
 
@@ -115,6 +123,7 @@ fn open_ext4(img: &Image, base: u64, len: u64) -> R<Ext4> {
 enum OffsetReaderAny {
     Ewf(Box<OffsetReader<EwfReader>>),
     Raw(OffsetReader<std::fs::File>),
+    Vhd(OffsetReader<VDisk>),
 }
 
 impl Read for OffsetReaderAny {
@@ -122,6 +131,7 @@ impl Read for OffsetReaderAny {
         match self {
             OffsetReaderAny::Ewf(r) => r.read(buf),
             OffsetReaderAny::Raw(r) => r.read(buf),
+            OffsetReaderAny::Vhd(r) => r.read(buf),
         }
     }
 }
@@ -130,6 +140,7 @@ impl Seek for OffsetReaderAny {
         match self {
             OffsetReaderAny::Ewf(r) => r.seek(pos),
             OffsetReaderAny::Raw(r) => r.seek(pos),
+            OffsetReaderAny::Vhd(r) => r.seek(pos),
         }
     }
 }

@@ -4,6 +4,21 @@ Toutes les modifications notables de NavForensics sont consignées ici.
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) ;
 le versionnement suit [SemVer](https://semver.org/lang/fr/) à partir de 2.x.
 
+## [2.23.0]
+
+### Ajouté
+- **Disques virtuels VHD / VHDX** lus comme une image E01 (menu « Image(s) E01… » et sources de
+  scellé) : VHD fixe, dynamique et de différenciation ; VHDX fixe, dynamique et de
+  différenciation, instantanés Hyper-V `.avhdx` compris. Détection par signature, pas par
+  extension. La chaîne de parents est suivie (chemin relatif, absolu, puis même nom de fichier
+  dans le dossier de l'image) ; un parent manquant est signalé par un message explicite.
+- Lecteur écrit dans le moteur (`engine/src/vhd.rs`), sans nouvelle dépendance ; validé sur des
+  VHDX réels (WSL, différenciation d'un conteneur Windows) et un VHD fixe.
+
+### Limites
+- Le journal VHDX (écritures en attente après un arrêt brutal de la machine virtuelle) n'est pas
+  rejoué : les blocs concernés sont lus dans leur état antérieur.
+
 ## [2.22.0]
 
 ### Ajouté
