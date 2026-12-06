@@ -1,6 +1,6 @@
 [package]
 name = "navforensics"
-version = "2.20.0"
+version = "2.20.1"
 edition = "2021"
 description = "NavForensics - lecture forensique des bases de navigateurs"
 

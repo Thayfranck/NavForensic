@@ -4,6 +4,12 @@ Toutes les modifications notables de NavForensics sont consignées ici.
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) ;
 le versionnement suit [SemVer](https://semver.org/lang/fr/) à partir de 2.x.
 
+## [2.20.1]
+
+### Modifié
+- Colonne gauche : les blocs navigateurs sont **fermés par défaut** ; un clic sur le nom du
+  navigateur les déplie (sous-onglets alors visibles).
+
 ## [2.20.0]
 
 ### Ajouté

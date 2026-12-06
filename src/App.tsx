@@ -813,7 +813,7 @@ const HELP_GUIDE: { t: string; items: string[] }[] = [
     items: [
       "Colonne gauche : un bloc par navigateur, avec ses sous-onglets (historique, favoris, cookies, téléchargements…). Chaque entrée affiche son nombre entre parenthèses.",
       "Colonne Résultats : éléments d'identité (par catégories dépliantes : paiement, téléphones, emails, adresses, identité civile, sécurité sociale, véhicules), téléchargements, géolocalisations (adresses saisies, recherches cartographiques et coordonnées GPS sur carte, sans doublons), derniers onglets ouverts (état Ouvert / Fermé / Session précédente) avec la sous-partie « Onglets encore ouverts », VPN, éléments récupérés, crypto-actifs, top des domaines, dark web (.onion), réseaux sociaux, stockage cloud, synchronisation, appareils synchronisés, appareils Cast (Media Router), extensions, IOC, mots de passe Firefox, recherches / mots-clés, éléments marqués.",
-      "Colonne Résultats : les blocs qui ont des sous-lignes (onglets, URLs saisies, engagement, réseaux sociaux, identité, mots de passe) sont fermés par défaut ; cliquez sur le chevron ▸ pour les déplier.",
+      "Colonne Résultats : les blocs qui ont des sous-lignes (onglets, URLs saisies, engagement, réseaux sociaux, identité, mots de passe) sont fermés par défaut ; cliquez sur le chevron ▸ pour les déplier. Les blocs navigateurs de la colonne gauche sont aussi fermés par défaut : un clic sur le nom du navigateur les déplie.",
       "Les colonnes d'affichage s'adaptent automatiquement au contenu. Double-clic sur la poignée à droite d'un en-tête : la colonne s'ajuste à la largeur de son texte le plus long.",
       "Tailles affichées en octets, Ko, Mo ou Go (base 1024) ; la valeur exacte en octets apparaît au survol et dans le détail. Le tri reste numérique et les exports conservent les octets.",
     ],
@@ -2773,19 +2773,13 @@ export function App() {
           )}
           {groups.map((g, gi) => {
             const badge = browserBadge(g.browser);
-            const open = !collapsed.has(g.browser);
+            // Blocs navigateurs fermés par défaut : la clé « open: » marque ceux dépliés.
+            const open = collapsed.has("open:" + g.browser);
             return (
             <div key={gi}>
               <div
                 className="node browser"
-                onClick={() =>
-                  setCollapsed((prev) => {
-                    const n = new Set(prev);
-                    if (n.has(g.browser)) n.delete(g.browser);
-                    else n.add(g.browser);
-                    return n;
-                  })
-                }
+                onClick={() => toggleCollapsed("open:" + g.browser)}
               >
                 <span className="chev">{open ? "▾" : "▸"}</span>
                 <span className="browbadge" style={{ background: badge.bg }}>{badge.ch}</span>
