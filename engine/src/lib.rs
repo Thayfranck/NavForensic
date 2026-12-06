@@ -25,6 +25,7 @@ pub mod taxonomy;
 pub mod time;
 pub mod tor;
 pub mod mibrowser;
+pub mod onion;
 pub mod views;
 
 pub use model::{Artifact, Category, Cell, Row};
