@@ -206,8 +206,8 @@ Le résumé ou l'erreur ne s'affiche qu'après la fermeture de la modale.
 
 - [x] **Step 1 :** implémenter, avec `loadE01` qui passe par `withProgress("Chargement de l'image…", …)`.
 - [x] **Step 2 :** `npx tsc --noEmit`. Attendu : aucune erreur.
-- [ ] **Step 3 (à faire par l'utilisateur, aucune image E01 disponible le 2026-12-05) :** `npm run tauri dev`, puis « 💽 Image E01 » sur une grosse image. Attendu : le spinner tourne, le compteur avance, les messages « Volume NTFS… » défilent, puis la barre se remplit pendant « Analyse i/n ». Un clic sur le fond ne ferme rien.
-- [ ] **Step 4 (idem) :** charger un `.E01` qui est un texte renommé. Attendu : la modale disparaît, puis la boîte d'erreur s'affiche.
+- [x] **Step 3 (à faire par l'utilisateur, aucune image E01 disponible le 2026-12-05) :** `npm run tauri dev`, puis « 💽 Image E01 » sur une grosse image. Attendu : le spinner tourne, le compteur avance, les messages « Volume NTFS… » défilent, puis la barre se remplit pendant « Analyse i/n ». Un clic sur le fond ne ferme rien.
+- [x] **Step 4 (idem) :** charger un `.E01` qui est un texte renommé. Attendu : la modale disparaît, puis la boîte d'erreur s'affiche.
 - [x] **Step 5 :** `git commit -m "feat(ui): fenêtre de progression du chargement"`
 
 ---
@@ -239,14 +239,14 @@ pub const DEEP_MAX_BYTES: u64 = 32 * 1024 * 1024;
 - `walk` est un parcours en profondeur, limité à une profondeur de 64. Il ne descend pas dans les dossiers qui vérifient `is_excluded`. Il appelle `visit` pour **chaque fichier**, y compris ceux dont l'extension est exclue, car les signatures Tor sur les noms passent avant cette exclusion. Tous les 500 fichiers, il émet `progress("{n} fichiers parcourus — {dossier courant}")`.
 - Dans `e01.rs`, ajouter `pub(crate) fn volumes(img: &Image) -> Vec<(String /*"NTFS 1/2"…*/, Box<dyn VolumeFs + '_>)>`, avec des adaptateurs fondés sur `list_dir`/`resolve_path` (NTFS), `Ext4` et `FatFs`. La taille d'un fichier NTFS vient de ses métadonnées ; un fichier qui dépasse `cap` est ignoré sans être lu.
 
-- [ ] **Step 1 : tests en échec**, sur `LocalDir(tempdir)` :
+- [x] **Step 1 : tests en échec**, sur `LocalDir(tempdir)` :
   - `walk_visite_tout_sauf_exclus` : l'arborescence `a/b/c.txt`, `Windows/x.txt`, `Users/u/Desktop/d.docx` donne exactement les visites `["a/b/c.txt", "Users/u/Desktop/d.docx"]`.
   - `read_refuse_au_dela_du_plafond` : un fichier de 10 octets lu avec `cap = 5` donne `None`.
   - `is_excluded` : vrai pour `"windows/system32"`, `"Program Files (x86)/x"`, `"pagefile.sys"` ; faux pour `"$Recycle.Bin/S-1/x"` et `"Users/u/Documents"`.
-- [ ] **Step 2 :** `cargo test -p navforensics-engine deepscan`. Attendu : échec de compilation.
-- [ ] **Step 3 :** implémenter `deepscan.rs` et les adaptateurs dans `e01.rs`.
-- [ ] **Step 4 :** `cargo test -p navforensics-engine`. Attendu : tout passe.
-- [ ] **Step 5 :** `git commit -m "feat(deepscan): parcours récursif générique des volumes"`
+- [x] **Step 2 :** `cargo test -p navforensics-engine deepscan`. Attendu : échec de compilation.
+- [x] **Step 3 :** implémenter `deepscan.rs` et les adaptateurs dans `e01.rs`.
+- [x] **Step 4 :** `cargo test -p navforensics-engine`. Attendu : tout passe.
+- [x] **Step 5 :** `git commit -m "feat(deepscan): parcours récursif générique des volumes"`
 
 ### Task 8 : Signatures Tor et extraction des dossiers dissimulés
 
@@ -270,7 +270,7 @@ Signatures (une ligne `TorHit` par dossier et par signature) :
 - `hidden` vaut `true` quand aucun composant du chemin ne vérifie `is_tor_dir` et que le chemin ne contient pas `torbrowser`. C'est le cas d'un dossier renommé ou déplacé.
 - Pour les signatures « Profil… », « state » et « torrc », le contenu du dossier qui porte la signature (`FIREFOX_FILES` + `TOR_FILES` + sidecars `-wal`/`-shm`) est copié vers `out/deep/<rel sûr>/`. Chaque composant passe par `safe_name`. Les chemins copiés, sauf les sidecars, sont renvoyés. Grâce à la Task 1, `load_artifact` les étiquette ensuite `Tor Browser` d'après le `prefs.js`.
 
-- [ ] **Step 1 : test en échec** `tor_dissimule_trouve_et_extrait` (`LocalDir`). L'arborescence est la suivante :
+- [x] **Step 1 : test en échec** `tor_dissimule_trouve_et_extrait` (`LocalDir`). L'arborescence est la suivante :
   - `Users/u/Documents/compta/2019/` contient `prefs.js` (avec `extensions.torlauncher`) et `places.sqlite` (table `moz_places`) ;
   - `Users/u/AppData/Roaming/x/` contient `state` (contenu `STATE` de la Task 2) ;
   - `Users/u/Desktop/Tor Browser/Browser/TorBrowser/Data/Tor/torrc`.
@@ -281,10 +281,10 @@ Signatures (une ligne `TorHit` par dossier et par signature) :
   - les hits du `Desktop/Tor Browser` ont `hidden == false` ;
   - parmi les chemins renvoyés, un `places.sqlite`, et `nf::load_artifact` sur ce chemin donne `browser == "Tor Browser"` ;
   - un `prefs.js` Firefox ordinaire ne produit aucun hit.
-- [ ] **Step 2 :** `cargo test -p navforensics-engine --test deepscan_tor`. Attendu : échec.
-- [ ] **Step 3 :** implémenter `scan_tor` (un seul `walk`).
-- [ ] **Step 4 :** `cargo test -p navforensics-engine`. Attendu : tout passe.
-- [ ] **Step 5 :** `git commit -m "feat(deepscan): détection et extraction des dossiers Tor dissimulés"`
+- [x] **Step 2 :** `cargo test -p navforensics-engine --test deepscan_tor`. Attendu : échec.
+- [x] **Step 3 :** implémenter `scan_tor` (un seul `walk`).
+- [x] **Step 4 :** `cargo test -p navforensics-engine`. Attendu : tout passe.
+- [x] **Step 5 :** `git commit -m "feat(deepscan): détection et extraction des dossiers Tor dissimulés"`
 
 ---
 
@@ -319,7 +319,7 @@ Algorithme. Il n'est pas déterminé par la signature, d'où le détail ci-desso
 4. **Inverse** : appliquer les étapes 1 à 3 au texte retourné (`chars().rev()`) ; les nouvelles adresses prennent la forme `"Inverse"`.
 5. **Base64** : pour chaque `[A-Za-z0-9+/]{60,}={0,2}`, décoder avec `crate::views::b64_decode`. Si le résultat est de l'UTF-8 valide, appliquer les étapes 1 à 3 ; les nouvelles adresses prennent la forme `"Base64"`.
 
-- [ ] **Step 1 : tests en échec.** La valeur `A` est `v3_from_pubkey(&[7u8; 32])` :
+- [x] **Step 1 : tests en échec.** La valeur `A` est `v3_from_pubkey(&[7u8; 32])` :
   - `somme_controle` : `v3_valid(&A)` est vrai. En changeant le 1ᵉʳ caractère de `A`, `v3_valid` devient faux. `v3_valid("duckduckgogg42xjoc72x3sjasowoarfbgcmvfimaftt6twagswzczad")` est vrai (vecteur public connu ; s'il échoue, vérifier l'implémentation avant de mettre en doute le vecteur).
   - `en_clair` : `"voir http://{A}.onion/x"` donne une seule ligne, forme `"En clair"`, `v3_valid == Some(true)`.
   - `obfusques` : chacun des textes `"{A}[.]onion"`, `"{A} (dot) onion"`, `"{A}%2Eonion"`, `"{A}&#46;onion"`, `"{A[..20]}\u{200B}{A[20..]}.onion"`, `"{A[..28]} {A[28..]} . onion"`, et `A` découpée en groupes de 8 séparés par `-` suivie de `.onion` donne `{A}.onion` avec la forme `"Obfusque"`.
@@ -328,10 +328,10 @@ Algorithme. Il n'est pas déterminé par la signature, d'où le détail ci-desso
   - `base64` : l'encodage base64 de `"http://{A}.onion"` (fixer la valeur encodée dans le test) donne la forme `"Base64"`.
   - `v2_en_clair` : `"expyuzz4wqqyqhjn.onion"` donne `v3_valid == None`.
   - `pas_de_faux_positif_base32` : 200 chaînes de 56 caractères de `[a-z2-7]` générées par un LCG fixe (graine 42), chacune ajoutée seule ou entourée de prose, ne produisent aucune adresse ; un texte français ordinaire de 2 Ko non plus.
-- [ ] **Step 2 :** `cargo test -p navforensics-engine onion`. Attendu : échec de compilation.
-- [ ] **Step 3 :** implémenter.
-- [ ] **Step 4 :** `cargo test -p navforensics-engine`. Attendu : tout passe.
-- [ ] **Step 5 :** `git commit -m "feat(onion): détection des liens .onion en clair et obfusqués, validation v3"`
+- [x] **Step 2 :** `cargo test -p navforensics-engine onion`. Attendu : échec de compilation.
+- [x] **Step 3 :** implémenter.
+- [x] **Step 4 :** `cargo test -p navforensics-engine`. Attendu : tout passe.
+- [x] **Step 5 :** `git commit -m "feat(onion): détection des liens .onion en clair et obfusqués, validation v3"`
 
 ### Task 10 : Extraction de texte des documents (`doctext.rs`)
 
@@ -345,17 +345,17 @@ Règles :
 - **PDF** (`%PDF`) : le brut en latin-1, plus chaque `stream\r?\n…endstream` décompressé avec `flate2::read::ZlibDecoder`, limité à 32 MiB ; un échec de décompression est ignoré.
 - **Autres** : UTF-8 avec pertes. En plus, si au moins 20 % des 4 premiers Kio sont des octets nuls, un décodage UTF-16LE.
 
-- [ ] **Step 1 : tests en échec.** Les zips sont construits en mémoire avec `zip::ZipWriter`, et `A` est la valeur de la Task 9 :
+- [x] **Step 1 : tests en échec.** Les zips sont construits en mémoire avec `zip::ZipWriter`, et `A` est la valeur de la Task 9 :
   - `docx_adresse_coupee_entre_runs` : `word/document.xml` contenant `<w:t>{A[..30]}</w:t><w:t>{A[30..]}.onion</w:t>`. Attendu : `find_onions` sur au moins un texte renvoyé trouve `{A}.onion`.
   - `rels_lien_hypertexte` : `Target="http://{A}.onion/"` dans `word/_rels/document.xml.rels` est trouvé.
   - `pdf_flux_compresse` : un PDF minimal dont un flux compressé avec zlib contient `({A}.onion) Tj` est trouvé.
   - `utf16le` : `"x {A}.onion"` encodé en UTF-16LE est trouvé.
   - `zip_corrompu_sans_panique` : un docx tronqué à la moitié renvoie un résultat, éventuellement vide.
   - `membre_au_dela_du_plafond_ignore` : appeler la fonction interne `texts_capped(name, data, cap = 16)` sur un zip contenant un membre de 32 octets ; ce membre est absent du résultat. `texts` appelle `texts_capped` avec le plafond de 32 MiB.
-- [ ] **Step 2 :** `cargo test -p navforensics-engine doctext`. Attendu : échec de compilation.
-- [ ] **Step 3 :** implémenter.
-- [ ] **Step 4 :** `cargo test -p navforensics-engine`. Attendu : tout passe.
-- [ ] **Step 5 :** `git commit -m "feat(doctext): texte des documents zip/OOXML/ODF, PDF, UTF-16"`
+- [x] **Step 2 :** `cargo test -p navforensics-engine doctext`. Attendu : échec de compilation.
+- [x] **Step 3 :** implémenter.
+- [x] **Step 4 :** `cargo test -p navforensics-engine`. Attendu : tout passe.
+- [x] **Step 5 :** `git commit -m "feat(doctext): texte des documents zip/OOXML/ODF, PDF, UTF-16"`
 
 ### Task 11 : Analyse approfondie complète et branchement
 
@@ -373,11 +373,11 @@ Règles :
   Une note `"{files_seen} fichiers parcourus, {skipped_large} ignorés (> 32 Mio)."` accompagne l'artefact. La vue Dark web existante reprend la colonne `Adresse` sans modification.
 - Côté Tauri, une source E01 ou dossier marquée `deep` enchaîne l'extraction des navigateurs, puis `deep_scan_*` avec les messages `"Analyse approfondie — {msg}"`, puis `load_into_with(extracted)`, et enfin pousse `deep_scan_artifact`.
 
-- [ ] **Step 1 : test en échec** `analyse_complete_dossier`. Avec l'arborescence de la Task 8, plus `Users/u/Documents/note.docx` (contenant `{A}[.]onion`) et `Windows/x.txt` (contenant `{A}.onion`, qui doit être exclu). Attendu : une adresse `{A}.onion` de forme `"Obfusque"`, dont le fichier se termine par `note.docx` ; aucun résultat sous `Windows` ; l'artefact contient bien les deux catégories avec les colonnes exactes.
-- [ ] **Step 2 :** `cargo test -p navforensics-engine --test deepscan_tor`. Attendu : échec.
-- [ ] **Step 3 :** implémenter le côté engine, puis le branchement Tauri, qui sera piloté par `add_source` en Task 12.
-- [ ] **Step 4 :** `cargo test --workspace`. Attendu : tout passe.
-- [ ] **Step 5 :** `git commit -m "feat(deepscan): analyse approfondie Tor + .onion sur tout le volume"`
+- [x] **Step 1 : test en échec** `analyse_complete_dossier`. Avec l'arborescence de la Task 8, plus `Users/u/Documents/note.docx` (contenant `{A}[.]onion`) et `Windows/x.txt` (contenant `{A}.onion`, qui doit être exclu). Attendu : une adresse `{A}.onion` de forme `"Obfusque"`, dont le fichier se termine par `note.docx` ; aucun résultat sous `Windows` ; l'artefact contient bien les deux catégories avec les colonnes exactes.
+- [x] **Step 2 :** `cargo test -p navforensics-engine --test deepscan_tor`. Attendu : échec.
+- [x] **Step 3 :** implémenter le côté engine, puis le branchement Tauri, qui sera piloté par `add_source` en Task 12.
+- [x] **Step 4 :** `cargo test --workspace`. Attendu : tout passe.
+- [x] **Step 5 :** `git commit -m "feat(deepscan): analyse approfondie Tor + .onion sur tout le volume"`
 
 ---
 
@@ -410,14 +410,14 @@ pub fn read_case(path: &Path) -> Result<CaseFile, String>;                 // fo
   - `save_case(state, path, case: CaseInfo)` ;
   - `async fn open_case(app, path) -> Result<OpenedCase { case: CaseInfo, summary: LoadSummary, warnings: Vec<String> }, String>`. Elle vide l'état, rejoue chaque source (une source dont les chemins manquent est sautée mais reste dans le registre), restaure les tags, puis appelle `compare_hashes`.
 
-- [ ] **Step 1 : tests en échec** :
+- [x] **Step 1 : tests en échec** :
   - `aller_retour_fichier_de_cas` : `save_case` puis `read_case` donnent des sources et des hashes identiques.
   - `format_inconnu_refuse` : un fichier avec `"format": 2` renvoie `Err` contenant `"Format de cas non pris en charge"`.
   - `comparer_empreintes_signale_absente_et_modifiee` : les hashes sauvegardés `{S1/a: h1, S1/b: h2}`, avec des artefacts rechargés `[S1/a: h1x]` et un chemin manquant `D:/img.E01`, produisent exactement les trois messages, triés.
-- [ ] **Step 2 :** `cargo test -p navforensics-engine case`. Attendu : échec de compilation.
-- [ ] **Step 3 :** implémenter `case.rs`, puis les commandes Tauri.
-- [ ] **Step 4 :** `cargo test --workspace`. Attendu : tout passe.
-- [ ] **Step 5 :** `git commit -m "feat(cas): fichier .nfcase, registre des sources, ajout multi-images"`
+- [x] **Step 2 :** `cargo test -p navforensics-engine case`. Attendu : échec de compilation.
+- [x] **Step 3 :** implémenter `case.rs`, puis les commandes Tauri.
+- [x] **Step 4 :** `cargo test --workspace`. Attendu : tout passe.
+- [x] **Step 5 :** `git commit -m "feat(cas): fichier .nfcase, registre des sources, ajout multi-images"`
 
 ### Task 13 : Interface — ajouter une source, enregistrer et ouvrir un cas
 
@@ -444,11 +444,11 @@ Comportement :
 - Ouvrir un cas : `withProgress("Ouverture du cas…")`, puis mise à jour de l'état `CaseInfo` du rapport ; les avertissements s'affichent dans une boîte `kind: "warning"`.
 - Les boutons actuels (Fichiers, Dossier, Image E01…) restent tels quels.
 
-- [ ] **Step 1 :** implémenter.
-- [ ] **Step 2 :** `npx tsc --noEmit`. Attendu : aucune erreur.
-- [ ] **Step 3 :** `npm run tauri dev`. Ajouter deux images E01 en une fois sous le scellé « S1 » avec l'analyse approfondie : la progression affiche `Image 1/2…` puis `Analyse approfondie — … fichiers parcourus`. Les vues « Emplacements Tor » et « Liens .onion (documents) » apparaissent. Enregistrer le cas, fermer, rouvrir : les mêmes données reviennent, sans avertissement.
-- [ ] **Step 4 :** renommer une image, puis rouvrir le cas. Attendu : `Source introuvable : …`, les autres sources sont chargées, et un nouvel enregistrement conserve la source manquante.
-- [ ] **Step 5 :** `git commit -m "feat(ui): ajout de sources nommées, enregistrement et ouverture de cas"`
+- [x] **Step 1 :** implémenter.
+- [x] **Step 2 :** `npx tsc --noEmit`. Attendu : aucune erreur.
+- [x] **Step 3 :** `npm run tauri dev`. Ajouter deux images E01 en une fois sous le scellé « S1 » avec l'analyse approfondie : la progression affiche `Image 1/2…` puis `Analyse approfondie — … fichiers parcourus`. Les vues « Emplacements Tor » et « Liens .onion (documents) » apparaissent. Enregistrer le cas, fermer, rouvrir : les mêmes données reviennent, sans avertissement.
+- [x] **Step 4 :** renommer une image, puis rouvrir le cas. Attendu : `Source introuvable : …`, les autres sources sont chargées, et un nouvel enregistrement conserve la source manquante.
+- [x] **Step 5 :** `git commit -m "feat(ui): ajout de sources nommées, enregistrement et ouverture de cas"`
 
 ---
 
@@ -456,9 +456,9 @@ Comportement :
 
 **Files:** Modify: `engine/Cargo.toml`, `src-tauri/Cargo.toml`, `src-tauri/tauri.conf.json`, `package.json`, `CHANGELOG.md`, `README.md`.
 
-- [ ] **Step 1 :** dans `CHANGELOG.md`, ajouter `## [2.13.0]`.
+- [x] **Step 1 :** dans `CHANGELOG.md`, ajouter `## [2.13.0]`.
   - Section « Ajouté » : Tor Browser (profil, state, torrc, version, chronologie) ; analyse approfondie (Tor dissimulé par signatures, liens .onion en clair, obfusqués, sans suffixe, inversés et en base64, avec validation v3) ; cas `.nfcase` ; sources nommées ; ajout de plusieurs images ; fenêtre de progression.
   - Section « Limites » : les exclusions et plafonds des Global Constraints, et la liste « Hors périmètre ».
   - Mettre à jour la liste des navigateurs du README.
-- [ ] **Step 2 :** `cargo test --workspace` et `npx tsc --noEmit`. Attendu : tout vert.
-- [ ] **Step 3 :** `git commit -m "Version 2.13.0 : Tor Browser, analyse approfondie, cas multi-sources, progression"`
+- [x] **Step 2 :** `cargo test --workspace` et `npx tsc --noEmit`. Attendu : tout vert.
+- [x] **Step 3 :** `git commit -m "Version 2.13.0 : Tor Browser, analyse approfondie, cas multi-sources, progression"`

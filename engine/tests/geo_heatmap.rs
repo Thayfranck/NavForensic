@@ -42,6 +42,23 @@ fn geopoints_extracted() {
 }
 
 #[test]
+fn geolocalisation_unique_sans_doublon() {
+    let hist = Category::new(
+        "Historique (URLs)",
+        &["URL", "Titre", "Derniere visite"],
+        vec![
+            urow("https://www.google.com/maps/@48.8584,2.2945,17z", "Tour Eiffel", 1),
+            urow("https://www.google.com/maps/@48.8584,2.2945,18z", "Tour Eiffel", 2),
+            urow("https://www.google.com/maps/search/?q=Lyon", "Lyon", 3),
+        ],
+    );
+    let geo = nf::build_geolocation(&[art(vec![hist])]);
+    let types: Vec<String> = geo.iter().map(|r| r.get("Type").unwrap().as_search()).collect();
+    assert_eq!(types, ["Coordonnees GPS", "Recherche carto"], "un point (dédoublonné) + une recherche");
+    assert!(geo[0].get("Latitude").unwrap().as_search().starts_with("48.858"));
+}
+
+#[test]
 fn heatmap_grid() {
     // 1700000000000 ms = 2023-11-14 22:13:20 UTC (mardi, 22h).
     let mk = |url: &str, ms: i64| {

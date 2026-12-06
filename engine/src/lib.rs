@@ -45,7 +45,7 @@ pub use profiles::{
     EXT_COLUMNS, SYNC_COLUMNS, SYNC_DEVICE_COLUMNS,
 };
 pub use views::{
-    b64_decode, build_darkweb, build_open_tabs, OPEN_TABS_COLUMNS, build_domain_summary, build_top_domains, DARKWEB_COLUMNS,
+    b64_decode, build_darkweb, build_open_tabs, build_still_open_tabs, OPEN_TABS_COLUMNS, build_domain_summary, build_top_domains, DARKWEB_COLUMNS,
     TOP_DOMAIN_COLUMNS, build_downloads, build_ga_cookies, build_geolocation,
     build_geopoints, build_heatmap, build_histogram, build_identity, build_online_services,
     build_recovered, build_search_terms, build_stats, build_timeline, build_vpn, carve_cache_html,

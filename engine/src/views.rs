@@ -23,7 +23,8 @@ pub const SEARCH_KW_COLUMNS: &[&str] =
     &["Mot-cle", "Liste", "Navigateur", "Categorie", "Colonne", "Valeur"];
 pub const IDENTITY_COLUMNS: &[&str] = &["Type", "Valeur", "Champ", "Navigateur", "Source"];
 pub const DOWNLOADS_COLUMNS: &[&str] = &["Navigateur", "Date", "Fichier", "URL", "Taille (o)"];
-pub const GEO_COLUMNS: &[&str] = &["Type", "Valeur", "Navigateur", "Date"];
+pub const GEO_COLUMNS: &[&str] =
+    &["Type", "Valeur", "Navigateur", "Latitude", "Longitude", "Carte (OSM)", "URL", "Date"];
 pub const VPN_COLUMNS: &[&str] = &["Service", "Navigateur", "URL", "Date"];
 pub const RECOVERED_COLUMNS: &[&str] =
     &["Navigateur", "Zone", "URL", "Titre", "Horodatage"];
@@ -718,15 +719,38 @@ pub fn build_top_domains(arts: &[Artifact]) -> Vec<Row> {
 
 // --- Derniers onglets ouverts ----------------------------------------------------
 
-pub const OPEN_TABS_COLUMNS: &[&str] = &["Date", "Navigateur", "URL", "Titre", "Source"];
+pub const OPEN_TABS_COLUMNS: &[&str] = &["Date", "Etat", "Navigateur", "URL", "Titre", "Source"];
 
 /// Onglets des sessions de tous les navigateurs, du plus récent au plus ancien.
 /// Une même page vue dans plusieurs sauvegardes de session n'apparaît qu'une fois.
+/// Un fichier de session plus ancien que la session courante de son profil :
+/// Session_ Chromium non le plus récent du dossier, previous/upgrade Firefox.
+fn is_previous_session(art: &Artifact, arts: &[Artifact]) -> bool {
+    let p = Path::new(&art.path);
+    let name = p.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
+    if name.starts_with("previous.") || name.starts_with("upgrade.jsonlz4") {
+        return true;
+    }
+    name.starts_with("session_")
+        && arts.iter().any(|o| {
+            let q = Path::new(&o.path);
+            q.parent() == p.parent()
+                && q.file_name().map(|n| n.to_string_lossy().to_lowercase()).is_some_and(|n| n.starts_with("session_") && n > name)
+        })
+}
+
 pub fn build_open_tabs(arts: &[Artifact]) -> Vec<Row> {
     use std::collections::BTreeMap;
-    let mut map: BTreeMap<(String, String, String), (Option<i64>, String)> = BTreeMap::new();
+    // Rang d'état : un onglet vu ouvert dans la session courante l'emporte.
+    let rank = |e: &str| match e {
+        "Ouvert" => 2,
+        "Session precedente" => 1,
+        _ => 0,
+    };
+    let mut map: BTreeMap<(String, String, String), (Option<i64>, String, String)> = BTreeMap::new();
     for art in arts {
         let browser = browser_label(art);
+        let previous = is_previous_session(art, arts);
         for cat in art.categories.iter().filter(|c| c.name.starts_with("Onglets ouverts") || c.name.starts_with("Session / onglets")) {
             for r in &cat.rows {
                 let url = r.get("URL").map(|c| c.as_search()).unwrap_or_default();
@@ -735,9 +759,17 @@ pub fn build_open_tabs(arts: &[Artifact]) -> Vec<Row> {
                 }
                 let title = r.get("Titre").map(|c| c.as_search()).unwrap_or_default();
                 let date = r.get("Date").and_then(|c| c.time_ms());
-                let e = map.entry((browser.clone(), url, title)).or_insert((None, art.path.clone()));
+                let mut etat = r.get("Etat").map(|c| c.as_search()).unwrap_or_default();
+                if etat == "Ouvert" && previous {
+                    etat = "Session precedente".into();
+                }
+                let e = map.entry((browser.clone(), url, title)).or_insert((None, art.path.clone(), etat.clone()));
                 if date > e.0 {
-                    *e = (date, art.path.clone());
+                    e.0 = date;
+                    e.1 = art.path.clone();
+                }
+                if rank(&etat) > rank(&e.2) {
+                    e.2 = etat;
                 }
             }
         }
@@ -745,9 +777,10 @@ pub fn build_open_tabs(arts: &[Artifact]) -> Vec<Row> {
     let mut v: Vec<_> = map.into_iter().collect();
     v.sort_by(|a, b| b.1 .0.cmp(&a.1 .0));
     v.into_iter()
-        .map(|((browser, url, title), (date, src))| {
+        .map(|((browser, url, title), (date, src, etat))| {
             let mut r = Row::new();
             r.set("Date", Cell::opt_time(date));
+            r.set("Etat", Cell::text(etat));
             r.set("Navigateur", Cell::text(browser));
             r.set("URL", Cell::text(url));
             r.set("Titre", Cell::text(title));
@@ -755,6 +788,11 @@ pub fn build_open_tabs(arts: &[Artifact]) -> Vec<Row> {
             r
         })
         .collect()
+}
+
+/// Sous-partie : onglets encore ouverts dans la dernière session de chaque profil.
+pub fn build_still_open_tabs(arts: &[Artifact]) -> Vec<Row> {
+    build_open_tabs(arts).into_iter().filter(|r| r.get("Etat").map(|c| c.as_search()).as_deref() == Some("Ouvert")).collect()
 }
 
 // --- Dark web (.onion / .i2p) --------------------------------------------------
@@ -1181,6 +1219,29 @@ pub fn build_geolocation(arts: &[Artifact]) -> Vec<Row> {
                 if url.is_empty() {
                     continue;
                 }
+                // URL avec coordonnées : un point de carte (remplace la recherche carto).
+                if let Some((lat, lon)) = extract_coords(&url) {
+                    if seen.insert(format!("pt|{:.5},{:.5}|{}", lat, lon, art.browser)) {
+                        let titre = r.get("Titre").map(|c| c.as_search()).unwrap_or_default();
+                        let mut rr = Row::new();
+                        rr.set("Type", Cell::text("Coordonnees GPS"));
+                        rr.set("Valeur", Cell::text(if titre.is_empty() { host_of(&url) } else { titre }));
+                        rr.set("Navigateur", Cell::text(art.browser.clone()));
+                        rr.set("_chemin", Cell::text(art.path.clone()));
+                        rr.set("Latitude", Cell::text(format!("{:.6}", lat)));
+                        rr.set("Longitude", Cell::text(format!("{:.6}", lon)));
+                        rr.set(
+                            "Carte (OSM)",
+                            Cell::text(format!(
+                                "https://www.openstreetmap.org/?mlat={lat:.6}&mlon={lon:.6}#map=16/{lat:.6}/{lon:.6}"
+                            )),
+                        );
+                        rr.set("URL", Cell::text(url.clone()));
+                        rr.set("Date", row_first_time(r, &cat.columns).map(Cell::Time).unwrap_or(Cell::Null));
+                        out.push(rr);
+                    }
+                    continue;
+                }
                 let low = url.to_lowercase();
                 let hit = MAP_HOSTS.iter().find(|(h, _)| low.contains(h));
                 if let Some((_, keys)) = hit {
@@ -1190,6 +1251,7 @@ pub fn build_geolocation(arts: &[Artifact]) -> Vec<Row> {
                         let mut rr = Row::new();
                         rr.set("Type", Cell::text("Recherche carto"));
                         rr.set("Valeur", Cell::text(place));
+                        rr.set("URL", Cell::text(url.clone()));
                         rr.set("Navigateur", Cell::text(art.browser.clone()));
                         rr.set("_chemin", Cell::text(art.path.clone()));
                         rr.set("Date", date.map(Cell::Time).unwrap_or(Cell::Null));

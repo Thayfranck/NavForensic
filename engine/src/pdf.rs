@@ -308,15 +308,6 @@ pub fn build_pdf_report(
                 tz,
             );
         }
-        if options.include_map {
-            section(
-                &mut pdf,
-                "Points géolocalisés",
-                crate::GEOPOINT_COLUMNS,
-                &crate::build_geopoints(arts),
-                tz,
-            );
-        }
         if options.include_heatmap {
             let zone = if tz == "Local" { "heure locale" } else { "UTC" };
             section(

@@ -725,8 +725,8 @@ pub fn build_html_report(
                     "<h2 id='carte'>Carte des geolocalisations <span class='count'>({} points)</span></h2>",
                     pts.len()
                 ));
+                // Le détail des points figure dans la section Géolocalisations.
                 c.push_str(&render_map(&pts));
-                html_table(&mut c, crate::GEOPOINT_COLUMNS, &pts, tz);
             }
         }
 

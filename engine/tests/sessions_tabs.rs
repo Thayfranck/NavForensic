@@ -87,3 +87,74 @@ fn vue_inclut_onglets_firefox() {
     let rows = nf::build_open_tabs(&[art]);
     assert_eq!(rows[0].get("Navigateur").unwrap().as_search(), "Firefox");
 }
+
+fn etat(rows: &[nf::model::Row], url: &str) -> String {
+    rows.iter().find(|r| r.get("URL").map(|c| c.as_search()) == Some(url.into())).unwrap().get("Etat").unwrap().as_search()
+}
+
+#[test]
+fn snss_onglet_ferme_et_onglets_encore_ouverts() {
+    let tmp = tempfile::tempdir().unwrap();
+    let p = tmp.path().join("Session_13400000000000000");
+    let mut data = b"SNSS".to_vec();
+    data.extend(3i32.to_le_bytes());
+    data.extend(nav(1, 0, "https://a.example/", "A", T));
+    data.extend(nav(2, 0, "https://b.example/", "B", T));
+    // TabClosed (id 16) : {i32 onglet, i64 heure de fermeture} aligné sur 16 octets.
+    let mut closed = 17u16.to_le_bytes().to_vec();
+    closed.push(16);
+    closed.extend(2i32.to_le_bytes());
+    closed.extend([0u8; 4]);
+    closed.extend(T.to_le_bytes());
+    data.extend(closed);
+    std::fs::write(&p, data).unwrap();
+
+    let art = nf::load_artifact(p.to_str().unwrap(), None).unwrap();
+    let rows = nf::build_open_tabs(&[art.clone()]);
+    assert_eq!(etat(&rows, "https://a.example/"), "Ouvert");
+    assert_eq!(etat(&rows, "https://b.example/"), "Ferme");
+    let live = nf::build_still_open_tabs(&[art]);
+    assert_eq!(live.len(), 1);
+    assert_eq!(live[0].get("URL").unwrap().as_search(), "https://a.example/");
+}
+
+#[test]
+fn firefox_onglets_fermes_distingues() {
+    let tab = |u: &str| serde_json::json!({"entries": [{"url": u, "title": u}], "index": 1, "lastAccessed": 1_793_611_353_000i64});
+    let json = serde_json::json!({
+        "windows": [{"tabs": [tab("https://open.example/")], "_closedTabs": [{"state": tab("https://closedtab.example/")}]}],
+        "_closedWindows": [{"tabs": [tab("https://closedwin.example/")]}]
+    });
+    let raw = serde_json::to_vec(&json).unwrap();
+    let mut data = b"mozLz40\0".to_vec();
+    data.extend((raw.len() as u32).to_le_bytes());
+    data.extend(lz4_flex::block::compress(&raw));
+    let tmp = tempfile::tempdir().unwrap();
+    let p = tmp.path().join("recovery.jsonlz4");
+    std::fs::write(&p, data).unwrap();
+
+    let art = nf::load_artifact(p.to_str().unwrap(), None).unwrap();
+    let rows = nf::build_open_tabs(&[art]);
+    assert_eq!(rows.len(), 3);
+    assert_eq!(etat(&rows, "https://open.example/"), "Ouvert");
+    assert_eq!(etat(&rows, "https://closedtab.example/"), "Ferme");
+    assert_eq!(etat(&rows, "https://closedwin.example/"), "Ferme");
+}
+
+#[test]
+fn ancienne_session_chromium_pas_encore_ouverte() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mk = |name: &str, url: &str| {
+        let p = tmp.path().join(name);
+        let mut data = b"SNSS".to_vec();
+        data.extend(3i32.to_le_bytes());
+        data.extend(nav(1, 0, url, "t", T));
+        std::fs::write(&p, data).unwrap();
+        nf::load_artifact(p.to_str().unwrap(), None).unwrap()
+    };
+    let old = mk("Session_13300000000000000", "https://old.example/");
+    let cur = mk("Session_13400000000000000", "https://cur.example/");
+    let rows = nf::build_open_tabs(&[old, cur]);
+    assert_eq!(etat(&rows, "https://cur.example/"), "Ouvert");
+    assert_eq!(etat(&rows, "https://old.example/"), "Session precedente");
+}

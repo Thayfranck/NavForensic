@@ -14,9 +14,12 @@ import {
   type Overview,
   type ReportOptions,
   type Row,
+  type SourceSpec,
   type SubItem,
   type TagEntry,
 } from "./api";
+
+type MenuItem = "sep" | [string, () => unknown, string?];
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
 import markerIcon2x from "leaflet/dist/images/marker-icon-2x.png";
@@ -437,7 +440,7 @@ type Selection =
   | { kind: "darkweb" }
   | { kind: "opentabs" }
   | { kind: "extensions" }
-  | { kind: "geopoints" }
+  | { kind: "opentabs_live" }
   | { kind: "heatmap" }
   | { kind: "media" }
   | { kind: "html" }
@@ -755,19 +758,22 @@ function SqliteHelp() {
 
 const HELP_GUIDE: { t: string; items: string[] }[] = [
   {
-    t: "1. Charger les artefacts",
+    t: "1. Charger les artefacts (menu Fichier)",
     items: [
+      "Les commandes sont regroupées en menus : Fichier (chargement, cas, Quitter), Analyse (mots-clés, IOC, sources), Cas (informations du dossier, marquages) et Export.",
       "Auto-détection : profils des navigateurs installés sur ce poste (fermez-les d'abord).",
       "Dossier : scan récursif d'un dossier de profils extraits (X-Ways, Cellebrite…).",
       "Fichiers : une ou plusieurs bases précises.",
-      "Image E01 ou brute : lecture des volumes NTFS (Windows), ext4 (Android) et FAT/exFAT (clés USB, cartes SD). APFS (iOS, macOS) et F2FS (Android récent) ne sont pas lus.",
+      "Image(s) E01 ou brutes : une ou plusieurs images à la fois ; lecture des volumes NTFS (Windows), ext4 (Android) et FAT/exFAT (clés USB, cartes SD). APFS (iOS, macOS) et F2FS (Android récent) ne sont pas lus. Une fenêtre indique la progression.",
+      "Ajouter une source (scellé) : nom du scellé, type (images, dossiers, fichiers, cache), plusieurs éléments. Option « Analyse approfondie » : parcourt tout le volume (hors Windows / Program Files) pour retrouver un Tor Browser déplacé ou renommé et les liens .onion (en clair, obfusqués, inversés, base64) dans les documents (docx, xlsx, odt, pdf, txt…). Résultats dans le navigateur « Analyse approfondie ».",
+      "Cas (.nfcase) : Fichier › Enregistrer le cas conserve les sources, les informations du dossier, les marquages et les empreintes SHA-256 ; Ouvrir un cas recharge tout et signale les sources introuvables ou dont l'empreinte a changé.",
     ],
   },
   {
     t: "2. Naviguer",
     items: [
       "Colonne gauche : un bloc par navigateur, avec ses sous-onglets (historique, favoris, cookies, téléchargements…). Chaque entrée affiche son nombre entre parenthèses.",
-      "Colonne Résultats : éléments d'identité (par catégories dépliantes : paiement, téléphones, emails, adresses, identité civile, sécurité sociale, véhicules), téléchargements, géolocalisations, VPN, éléments récupérés, crypto-actifs, top des domaines, dark web (.onion), réseaux sociaux, stockage cloud, synchronisation, appareils synchronisés, appareils Cast (Media Router), extensions, IOC, mots de passe Firefox, recherches / mots-clés, éléments marqués.",
+      "Colonne Résultats : éléments d'identité (par catégories dépliantes : paiement, téléphones, emails, adresses, identité civile, sécurité sociale, véhicules), téléchargements, géolocalisations (adresses saisies, recherches cartographiques et coordonnées GPS sur carte, sans doublons), derniers onglets ouverts (état Ouvert / Fermé / Session précédente) avec la sous-partie « Onglets encore ouverts », VPN, éléments récupérés, crypto-actifs, top des domaines, dark web (.onion), réseaux sociaux, stockage cloud, synchronisation, appareils synchronisés, appareils Cast (Media Router), extensions, IOC, mots de passe Firefox, recherches / mots-clés, éléments marqués.",
       "Les colonnes d'affichage s'adaptent automatiquement au contenu.",
     ],
   },
@@ -1019,7 +1025,8 @@ export function App() {
   // Éléments d'identité retenus (sélectionnés) pour insertion dans le rapport.
   const [identityPick, setIdentityPick] = useState<Record<string, string>[]>([]);
   // Menu déroulant « Export » (CSV / XLSX / Rapport).
-  const [showExport, setShowExport] = useState<boolean>(false);
+  const [menu, setMenu] = useState<string | null>(null);
+  const [srcForm, setSrcForm] = useState<SourceSpec | null>(null);
   const [media, setMedia] = useState<MediaItem[]>([]);
   const [zoomMedia, setZoomMedia] = useState<MediaItem | null>(null);
   const [thumbs, setThumbs] = useState<Record<string, { mime: string; data: string }>>({});
@@ -1272,9 +1279,9 @@ export function App() {
       } else if (sel.kind === "extensions") {
         const v = await api.extensions();
         setView({ title: "Extensions installées", sha: "—", ...v });
-      } else if (sel.kind === "geopoints") {
-        const v = await api.geopoints();
-        setView({ title: "Points géolocalisés", sha: "—", ...v });
+      } else if (sel.kind === "opentabs_live") {
+        const v = await api.stillOpenTabs();
+        setView({ title: "Onglets encore ouverts (dernière session de chaque profil)", sha: "—", ...v });
       } else if (sel.kind === "heatmap") {
         const v = await api.heatmap(tz);
         const zone = tz === "Local" ? "heure locale" : "UTC";
@@ -1364,7 +1371,7 @@ export function App() {
   const loadE01 = async () => {
     try {
       const picked = await open({
-        multiple: false,
+        multiple: true,
         title: "Image forensique (E01 / brute)",
         filters: [
           { name: "Images E01 / brutes", extensions: ["E01", "Ex01", "L01", "001", "raw", "dd", "img"] },
@@ -1372,8 +1379,16 @@ export function App() {
         ],
       });
       if (!picked) return;
-      const path = Array.isArray(picked) ? picked[0] : picked;
-      const s = await withProgress("Chargement de l'image…", () => api.loadE01(path));
+      const paths = Array.isArray(picked) ? picked : [picked];
+      const s = await withProgress(paths.length > 1 ? `Chargement de ${paths.length} images…` : "Chargement de l'image…", async () => {
+        const all = { loaded: 0, errors: [] as string[] };
+        for (const p of paths) {
+          const r = await api.loadE01(p);
+          all.loaded += r.loaded;
+          all.errors.push(...r.errors);
+        }
+        return all;
+      });
       await summary(s);
       await refreshOverview();
     } catch (e) {
@@ -1403,6 +1418,63 @@ export function App() {
       const dir = await open({ directory: true, title: "Dossier à scanner" });
       if (!dir || Array.isArray(dir)) return;
       await summary(await api.addFolder(dir));
+      await refreshOverview();
+    } catch (e) {
+      await reportError(e);
+    }
+  };
+  const pickSourcePaths = async (spec: SourceSpec) => {
+    const picked =
+      spec.kind === "dossier" || spec.kind === "cache"
+        ? await open({ directory: true, multiple: true, title: "Dossier(s) de la source" })
+        : await open({
+            multiple: true,
+            title: spec.kind === "e01" ? "Image(s) E01 / brutes du scellé" : "Fichiers du scellé",
+            filters:
+              spec.kind === "e01"
+                ? [
+                    { name: "Images E01 / brutes", extensions: ["E01", "Ex01", "L01", "001", "raw", "dd", "img"] },
+                    { name: "Tous les fichiers", extensions: ["*"] },
+                  ]
+                : undefined,
+          });
+    if (!picked) return;
+    const paths = Array.isArray(picked) ? picked : [picked];
+    const first = paths[0]?.split(/[\\/]/).pop() ?? "";
+    setSrcForm({ ...spec, paths, scelle: spec.scelle || first });
+  };
+  const submitSource = async () => {
+    if (!srcForm) return;
+    const spec = srcForm;
+    setSrcForm(null);
+    try {
+      await summary(await withProgress(`Source « ${spec.scelle} »…`, () => api.addSource(spec)));
+      await refreshOverview();
+    } catch (e) {
+      await reportError(e);
+    }
+  };
+  const saveCaseFile = async () => {
+    try {
+      const path = await save({ title: "Enregistrer le cas", filters: [{ name: "Cas NavForensics", extensions: ["nfcase"] }] });
+      if (!path) return;
+      await api.saveCase(path, caseInfo);
+      await message("Cas enregistré.", { title: "NavForensics" });
+    } catch (e) {
+      await reportError(e);
+    }
+  };
+  const openCaseFile = async () => {
+    try {
+      const picked = await open({ multiple: false, title: "Ouvrir un cas", filters: [{ name: "Cas NavForensics", extensions: ["nfcase"] }] });
+      if (!picked || Array.isArray(picked)) return;
+      const r = await withProgress("Ouverture du cas…", () => api.openCase(picked));
+      setCaseInfo(r.case);
+      setTags(await api.listTags());
+      await summary(r.summary);
+      if (r.warnings.length) {
+        await message("Contrôle des sources :\n" + r.warnings.slice(0, 20).join("\n"), { title: "NavForensics", kind: "warning" });
+      }
       await refreshOverview();
     } catch (e) {
       await reportError(e);
@@ -1697,7 +1769,7 @@ export function App() {
     return [lo, hi];
   }, [allEvents]);
   // Vues sans timeline (visualisation propre ou sans date par ligne).
-  const TL_EXCLUDE = ["heatmap", "geopoints", "media", "domains", "stats", "histogram", "sync", "extensions", "cast"];
+  const TL_EXCLUDE = ["heatmap", "media", "domains", "stats", "histogram", "sync", "extensions", "cast"];
   const showTimeline = !!timeExtent && !TL_EXCLUDE.includes(sel?.kind ?? "");
   // Réinitialise zoom et sélection en changeant de vue.
   useEffect(() => {
@@ -1707,13 +1779,13 @@ export function App() {
 
   // Points pour la carte Leaflet (vue « Points géolocalisés »).
   const geoPoints = useMemo(() => {
-    if (sel?.kind !== "geopoints" || !view) return [];
+    if (sel?.kind !== "geolocation" || !view) return [];
     return displayed
       .map((r) => {
         const lat = parseFloat(cellText(r.values["Latitude"]));
         const lon = parseFloat(cellText(r.values["Longitude"]));
         const label =
-          cellText(r.values["Lieu"]) || cellText(r.values["Service"]) || "";
+          cellText(r.values["Valeur"]) || "";
         const url = cellText(r.values["Carte (OSM)"]) || cellText(r.values["URL"]);
         return { lat, lon, label, url };
       })
@@ -2112,69 +2184,73 @@ export function App() {
   return (
     <div className="app">
       <div className="toolbar">
-        <button className="btn" onClick={addFiles}>➕ Fichiers</button>
-        <button className="btn" onClick={addFolder}>📁 Dossier</button>
-        <button className="btn" onClick={loadE01} title="Extraire les artefacts des navigateurs depuis une image E01 / brute (NTFS, ext4, FAT/exFAT)">💽 Image E01</button>
-        <button className="btn" onClick={autodetectRun} title="Détecter et charger les profils des navigateurs de cette machine">🔎 Auto-détection</button>
-        <button className="btn" onClick={addCache}>🧩 Cache</button>
-        <button className="btn" onClick={loadMedia} title="Images, vidéos et pages HTML en cache">🖼 Cache média/HTML</button>
-        <button className="btn" onClick={clearAll}>🗑 Vider</button>
-        <div className="sep" />
-        <div className="dropdown">
-          <button className="btn" onClick={() => setShowExport((v) => !v)}>
-            ⬇ Export ▾
-          </button>
-          {showExport && (
-            <div className="dropmenu" onMouseLeave={() => setShowExport(false)}>
-              <div
-                className="dropitem"
-                onClick={() => {
-                  setShowExport(false);
-                  exportTable("csv");
-                }}
-              >
-                ⬇ CSV (vue courante)
+        {(
+          [
+            ["fichier", "📂 Fichier", [
+              ["➕ Fichiers…", addFiles, "Bases de navigateurs sélectionnées une à une"],
+              ["📁 Dossier…", addFolder, "Scanner un dossier (profils détectés automatiquement)"],
+              ["💽 Image(s) E01…", loadE01, "Extraire les artefacts des navigateurs d'une ou plusieurs images E01 / brutes (NTFS, ext4, FAT/exFAT)"],
+              ["🧩 Cache…", addCache, "Carving d'un dossier de cache"],
+              ["🖼 Cache média/HTML…", loadMedia, "Images, vidéos et pages HTML en cache"],
+              ["🔎 Auto-détection (ce poste)", autodetectRun, "Détecter et charger les profils des navigateurs de cette machine"],
+              "sep",
+              ["＋ Ajouter une source (scellé)…", () => setSrcForm({ scelle: "", kind: "e01", paths: [], deep: false, added_ms: 0 }), "Source nommée, plusieurs images possibles, analyse approfondie (Tor dissimulé, liens .onion)"],
+              "sep",
+              ["📂 Ouvrir un cas…", openCaseFile, "Recharger un fichier .nfcase (sources, marquages, contrôle des empreintes)"],
+              ["💾 Enregistrer le cas…", saveCaseFile, "Enregistrer sources, informations du dossier et marquages (.nfcase)"],
+              "sep",
+              ["🗑 Vider", clearAll],
+              "sep",
+              ["⏻ Quitter", () => api.quit()],
+            ]],
+            ["analyse", "🔍 Analyse", [
+              ["🔑 Mots-clés…", () => setShowKw(true)],
+              ["🎯 Liste IOC…", loadIoc, "Charger une liste de surveillance (IOC) et rechercher les correspondances"],
+              ["🗂 Sources (navigateur par scellé)…", () => setShowSources(true), "Forcer/corriger le navigateur d'un scellé"],
+            ]],
+            ["cas", "🗃 Cas", [
+              ["📋 Informations du dossier…", () => setShowCase(true)],
+              "sep",
+              ["💾 Enregistrer les marquages…", saveTagsFile, "Enregistrer les marquages (JSON)"],
+              ["📂 Charger des marquages…", loadTagsFile, "Charger des marquages (JSON)"],
+            ]],
+            ["export", "⬇ Export", [
+              ["⬇ CSV (vue courante)", () => exportTable("csv")],
+              ["⬇ XLSX (vue courante)", () => exportTable("xlsx")],
+              "sep",
+              ["🗄️ Base SQLite (tous navigateurs)", exportSqlite, "Une seule base SQLite : tous les navigateurs, schéma relationnel et bibliothèque de requêtes"],
+              "sep",
+              ["📄 Rapport (HTML / PDF)…", () => setShowReportOpts(true)],
+            ]],
+          ] as [string, string, MenuItem[]][]
+        ).map(([id, label, items]) => (
+          <div className="dropdown" key={id} onMouseLeave={() => setMenu(null)}>
+            <button className={"btn" + (menu === id ? " on" : "")} onClick={() => setMenu(menu === id ? null : id)}>
+              {label} ▾
+            </button>
+            {menu === id && (
+              <div className="dropmenu">
+                {items.map((it, i) =>
+                  it === "sep" ? (
+                    <div className="dropsep" key={i} />
+                  ) : (
+                    <div
+                      className="dropitem"
+                      key={i}
+                      title={it[2]}
+                      onClick={() => {
+                        setMenu(null);
+                        it[1]();
+                      }}
+                    >
+                      {it[0]}
+                    </div>
+                  ),
+                )}
               </div>
-              <div
-                className="dropitem"
-                onClick={() => {
-                  setShowExport(false);
-                  exportTable("xlsx");
-                }}
-              >
-                ⬇ XLSX (vue courante)
-              </div>
-              <div className="dropsep" />
-              <div
-                className="dropitem"
-                title="Une seule base SQLite : tous les navigateurs, schéma relationnel et bibliothèque de requêtes"
-                onClick={() => {
-                  setShowExport(false);
-                  exportSqlite();
-                }}
-              >
-                🗄️ Base SQLite (tous navigateurs)
-              </div>
-              <div className="dropsep" />
-              <div
-                className="dropitem"
-                onClick={() => {
-                  setShowExport(false);
-                  setShowReportOpts(true);
-                }}
-              >
-                📄 Rapport (HTML / PDF)…
-              </div>
-            </div>
-          )}
-        </div>
-        <button className="btn" onClick={() => setShowKw(true)}>🔑 Mots-clés</button>
-        <button className="btn" onClick={loadIoc} title="Charger une liste de surveillance (IOC) et rechercher les correspondances">🎯 IOC</button>
-        <button className="btn" onClick={() => setShowSources(true)} title="Forcer/corriger le navigateur d'un scellé">🗂 Sources</button>
-        <button className="btn" onClick={() => setShowCase(true)}>Dossier…</button>
-        <div className="sep" />
-        <button className="btn" onClick={saveTagsFile} title="Enregistrer les marquages (JSON)">💾 Marquages</button>
-        <button className="btn" onClick={loadTagsFile} title="Charger des marquages (JSON)">📂 Marquages</button>
+            )}
+          </div>
+        ))}
         <div className="sep" />
         <span className="lbl">Thème :</span>
         <select value={theme} onChange={(e) => setTheme(e.target.value)}>
@@ -2342,6 +2418,11 @@ export function App() {
                 onClick={() => setSel({ kind: "opentabs" })}
                 title="Onglets des sessions enregistrées (Chromium, Firefox), du plus récent au plus ancien"
               >🗂️ Derniers onglets ouverts ({resCounts.opentabs ?? 0})</div>
+              <div
+                className={"node child" + (sel?.kind === "opentabs_live" ? " sel" : "")}
+                onClick={() => setSel({ kind: "opentabs_live" })}
+                title="Onglets présents dans la dernière session de chaque profil (non fermés)"
+              >🟢 Onglets encore ouverts ({resCounts.opentabs_live ?? 0})</div>
               {(
                 [
                   ["social", "👥 Réseaux sociaux / messageries", ["Reseau social", "Messagerie"]],
@@ -2461,11 +2542,6 @@ export function App() {
                 title="Extensions installées et leurs permissions"
               >🧩 Extensions ({resCounts.extensions ?? 0})</div>
               <div
-                className={"node top" + (sel?.kind === "geopoints" ? " sel" : "")}
-                onClick={() => setSel({ kind: "geopoints" })}
-                title="Coordonnées GPS extraites des URLs (carte dans le rapport)"
-              >🗺️ Points géolocalisés ({resCounts.geopoints ?? 0})</div>
-              <div
                 className={"node top" + (sel?.kind === "heatmap" ? " sel" : "")}
                 onClick={() => setSel({ kind: "heatmap" })}
                 title="Répartition de l'activité par jour et heure"
@@ -2584,7 +2660,7 @@ export function App() {
           </div>
 
           <div className="tablewrap" ref={scrollRef}>
-            {sel?.kind === "geopoints" && (
+            {sel?.kind === "geolocation" && geoPoints.length > 0 && (
               <GeoMap points={geoPoints} onOpen={(u) => api.openUrl(u).catch(() => {})} />
             )}
             {showTimeline && timeExtent && (
@@ -2932,6 +3008,43 @@ export function App() {
               </div>
             ))}
             <button className="btn" onClick={() => setShowCase(false)}>Enregistrer</button>
+          </div>
+        </div>
+      )}
+
+      {srcForm && (
+        <div className="overlay" onClick={() => setSrcForm(null)}>
+          <div className="modal" onClick={(e) => e.stopPropagation()}>
+            <h3>Ajouter une source (scellé)</h3>
+            <div className="row">
+              <label>Nom du scellé</label>
+              <input value={srcForm.scelle} onChange={(e) => setSrcForm({ ...srcForm, scelle: e.target.value })} placeholder="ex. Scellé 1 — PC portable" />
+            </div>
+            <div className="row">
+              <label>Type</label>
+              <select value={srcForm.kind} onChange={(e) => setSrcForm({ ...srcForm, kind: e.target.value as SourceSpec["kind"], paths: [] })}>
+                <option value="e01">Image(s) E01 / brutes</option>
+                <option value="dossier">Dossier(s)</option>
+                <option value="fichiers">Fichiers</option>
+                <option value="cache">Dossier(s) de cache</option>
+              </select>
+            </div>
+            <div className="row">
+              <label>Éléments</label>
+              <button className="btn" onClick={() => pickSourcePaths(srcForm)}>Choisir…</button>
+              <span className="lbl">{srcForm.paths.length ? `${srcForm.paths.length} sélectionné(s)` : "aucun"}</span>
+            </div>
+            {srcForm.paths.length > 0 && <div className="v" style={{ maxHeight: 120, overflow: "auto", fontSize: 12, whiteSpace: "pre" }}>{srcForm.paths.join("\n")}</div>}
+            {(srcForm.kind === "e01" || srcForm.kind === "dossier") && (
+              <label className="lbl">
+                <input type="checkbox" checked={srcForm.deep} onChange={(e) => setSrcForm({ ...srcForm, deep: e.target.checked })} />{" "}
+                Analyse approfondie : Tor dissimulé et liens .onion dans tous les documents (plus long)
+              </label>
+            )}
+            <div className="row">
+              <button className="btn" disabled={!srcForm.paths.length || !srcForm.scelle.trim()} onClick={submitSource}>Ajouter</button>
+              <button className="btn" onClick={() => setSrcForm(null)}>Annuler</button>
+            </div>
           </div>
         </div>
       )}

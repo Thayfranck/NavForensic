@@ -977,6 +977,7 @@ fn results_counts(
         m.insert("topdomains".to_string(), nf::build_top_domains(&a).len());
         m.insert("darkweb".to_string(), nf::build_darkweb(&a).len());
         m.insert("opentabs".to_string(), nf::build_open_tabs(&a).len());
+        m.insert("opentabs_live".to_string(), nf::build_still_open_tabs(&a).len());
         m.insert("medias".to_string(), nf::build_viewed_media(&a).len());
         for r in nf::build_online_services(&a) {
             let k = match r.get("Type").map(|c| c.as_search()).as_deref() {
@@ -986,7 +987,6 @@ fn results_counts(
             };
             *m.entry(k.to_string()).or_insert(0) += 1;
         }
-        m.insert("geopoints".to_string(), nf::build_geopoints(&a).len());
         // Pattern of life : nombre total d'évènements horaires (somme des cases).
         let heat = nf::build_heatmap(&a, "UTC");
         let mut ev = 0usize;
@@ -1236,12 +1236,17 @@ fn extensions(state: tauri::State<AppState>) -> Result<ViewData, String> {
 }
 
 #[tauri::command]
-fn geopoints(state: tauri::State<AppState>) -> Result<ViewData, String> {
+fn still_open_tabs(state: tauri::State<AppState>) -> Result<ViewData, String> {
     let arts = &state.arts;
     run(move || {
         let a = lock(arts);
-        ViewData { columns: cols_vec(nf::GEOPOINT_COLUMNS), rows: nf::build_geopoints(&a) }
+        ViewData { columns: cols_vec(nf::OPEN_TABS_COLUMNS), rows: nf::build_still_open_tabs(&a) }
     })
+}
+
+#[tauri::command]
+fn quit(app: tauri::AppHandle) {
+    app.exit(0);
 }
 
 #[tauri::command]
@@ -1638,7 +1643,7 @@ fn export_view(
             "topdomains" => (cols_vec(nf::TOP_DOMAIN_COLUMNS), nf::build_top_domains(&a), "Top domaines"),
             "darkweb" => (cols_vec(nf::DARKWEB_COLUMNS), nf::build_darkweb(&a), "Dark web"),
             "opentabs" => (cols_vec(nf::OPEN_TABS_COLUMNS), nf::build_open_tabs(&a), "Derniers onglets ouverts"),
-            "geopoints" => (cols_vec(nf::GEOPOINT_COLUMNS), nf::build_geopoints(&a), "Points geolocalises"),
+            "opentabs_live" => (cols_vec(nf::OPEN_TABS_COLUMNS), nf::build_still_open_tabs(&a), "Onglets encore ouverts"),
             "heatmap" => (cols_vec(nf::HEATMAP_COLUMNS), nf::build_heatmap(&a, &tz), "Pattern of life"),
             _ => return Err("Vue inconnue".into()),
         };
@@ -1848,7 +1853,8 @@ fn main() {
             save_case,
             open_case,
             extensions,
-            geopoints,
+            still_open_tabs,
+            quit,
             heatmap,
             load_e01,
             sha256_of,

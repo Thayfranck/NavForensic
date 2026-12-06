@@ -79,6 +79,20 @@ export interface TagEntry {
   origin?: string;
 }
 
+export interface SourceSpec {
+  scelle: string;
+  kind: "fichiers" | "dossier" | "e01" | "cache" | "auto";
+  paths: string[];
+  deep: boolean;
+  added_ms: number;
+}
+
+export interface OpenedCase {
+  case: CaseInfo;
+  summary: LoadSummary;
+  warnings: string[];
+}
+
 export interface CaseInfo {
   numero: string;
   examinateur: string;
@@ -201,7 +215,12 @@ export const api = {
   darkweb: () => invoke<ViewData>("darkweb"),
   openTabs: () => invoke<ViewData>("open_tabs"),
   extensions: () => invoke<ViewData>("extensions"),
-  geopoints: () => invoke<ViewData>("geopoints"),
+  stillOpenTabs: () => invoke<ViewData>("still_open_tabs"),
+  addSource: (spec: SourceSpec) => invoke<LoadSummary>("add_source", { spec }),
+  listSources: () => invoke<SourceSpec[]>("list_sources"),
+  saveCase: (path: string, caseInfo: CaseInfo) => invoke<void>("save_case", { path, case: caseInfo }),
+  openCase: (path: string) => invoke<OpenedCase>("open_case", { path }),
+  quit: () => invoke<void>("quit"),
   heatmap: (tz: string) => invoke<ViewData>("heatmap", { tz }),
   loadE01: (path: string) => invoke<LoadSummary>("load_e01", { path }),
   openUrl: (url: string) => openUrl(url),

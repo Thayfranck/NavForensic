@@ -4,6 +4,34 @@ Toutes les modifications notables de NavForensics sont consignées ici.
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) ;
 le versionnement suit [SemVer](https://semver.org/lang/fr/) à partir de 2.x.
 
+## [2.15.0]
+
+### Ajouté
+- **Analyse approfondie** (option d'une source E01 ou dossier) : parcours de tout le volume
+  (hors Windows, Program Files, fichiers d'échange) pour retrouver un **Tor Browser dissimulé**
+  (dossier déplacé ou renommé : arborescence, exécutables, `prefs.js` Tor, `state`, `torrc`),
+  extrait et chargé ; vue « Emplacements Tor » avec indication « dissimulé ».
+- **Liens .onion dans les documents** : texte des docx/xlsx/pptx/odt/epub (zip), PDF (flux
+  compressés), TXT/HTML, UTF-16 ; adresses en clair, obfusquées (`[.]`, `(dot)`, espaces,
+  morceaux), inversées ou en base64 ; contrôle de la somme de contrôle v3. Reprises dans la vue
+  Dark web.
+- **Sources nommées (scellés)** : Fichier › Ajouter une source — nom, type, plusieurs images
+  E01 ou dossiers à la fois.
+- **Fichier de cas `.nfcase`** : enregistre sources, informations du dossier, marquages et
+  empreintes SHA-256 ; à la réouverture, tout est rechargé et les sources introuvables ou
+  modifiées sont signalées.
+- **Onglets encore ouverts** : sous-partie de « Derniers onglets ouverts » ; chaque onglet porte
+  un état Ouvert / Fermé / Session précédente (Chromium : commandes de fermeture SNSS, fichiers
+  `Tabs_`, sessions plus anciennes ; Firefox : `_closedTabs`, `_closedWindows`, `previous.jsonlz4`).
+- Chargement de plusieurs images E01 en une fois.
+
+### Modifié
+- **Interface en menus** : Fichier (Fichiers, Dossier, Image(s) E01, Cache, Auto-détection,
+  Ajouter une source, Ouvrir / Enregistrer le cas, Vider, Quitter), Analyse, Cas, Export.
+- **Géolocalisations** : une seule vue regroupe adresses saisies, recherches cartographiques et
+  coordonnées GPS (carte intégrée), sans doublons ; la vue « Points géolocalisés » disparaît.
+- Recherche des adresses .onion nettement plus rapide sur les gros fichiers.
+
 ## [2.14.0]
 
 ### Ajouté

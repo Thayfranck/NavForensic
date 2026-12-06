@@ -1,4 +1,4 @@
-# NavForensics 2.14.0 (Tauri + React)
+# NavForensics 2.15.0 (Tauri + React)
 
 NavForensics est une application de bureau forensique écrite en Rust (Tauri 2) + React/TypeScript. Elle lit **en lecture seule** les bases de données des navigateurs extraites via X-Ways ou d'une image E01 (Chromium, Firefox, Safari, Internet Explorer / Edge Legacy, sur bureau comme sur mobile), en tire des vues d'analyse (chronologie interactive, domaines, identité, géolocalisations, téléchargements, VPN, crypto-actifs, mots de passe Firefox, etc.), **récupère les enregistrements supprimés** par carving SQLite, et génère un rapport horodaté — **HTML ou PDF** — avec empreinte **SHA-256** pour chaque export.
 
@@ -135,6 +135,10 @@ Extraction directe des artefacts de navigateurs depuis une image forensique E01 
 
 Sont aussi extraits, pour chaque profil Chromium et sur tous ces systèmes de fichiers : `Sync Data/LevelDB`, `Local Storage/leveldb`, le `chrome.storage` de l'extension Media Router et leurs équivalents SQLite des anciens Chrome (`SyncData.sqlite3`, `*.localstorage`).
 
+Plusieurs images peuvent être chargées en une fois. **Fichier › Ajouter une source** nomme le scellé, accepte plusieurs images ou dossiers et propose l'**analyse approfondie** : parcours de tout le volume (hors Windows / Program Files) pour retrouver un Tor Browser déplacé ou renommé (arborescence, exécutables, `prefs.js` Tor, `state`, `torrc`) et les adresses `.onion` — en clair, obfusquées, inversées ou en base64, somme de contrôle v3 vérifiée — dans les documents (docx, xlsx, pptx, odt, epub, pdf, txt, html, UTF-16). Les résultats apparaissent sous « Analyse approfondie » et dans la vue Dark web.
+
+**Fichier de cas (`.nfcase`)** : Fichier › Enregistrer le cas conserve les sources, les informations du dossier, les marquages et les empreintes SHA-256 ; Ouvrir un cas recharge tout et signale les sources introuvables ou dont l'empreinte a changé.
+
 Limites : une image E01 est lue pour ses volumes NTFS (Windows), ext4 (Android, données applicatives) et FAT12/16/32/exFAT (clés USB, cartes SD : tout dossier contenant un profil de navigateur est extrait, y compris les navigateurs portables). Les volumes **APFS** (iOS, macOS) et **F2FS** (Android récent) sont détectés mais ne sont pas lus : pour ces artefacts, extraire le système de fichiers (Cellebrite FFS, GrayKey, checkm8…) puis l'ouvrir avec « Dossier ». Le panneau d'aide liste les chemins à extraire.
 
 ### Chemins de profils (aide intégrée)
@@ -163,11 +167,13 @@ Chaque entrée affiche son nombre d'éléments entre parenthèses.
 - **Appareils synchronisés** : appareils déclarés sur le compte de synchronisation Chromium (`Sync Data/LevelDB`, ou `Sync Data/SyncData.sqlite3` des anciens Chrome) : nom, type, fabricant, modèle, version, date de dernière mise à jour.
 - **Appareils Cast découverts** : appareils de diffusion (Chromecast, TV…) mémorisés par l'extension Chrome Media Router (`pkedcjkdefgpdelpbcmbmeomcjbeemfm`) dans son Local Storage (LevelDB, ou `.localstorage` SQLite des anciens Chrome) et son `chrome.storage` : nom, modèle, adresse IP, réseau. Les clés `mr.temp.*` / `mr.persistent.*` (JSON) sont analysées ; les IP isolées sont signalées à recouper.
 - **Comptes synchronisés & extensions** : compte de synchronisation lié au profil (Chromium `account_info`, Firefox Sync) et extensions installées avec leurs permissions (`Extensions/` + manifestes, `extensions.json` Firefox).
-- **Téléchargements**, **Géolocalisations** (services de cartographie + adresses), **VPN détectés**, **Récupérés (supprimés)**, **Crypto-actifs**, **Points géolocalisés** (coordonnées extraites des URLs de cartographie, avec carte Leaflet/OpenStreetMap intégrée ; les liens OSM s'ouvrent dans le navigateur).
+- **Derniers onglets ouverts** (sessions Chromium et Firefox/Tor, avec titre, date et état Ouvert / Fermé / Session précédente) et sa sous-partie **Onglets encore ouverts** (dernière session de chaque profil).
+- **Téléchargements**, **Géolocalisations** (une seule vue, sans doublons : adresses saisies, recherches cartographiques et coordonnées GPS extraites des URLs, avec carte Leaflet/OpenStreetMap intégrée ; les liens OSM s'ouvrent dans le navigateur), **VPN détectés**, **Récupérés (supprimés)**, **Crypto-actifs**.
 - **Éléments marqués** : récapitulatif de tous les marquages, avec chemin complet de la source et date du fichier.
 
 ### Navigation et interface
 
+- Barre de menus : **Fichier** (Fichiers, Dossier, Image(s) E01, Cache, Cache média/HTML, Auto-détection, Ajouter une source, Ouvrir / Enregistrer le cas, Vider, Quitter), **Analyse** (mots-clés, IOC, sources), **Cas** (informations du dossier, marquages), **Export**.
 - Arborescence repliable des navigateurs trouvés (badges de couleur), sous-catégories dépliantes (historiques, favoris…).
 - Colonne de navigation redimensionnable à la souris.
 - Table virtualisée avec tri par colonne, filtre plein texte, détail par ligne, marquage des éléments probants, colonnes qui s'adaptent à la largeur de la fenêtre.
