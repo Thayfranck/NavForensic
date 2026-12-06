@@ -268,6 +268,10 @@ pub fn result_sections(arts: &[Artifact], o: &ReportOptions) -> Vec<Section> {
         v.push(Section::new("social", "Reseaux sociaux / messageries", ONLINE_COLUMNS,
             online(&["Reseau social", "Messagerie"]), ""));
     }
+    // Sous-vues par application, juste après les réseaux sociaux.
+    let (social_views, other_views): (Vec<String>, Vec<String>) =
+        o.include_views.iter().cloned().partition(|k| k.starts_with("social:"));
+    v.extend(view_sections(arts, &social_views, Some(REPORT_VIEW_ROWS)));
     if o.include_cloud {
         v.push(Section::new("cloud", "Stockage cloud", ONLINE_COLUMNS, online(&["Stockage cloud"]), ""));
     }
@@ -287,7 +291,7 @@ pub fn result_sections(arts: &[Artifact], o: &ReportOptions) -> Vec<Section> {
     if o.include_medias {
         v.push(Section::new("medias", "Medias consultes", MEDIA_VIEW_COLUMNS, build_viewed_media(arts), ""));
     }
-    v.extend(view_sections(arts, &o.include_views, Some(REPORT_VIEW_ROWS)));
+    v.extend(view_sections(arts, &other_views, Some(REPORT_VIEW_ROWS)));
     v.extend(o.extra_sections.iter().cloned());
     v.retain(|s| !s.rows.is_empty());
     v

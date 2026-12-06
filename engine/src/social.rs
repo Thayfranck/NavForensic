@@ -79,7 +79,8 @@ pub fn classify(key: &str, url: &str) -> (&'static str, String) {
                 return ("Profil consulte", format!("{} (id {})", s(1), s(2)));
             }
             if seg.len() == 1 && handle(s(0)) && host.ends_with("facebook.com")
-                && !reserved(&["home.php", "watch", "marketplace", "gaming", "login", "login.php", "friends", "notifications", "settings", "search", "help", "policies", "privacy", "events", "pages", "reel", "stories", "photo.php", "photo", "recover", "checkpoint", "bookmarks", "saved", "memories", "dialog", "sharer", "plugins", "tr", "ajax", "x"])
+                && !reserved(&["home.php", "watch", "marketplace", "gaming", "login", "login.php", "friends", "notifications", "settings", "search", "help", "policies", "privacy", "events", "pages", "reel", "stories", "photo.php", "photo", "recover", "checkpoint", "bookmarks", "saved", "memories", "dialog", "sharer", "plugins", "tr", "ajax", "x",
+                    "oidc", "connect", "v2.0", "sharer.php", "l.php", "business", "ads", "adsmanager", "messages", "groups", "pages", "reels", "live", "fundraisers", "games", "media", "permalink.php", "story.php", "video.php", "watch.php", "legal", "terms", "cookies", "careers", "logout.php", "reg", "r.php", "two_step_verification", "confirmemail.php", "notes", "places", "offers", "jobs", "hashtag", "search.php", "privacy_center", "accountscenter", "me"])
             {
                 return ("Profil consulte", s(0).to_string());
             }
@@ -367,6 +368,7 @@ mod tests {
         assert_eq!(classify("facebook", "https://www.facebook.com/messages/t/555"), ("Conversation", "555".into()));
         assert_eq!(classify("facebook", "https://www.messenger.com/t/777/"), ("Conversation", "777".into()));
         assert_eq!(classify("facebook", "https://www.facebook.com/watch/?v=1").0, "Page visitee");
+        assert_eq!(classify("facebook", "https://www.facebook.com/oidc/?app_id=1").0, "Page visitee");
         assert_eq!(classify("whatsapp", "https://wa.me/33612345678"), ("Contact (numero)", "+33612345678".into()));
         assert_eq!(classify("whatsapp", "https://api.whatsapp.com/send?phone=33600000000&text=x"), ("Contact (numero)", "+33600000000".into()));
         assert_eq!(classify("whatsapp", "https://chat.whatsapp.com/AbCdEf"), ("Invitation groupe", "AbCdEf".into()));

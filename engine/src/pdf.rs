@@ -120,11 +120,19 @@ fn row_line(columns: &[&str], r: &Row, tz: &str) -> String {
 /// Rend une section tabulaire : titre + en-tête de colonnes + lignes.
 /// Ne rend rien si la section est vide.
 fn section(pdf: &mut Pdf, title: &str, columns: &[&str], rows: &[Row], tz: &str) {
+    section_with_note(pdf, title, "", columns, rows, tz);
+}
+
+/// Section avec sa note (ex. « seules les 5000 premières lignes figurent ici »).
+fn section_with_note(pdf: &mut Pdf, title: &str, note: &str, columns: &[&str], rows: &[Row], tz: &str) {
     if rows.is_empty() {
         return;
     }
     pdf.gap(2.5);
     pdf.write(&format!("{} ({})", title, rows.len()), 12.0, true, 0.0);
+    if !note.is_empty() {
+        pdf.write(note, 8.0, false, 0.0);
+    }
     pdf.write(&columns.join(" | "), 7.5, true, 0.0);
     for r in rows {
         pdf.write(&row_line(columns, r, tz), 7.5, false, 0.0);
@@ -297,7 +305,7 @@ pub fn build_pdf_report(
         }
         for sec in crate::report::result_sections(arts, options) {
             let cols: Vec<&str> = sec.columns.iter().map(|x| x.as_str()).collect();
-            section(&mut pdf, &sec.title, &cols, &sec.rows, tz);
+            section_with_note(&mut pdf, &sec.title, &sec.note, &cols, &sec.rows, tz);
         }
         if options.include_extensions {
             section(

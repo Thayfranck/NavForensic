@@ -39,3 +39,22 @@ fn choix_des_resultats_xlsx_et_sqlite() {
     let capped = nf::report::view_sections(&a, &["merged:typed".into()], Some(0));
     assert!(capped[0].rows.is_empty() && capped[0].note.contains("1 lignes"));
 }
+
+#[test]
+fn sous_vues_reseaux_sociaux_apres_la_section_reseaux_sociaux() {
+    let mut a = arts();
+    let mut v = Row::new();
+    v.set("URL", Cell::text("https://web.whatsapp.com/"));
+    v.set("Date visite", Cell::Time(1_700_000_000_000));
+    a[0].categories.push(Category::new("Historique (URLs)", &["URL", "Date visite"], vec![v]));
+    let o = nf::ReportOptions { include_views: vec!["merged:typed".into(), "social:whatsapp".into()], ..Default::default() };
+    let ids: Vec<String> = nf::report::result_sections(&a, &o).into_iter().map(|s| s.id).collect();
+    let pos = |id: &str| ids.iter().position(|x| x == id).unwrap_or_else(|| panic!("{id} absent de {ids:?}"));
+    assert_eq!(pos("social_whatsapp"), pos("social") + 1, "{ids:?}");
+    assert!(pos("merged_typed") > pos("social_whatsapp"));
+    // Le PDF se génère avec ces sections.
+    let t = tempfile::tempdir().unwrap();
+    let p = t.path().join("r.pdf");
+    nf::pdf::build_pdf_report(p.to_str().unwrap(), &Default::default(), &a, "UTC", None, None, None, None, None, &o).unwrap();
+    assert!(std::fs::metadata(&p).unwrap().len() > 1000);
+}

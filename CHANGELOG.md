@@ -4,6 +4,21 @@ Toutes les modifications notables de NavForensics sont consignées ici.
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) ;
 le versionnement suit [SemVer](https://semver.org/lang/fr/) à partir de 2.x.
 
+## [2.21.0]
+
+### Ajouté
+- **Rapport PDF (et HTML) : sous-vues des réseaux sociaux** — une section par application
+  (WhatsApp, Snapchat, Discord, Facebook / Messenger, Instagram, Telegram, X, TikTok, LinkedIn,
+  Reddit) placée juste après « Réseaux sociaux / messageries » : compte connecté, identifiants,
+  contacts, profils consultés, conversations, groupes, invitations, fichiers, pages visitées.
+  Chaque application se coche séparément dans la fenêtre de choix des exports.
+- Rapport PDF : la mention de limitation (5 000 lignes par résultat) est désormais imprimée sous
+  le titre de la section concernée.
+
+### Corrigé
+- Facebook : les pages techniques (`/oidc/`, `/connect/`, `/sharer.php`, `/business/`…) ne sont
+  plus prises pour des profils consultés.
+
 ## [2.20.1]
 
 ### Modifié
