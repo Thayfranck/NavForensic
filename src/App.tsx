@@ -469,6 +469,40 @@ const BROWSER_PRESETS = [
   "Internet Explorer / Edge Legacy",
 ];
 
+// Sections du rapport et des exports (cases à cocher), hors résultats supplémentaires.
+const REPORT_SECTIONS: [Exclude<keyof ReportOptions, "only_tagged" | "include_views">, string][] = [
+  ["include_tags", "Éléments marqués"],
+  ["include_stats", "Statistiques"],
+  ["include_histogram", "Histogramme"],
+  ["include_timeline", "Timeline"],
+  ["include_domains", "Domaines"],
+  ["include_terms", "Termes recherchés"],
+  ["include_online", "Services en ligne"],
+  ["include_ga", "Cookies Google Analytics"],
+  ["include_flagged", "Liens signalés"],
+  ["include_identity", "Éléments d'identité (autofill)"],
+  ["include_downloads", "Téléchargements"],
+  ["include_geolocation", "Géolocalisations"],
+  ["include_vpn", "VPN"],
+  ["include_recovered", "Enregistrements supprimés (récupérés)"],
+  ["include_crypto", "Crypto-actifs"],
+  ["include_ioc", "Correspondances IOC"],
+  ["include_sync", "Comptes synchronisés"],
+  ["include_syncdevices", "Appareils synchronisés"],
+  ["include_cast", "Appareils Cast (Media Router)"],
+  ["include_top_domains", "Top des domaines visités"],
+  ["include_social", "Réseaux sociaux / messageries"],
+  ["include_cloud", "Stockage cloud"],
+  ["include_darkweb", "Dark web (.onion / .i2p)"],
+  ["include_medias", "Médias consultés"],
+  ["include_passwords", "Mots de passe (Firefox déchiffrés, Chromium)"],
+  ["include_kwresults", "Recherches par mots-clés"],
+  ["include_extensions", "Extensions"],
+  ["include_map", "Carte des géolocalisations"],
+  ["include_heatmap", "Pattern of life (heatmap)"],
+  ["include_details", "Détail par navigateur"],
+];
+
 const DEFAULT_REPORT_OPTS: ReportOptions = {
   only_tagged: false,
   include_tags: true,
@@ -501,6 +535,7 @@ const DEFAULT_REPORT_OPTS: ReportOptions = {
   include_extensions: true,
   include_heatmap: true,
   include_map: true,
+  include_views: [],
 };
 
 // listes de mots-clés forensiques par défaut (l'utilisateur peut les éditer)
@@ -825,6 +860,7 @@ const HELP_GUIDE: { t: string; items: string[] }[] = [
     t: "6. Rapport et exports",
     items: [
       "Rapport HTML ou PDF horodaté, avec les éléments marqués et les recherches par mots-clés.",
+      "Export › Rapport HTML / PDF, classeur XLSX, base SQLite : une seule fenêtre de choix pour tous ces formats. Chaque section et chaque résultat (onglets, URLs saisies, effacements, traces persistantes, origine des téléchargements, cache, IndexedDB, et chaque réseau social / messagerie) a sa case ; « Tout cocher / tout décocher » en tête. Le rapport HTML / PDF reprend au plus 5 000 lignes par résultat supplémentaire ; le classeur XLSX (une feuille par résultat) et la base SQLite (une table res_… par résultat) contiennent tout.",
       "Chaque export porte son empreinte SHA-256. Les vues « Éléments marqués » et « Recherches / mots-clés » s'exportent via le rapport.",
     ],
   },
@@ -1039,6 +1075,16 @@ export function App() {
   const [showKw, setShowKw] = useState<boolean>(false);
   const [kwSel, setKwSel] = useState<number>(0);
   const [showReportOpts, setShowReportOpts] = useState<boolean>(false);
+  // Résultats supplémentaires proposables à l'export (clé, titre), tous cochés par défaut.
+  const [viewChoices, setViewChoices] = useState<[string, string][]>([]);
+  useEffect(() => {
+    api.exportViewChoices()
+      .then((c) => {
+        setViewChoices(c);
+        setReportOpts((o) => ({ ...o, include_views: c.map(([k]) => k) }));
+      })
+      .catch(() => {});
+  }, []);
   const [reportOpts, setReportOpts] = useState<ReportOptions>(DEFAULT_REPORT_OPTS);
   // Éléments d'identité retenus (sélectionnés) pour insertion dans le rapport.
   const [identityPick, setIdentityPick] = useState<Record<string, string>[]>([]);
@@ -1954,16 +2000,46 @@ export function App() {
         filters: [{ name: "SQLite", extensions: ["sqlite", "db"] }],
       });
       if (!path) return;
-      const st = await api.exportSqlite(path, tz, noisy);
+      const st = await withProgress("Base SQLite…", () => api.exportSqlite(path, tz, noisy, reportOpts));
+      setShowReportOpts(false);
       const h = await api.sha256Of(path).catch(() => "");
       await message(
         `Base SQLite générée : ${path}\n\n${st.artefacts} artefact(s), ${st.categories} catégorie(s), ` +
-          `${st.lignes} ligne(s), ${st.bibliotheque} requête(s) dans la bibliothèque.` +
+          `${st.lignes} ligne(s), ${st.bibliotheque} requête(s) dans la bibliothèque. ` +
+          `Résultats cochés : tables « res_… ».` +
           (h ? `\n\nSHA-256 : ${h}` : ""),
         { title: "NavForensics" }
       );
     } catch (e) {
       await message(String(e), { title: "Export SQLite impossible" });
+    }
+  };
+
+  const allChecked =
+    REPORT_SECTIONS.every(([k]) => reportOpts[k]) && viewChoices.every(([k]) => reportOpts.include_views.includes(k));
+  const noneChecked =
+    REPORT_SECTIONS.every(([k]) => !reportOpts[k]) && reportOpts.include_views.length === 0;
+  const setAllExport = (on: boolean) =>
+    setReportOpts((o) => {
+      const n: ReportOptions = { ...o, include_views: on ? viewChoices.map(([k]) => k) : [] };
+      for (const [k] of REPORT_SECTIONS) n[k] = on;
+      return n;
+    });
+  const exportResultsXlsx = async () => {
+    try {
+      const path = await save({
+        defaultPath: "navforensics-resultats.xlsx",
+        filters: [{ name: "XLSX", extensions: ["xlsx"] }],
+      });
+      if (!path) return;
+      const n = await withProgress("Classeur XLSX…", () => api.exportResultsXlsx(path, tz, reportOpts));
+      setShowReportOpts(false);
+      const h = await api.sha256Of(path).catch(() => "");
+      await message(`Classeur généré : ${path}\n\n${n} feuille(s), une par résultat non vide.${h ? "\n\nSHA-256 : " + h : ""}`, {
+        title: "NavForensics",
+      });
+    } catch (e) {
+      await reportError(e);
     }
   };
 
@@ -2267,9 +2343,7 @@ export function App() {
               ["⬇ CSV (vue courante)", () => exportTable("csv")],
               ["⬇ XLSX (vue courante)", () => exportTable("xlsx")],
               "sep",
-              ["🗄️ Base SQLite (tous navigateurs)", exportSqlite, "Une seule base SQLite : tous les navigateurs, schéma relationnel et bibliothèque de requêtes"],
-              "sep",
-              ["📄 Rapport (HTML / PDF)…", () => setShowReportOpts(true)],
+              ["📄 Rapport HTML / PDF, classeur XLSX, base SQLite (choix des résultats)…", () => setShowReportOpts(true), "Cocher les résultats à inclure (tout cocher / tout décocher), puis choisir le format"],
             ]],
           ] as [string, string, MenuItem[]][]
         ).map(([id, label, items]) => (
@@ -3464,7 +3538,7 @@ export function App() {
       {showReportOpts && (
         <div className="overlay" onClick={() => setShowReportOpts(false)}>
           <div className="modal" onClick={(e) => e.stopPropagation()}>
-            <h3>Options du rapport</h3>
+            <h3>Exports — choix des résultats</h3>
             <label className="optrow">
               <input
                 type="checkbox"
@@ -3475,40 +3549,20 @@ export function App() {
             </label>
             <hr />
             <div className="k">Sections à inclure</div>
-            {(
-              [
-                ["include_tags", "Éléments marqués"],
-                ["include_stats", "Statistiques"],
-                ["include_histogram", "Histogramme"],
-                ["include_timeline", "Timeline"],
-                ["include_domains", "Domaines"],
-                ["include_terms", "Termes recherchés"],
-                ["include_online", "Services en ligne"],
-                ["include_ga", "Cookies Google Analytics"],
-                ["include_flagged", "Liens signalés"],
-                ["include_identity", "Éléments d'identité (autofill)"],
-                ["include_downloads", "Téléchargements"],
-                ["include_geolocation", "Géolocalisations"],
-                ["include_vpn", "VPN"],
-                ["include_recovered", "Enregistrements supprimés (récupérés)"],
-                ["include_crypto", "Crypto-actifs"],
-                ["include_ioc", "Correspondances IOC"],
-                ["include_sync", "Comptes synchronisés"],
-                ["include_syncdevices", "Appareils synchronisés"],
-                ["include_cast", "Appareils Cast (Media Router)"],
-                ["include_top_domains", "Top des domaines visités"],
-                ["include_social", "Réseaux sociaux / messageries"],
-                ["include_cloud", "Stockage cloud"],
-                ["include_darkweb", "Dark web (.onion / .i2p)"],
-                ["include_medias", "Médias consultés"],
-                ["include_passwords", "Mots de passe (Firefox déchiffrés, Chromium)"],
-                ["include_kwresults", "Recherches par mots-clés"],
-                ["include_extensions", "Extensions"],
-                ["include_map", "Carte des géolocalisations"],
-                ["include_heatmap", "Pattern of life (heatmap)"],
-                ["include_details", "Détail par navigateur"],
-              ] as [keyof ReportOptions, string][]
-            ).map(([k, lab]) => (
+            {/* Tout cocher / tout décocher : sections et résultats supplémentaires */}
+            <label className="optrow" style={{ fontWeight: 600 }}>
+              <input
+                type="checkbox"
+                disabled={reportOpts.only_tagged}
+                checked={allChecked}
+                ref={(el) => {
+                  if (el) el.indeterminate = !allChecked && !noneChecked;
+                }}
+                onChange={(e) => setAllExport(e.target.checked)}
+              />{" "}
+              Tout cocher / tout décocher
+            </label>
+            {REPORT_SECTIONS.map(([k, lab]) => (
               <label key={k} className="optrow">
                 <input
                   type="checkbox"
@@ -3517,6 +3571,23 @@ export function App() {
                   onChange={(e) => setReportOpts({ ...reportOpts, [k]: e.target.checked })}
                 />{" "}
                 {lab}
+              </label>
+            ))}
+            <div className="k" style={{ marginTop: 8 }}>Résultats supplémentaires</div>
+            {viewChoices.map(([k, lab]) => (
+              <label key={k} className="optrow">
+                <input
+                  type="checkbox"
+                  disabled={reportOpts.only_tagged}
+                  checked={reportOpts.include_views.includes(k)}
+                  onChange={(e) =>
+                    setReportOpts((o) => ({
+                      ...o,
+                      include_views: e.target.checked ? [...o.include_views, k] : o.include_views.filter((x) => x !== k),
+                    }))
+                  }
+                />{" "}
+                {lab.replace("Reseaux sociaux - ", "Réseaux sociaux — ")}
               </label>
             ))}
             <hr />
@@ -3542,6 +3613,12 @@ export function App() {
               </button>
               <button className="btn" onClick={() => exportReport("pdf")}>
                 📑 Générer PDF
+              </button>
+              <button className="btn" onClick={exportResultsXlsx} title="Une feuille par résultat coché (sans limite de lignes)">
+                📊 Classeur XLSX
+              </button>
+              <button className="btn" onClick={exportSqlite} title="Base SQLite complète + une table res_… par résultat coché">
+                🗄️ Base SQLite
               </button>
               <button className="btn" onClick={() => setShowReportOpts(false)}>
                 Fermer

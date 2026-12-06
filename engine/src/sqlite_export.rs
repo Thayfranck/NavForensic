@@ -163,6 +163,7 @@ pub fn export_sqlite(
     dest: &Path,
     tz: &str,
     noisy: &BTreeSet<String>,
+    results: &[crate::report::Section],
 ) -> Result<SqliteStats, String> {
     let _ = noisy; // l'inclusion des colonnes bruitées suit le réglage de la chronologie
     if dest.exists() {
@@ -206,6 +207,11 @@ pub fn export_sqlite(
     write_rows(&tx, "domaines", crate::DOMAIN_COLUMNS, &dom)?;
     let med = crate::build_viewed_media(arts);
     write_rows(&tx, "medias_consultes", crate::MEDIA_VIEW_COLUMNS, &med)?;
+    // Résultats cochés à l'export : une table « res_<id> » chacun.
+    for sec in results {
+        let cols: Vec<&str> = sec.columns.iter().map(String::as_str).collect();
+        write_rows(&tx, &format!("res_{}", snake_col(&sec.id)), &cols, &sec.rows)?;
+    }
     // Bibliothèque de requêtes.
     for (cat, titre, desc, req) in BIBLIOTHEQUE {
         tx.execute(
@@ -260,7 +266,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("nf_sqlite_{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let p = dir.join("export.sqlite");
-        let st = export_sqlite(&sample(), &p, "Europe/Paris", &BTreeSet::new()).unwrap();
+        let st = export_sqlite(&sample(), &p, "Europe/Paris", &BTreeSet::new(), &[]).unwrap();
         assert_eq!((st.artefacts, st.categories, st.lignes), (1, 1, 1));
         let c = Connection::open(&p).unwrap();
         let jointure: i64 = c

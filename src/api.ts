@@ -132,6 +132,8 @@ export interface ReportOptions {
   include_extensions: boolean;
   include_heatmap: boolean;
   include_map: boolean;
+  /** Résultats supplémentaires cochés (clés de exportViewChoices). */
+  include_views: string[];
 }
 
 export interface KwItem {
@@ -198,10 +200,10 @@ export const api = {
   iocResults: () => invoke<ViewData>("ioc_results_view"),
   resultsCounts: () => invoke<Record<string, number>>("results_counts"),
   chromiumPasswords: () => invoke<ViewData>("chromium_passwords"),
-  exportSqlite: (path: string, tz: string, noisy: boolean) =>
+  exportSqlite: (path: string, tz: string, noisy: boolean, options?: ReportOptions) =>
     invoke<{ artefacts: number; categories: number; lignes: number; bibliotheque: number }>(
       "export_sqlite",
-      { path, tz, noisy }
+      { path, tz, noisy, options: options ?? null }
     ),
   viewedMedia: () => invoke<ViewData>("viewed_media"),
   mediaThumbnails: (folder: string) =>
@@ -216,6 +218,9 @@ export const api = {
   openTabs: () => invoke<ViewData>("open_tabs"),
   extensions: () => invoke<ViewData>("extensions"),
   stillOpenTabs: () => invoke<ViewData>("still_open_tabs"),
+  exportResultsXlsx: (path: string, tz: string, options: ReportOptions) =>
+    invoke<number>("export_results_xlsx", { path, tz, options }),
+  exportViewChoices: () => invoke<[string, string][]>("export_view_choices"),
   socialView: (app: string) => invoke<ViewData>("social_view", { app }),
   mergedView: (key: string) => invoke<ViewData>("merged_view", { key }),
   addSource: (spec: SourceSpec) => invoke<LoadSummary>("add_source", { spec }),

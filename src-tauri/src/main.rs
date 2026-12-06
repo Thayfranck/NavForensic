@@ -1609,12 +1609,48 @@ fn export_sqlite(
     path: String,
     tz: String,
     noisy: bool,
+    options: Option<nf::ReportOptions>,
 ) -> Result<nf::SqliteStats, String> {
     let arts = &state.arts;
+    let sections = chosen_sections(&state, options);
     run(move || -> Result<nf::SqliteStats, String> {
         let a = lock(arts);
-        nf::export_sqlite(&a, Path::new(&path), &tz, &noisy_set(noisy))
+        nf::export_sqlite(&a, Path::new(&path), &tz, &noisy_set(noisy), &sections(&a))
     })?
+}
+
+/// Sections des résultats cochés (vues de synthèse, résultats, mots de passe,
+/// mots-clés), calculées sur les artefacts au moment de l'export.
+fn chosen_sections(
+    state: &AppState,
+    options: Option<nf::ReportOptions>,
+) -> impl Fn(&[Artifact]) -> Vec<nf::report::Section> + Send + use<> {
+    let fx_rows = lock_kw(&state.fx_results).clone();
+    let kw_hits = lock_kw(&state.kw_results).clone();
+    let kw_terms = lock_terms(&state.kw_terms).clone();
+    move |a: &[Artifact]| {
+        let Some(mut o) = options.clone() else { return vec![] };
+        o.extra_sections = report_extras(a, &fx_rows, &kw_hits, &kw_terms, &o);
+        nf::report::export_sections(a, &o)
+    }
+}
+
+/// Classeur XLSX : une feuille par résultat coché.
+#[tauri::command]
+fn export_results_xlsx(state: tauri::State<AppState>, path: String, tz: String, options: nf::ReportOptions) -> Result<usize, String> {
+    let arts = &state.arts;
+    let sections = chosen_sections(&state, Some(options));
+    run(move || -> Result<usize, String> {
+        let secs = sections(&lock(arts));
+        nf::report::export_xlsx_sections(&path, &secs, &tz)?;
+        Ok(secs.len())
+    })?
+}
+
+/// Résultats supplémentaires proposés dans le choix des exports : (clé, titre).
+#[tauri::command]
+fn export_view_choices() -> Vec<(String, String)> {
+    nf::report::view_choices()
 }
 
 /// Images et vidéos consultées (URL d'historique au format média).
@@ -1964,6 +2000,8 @@ fn main() {
             still_open_tabs,
             merged_view,
             social_view,
+            export_results_xlsx,
+            export_view_choices,
             quit,
             heatmap,
             load_e01,

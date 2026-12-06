@@ -4,6 +4,21 @@ Toutes les modifications notables de NavForensics sont consignées ici.
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) ;
 le versionnement suit [SemVer](https://semver.org/lang/fr/) à partir de 2.x.
 
+## [2.19.0]
+
+### Ajouté
+- **Choix des résultats pour tous les exports** : une seule fenêtre (Export › Rapport HTML / PDF,
+  classeur XLSX, base SQLite) avec une case par section et par résultat — onglets ouverts et
+  encore ouverts, URLs saisies, saisies de la barre d'adresse, effacements détectés, engagement,
+  autorisations, HSTS, origine des téléchargements, cache (index), IndexedDB et chaque réseau
+  social / messagerie — et une case **Tout cocher / tout décocher** (état intermédiaire affiché).
+- **Classeur XLSX des résultats** : une feuille par résultat coché, sans limite de lignes.
+- **Base SQLite** : une table `res_…` par résultat coché, en plus du schéma complet.
+
+### Modifié
+- Rapport HTML / PDF : les résultats supplémentaires sont limités à 5 000 lignes chacun (mention
+  dans le rapport) ; le classeur XLSX et la base SQLite contiennent tout.
+
 ## [2.18.0]
 
 ### Ajouté

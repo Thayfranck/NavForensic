@@ -61,6 +61,9 @@ pub struct ReportOptions {
     pub include_extensions: bool,
     pub include_heatmap: bool,
     pub include_map: bool,
+    /// Résultats supplémentaires cochés (`view_choices`) : « opentabs »,
+    /// « merged:<clé> », « social:<appli> ».
+    pub include_views: Vec<String>,
 }
 
 impl Default for ReportOptions {
@@ -98,6 +101,7 @@ impl Default for ReportOptions {
             include_extensions: true,
             include_heatmap: true,
             include_map: true,
+            include_views: view_choices().into_iter().map(|(k, _)| k).collect(),
         }
     }
 }
@@ -122,6 +126,121 @@ impl Section {
             note: note.into(),
         }
     }
+}
+
+/// Lignes maximales d'un résultat supplémentaire dans le rapport HTML / PDF
+/// (le classeur XLSX et la base SQLite reprennent tout).
+pub const REPORT_VIEW_ROWS: usize = 5000;
+
+/// Résultats supplémentaires proposables à l'export : (clé, titre).
+pub fn view_choices() -> Vec<(String, String)> {
+    let mut v = vec![
+        ("opentabs".to_string(), "Derniers onglets ouverts".to_string()),
+        ("opentabs_live".to_string(), "Onglets encore ouverts".to_string()),
+    ];
+    v.extend(crate::MERGED_VIEWS.iter().map(|(k, t, _)| (format!("merged:{k}"), t.to_string())));
+    v.extend(crate::social::SOCIAL_APPS.iter().map(|a| (format!("social:{}", a.0), format!("Reseaux sociaux - {}", a.1))));
+    v
+}
+
+/// Sections des résultats supplémentaires `keys`, limitées à `cap` lignes chacune.
+pub fn view_sections(arts: &[Artifact], keys: &[String], cap: Option<usize>) -> Vec<Section> {
+    let titles = view_choices();
+    let mut out = Vec::new();
+    for key in keys {
+        let Some((_, title)) = titles.iter().find(|(k, _)| k == key) else { continue };
+        let (columns, mut rows): (Vec<String>, Vec<Row>) = if key == "opentabs" {
+            (crate::OPEN_TABS_COLUMNS.iter().map(|s| s.to_string()).collect(), crate::build_open_tabs(arts))
+        } else if key == "opentabs_live" {
+            (crate::OPEN_TABS_COLUMNS.iter().map(|s| s.to_string()).collect(), crate::build_still_open_tabs(arts))
+        } else if let Some(k) = key.strip_prefix("merged:") {
+            let Some(v) = crate::build_merged(arts, k) else { continue };
+            v
+        } else if let Some(k) = key.strip_prefix("social:") {
+            (crate::social::SOCIAL_COLUMNS.iter().map(|s| s.to_string()).collect(), crate::social::build_social_app(arts, k))
+        } else {
+            continue;
+        };
+        let mut note = String::new();
+        if let Some(c) = cap.filter(|&c| rows.len() > c) {
+            note = format!("{} lignes : seules les {c} premieres figurent ici ; le classeur XLSX et la base SQLite contiennent tout.", rows.len());
+            rows.truncate(c);
+        }
+        out.push(Section { id: key.replace(':', "_"), title: title.clone(), columns, rows, note });
+    }
+    out
+}
+
+/// Données des résultats cochés pour le classeur XLSX et la base SQLite :
+/// vues de synthèse cochées, résultats de `result_sections` (sans limite de lignes).
+pub fn export_sections(arts: &[Artifact], o: &ReportOptions) -> Vec<Section> {
+    let s = |id: &str, title: &str, cols: &[&str], rows: Vec<Row>| Section::new(id, title, cols, rows, "");
+    let mut v = Vec::new();
+    if o.include_identity {
+        v.push(s("identite", "Elements d'identite", crate::IDENTITY_COLUMNS, crate::build_identity(arts)));
+    }
+    if o.include_downloads {
+        v.push(s("telechargements", "Telechargements", crate::DOWNLOADS_COLUMNS, crate::build_downloads(arts)));
+    }
+    if o.include_geolocation {
+        v.push(s("geolocalisations", "Geolocalisations", crate::GEO_COLUMNS, crate::build_geolocation(arts)));
+    }
+    if o.include_vpn {
+        v.push(s("vpn", "VPN", crate::VPN_COLUMNS, crate::build_vpn(arts)));
+    }
+    if o.include_recovered {
+        v.push(s("recuperes", "Enregistrements recuperes", crate::RECOVERED_COLUMNS, crate::build_recovered(arts)));
+    }
+    if o.include_crypto {
+        v.push(s("crypto", "Crypto-actifs", crate::crypto::CRYPTO_COLUMNS, crate::crypto::build_crypto(arts)));
+    }
+    if o.include_online {
+        v.push(s("services", "Services en ligne", ONLINE_COLUMNS, build_online_services(arts)));
+    }
+    if o.include_sync {
+        v.push(s("sync", "Comptes synchronises", crate::SYNC_COLUMNS, crate::build_sync_accounts(arts)));
+    }
+    if o.include_extensions {
+        v.push(s("extensions", "Extensions", crate::EXT_COLUMNS, crate::build_extensions(arts)));
+    }
+    let mut full = o.clone();
+    full.include_views.clear();
+    v.extend(result_sections(arts, &full));
+    v.extend(view_sections(arts, &o.include_views, None));
+    v.retain(|s| !s.rows.is_empty());
+    v
+}
+
+/// Classeur XLSX : une feuille par section.
+pub fn export_xlsx_sections(path: &str, sections: &[Section], tz: &str) -> Result<(), String> {
+    use rust_xlsxwriter::{Format, Workbook};
+    let mut wb = Workbook::new();
+    let head = Format::new().set_bold();
+    let mut used = std::collections::HashSet::new();
+    for sec in sections {
+        let base: String = sec.title.chars().map(|c| if "[]:*?/\\".contains(c) { '-' } else { c }).take(28).collect();
+        let mut name = base.clone();
+        let mut i = 2;
+        while !used.insert(name.to_lowercase()) {
+            name = format!("{base} {i}");
+            i += 1;
+        }
+        let ws = wb.add_worksheet();
+        ws.set_name(&name).map_err(|e| e.to_string())?;
+        for (ci, c) in sec.columns.iter().enumerate() {
+            ws.write_string_with_format(0, ci as u16, c, &head).map_err(|e| e.to_string())?;
+        }
+        for (ri, r) in sec.rows.iter().enumerate() {
+            for (ci, c) in sec.columns.iter().enumerate() {
+                ws.write_string((ri + 1) as u32, ci as u16, fmt_cell(r.get(c), tz)).map_err(|e| e.to_string())?;
+            }
+        }
+        ws.set_freeze_panes(1, 0).map_err(|e| e.to_string())?;
+    }
+    if sections.is_empty() {
+        wb.add_worksheet().write_string(0, 0, "Aucun resultat coche ou aucun element").map_err(|e| e.to_string())?;
+    }
+    wb.save(path).map_err(|e| e.to_string())
 }
 
 /// Nombre maximal de domaines du top repris dans les rapports.
@@ -168,6 +287,7 @@ pub fn result_sections(arts: &[Artifact], o: &ReportOptions) -> Vec<Section> {
     if o.include_medias {
         v.push(Section::new("medias", "Medias consultes", MEDIA_VIEW_COLUMNS, build_viewed_media(arts), ""));
     }
+    v.extend(view_sections(arts, &o.include_views, Some(REPORT_VIEW_ROWS)));
     v.extend(o.extra_sections.iter().cloned());
     v.retain(|s| !s.rows.is_empty());
     v
