@@ -1383,7 +1383,7 @@ export function App() {
       const picked = await open({ multiple: true, title: "Bases de navigateur" });
       if (!picked) return;
       const paths = Array.isArray(picked) ? picked : [picked];
-      await summary(await api.addPaths(paths));
+      await summary(await withProgress("Chargement des fichiers…", () => api.addPaths(paths)));
       await refreshOverview();
     } catch (e) {
       await reportError(e);
@@ -1438,7 +1438,7 @@ export function App() {
     try {
       const dir = await open({ directory: true, title: "Dossier à scanner" });
       if (!dir || Array.isArray(dir)) return;
-      await summary(await api.addFolder(dir));
+      await summary(await withProgress("Chargement du dossier…", () => api.addFolder(dir)));
       await refreshOverview();
     } catch (e) {
       await reportError(e);
@@ -1505,7 +1505,7 @@ export function App() {
     try {
       const dir = await open({ directory: true, title: "Dossier de cache (carving)" });
       if (!dir || Array.isArray(dir)) return;
-      await summary(await api.addCache(dir));
+      await summary(await withProgress("Lecture du cache…", () => api.addCache(dir)));
       await refreshOverview();
     } catch (e) {
       await reportError(e);
@@ -1513,7 +1513,7 @@ export function App() {
   };
   const autodetectRun = async () => {
     try {
-      await summary(await api.autodetect());
+      await summary(await withProgress("Auto-détection (ce poste)…", () => api.autodetect()));
       await refreshOverview();
     } catch (e) {
       await reportError(e);

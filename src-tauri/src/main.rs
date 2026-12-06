@@ -220,10 +220,6 @@ fn label_for(p: &str) -> String {
     }
 }
 
-fn load_into(arts: &mut Vec<Artifact>, paths: Vec<String>) -> LoadSummary {
-    load_into_with(arts, paths, None, &|_, _, _| {})
-}
-
 /// Avancement envoyé à l'interface pendant un chargement long.
 #[derive(Clone, Serialize)]
 struct LoadProgress {
@@ -274,11 +270,34 @@ fn load_into_with(
     LoadSummary { loaded, errors }
 }
 
+type Emit<'a> = &'a (dyn Fn(&str, u32, u32) + Sync);
+
+/// Chargement hors du thread principal, avec la fenêtre de progression (`load-progress`).
+async fn in_background<F>(app: tauri::AppHandle, job: F) -> Result<LoadSummary, String>
+where
+    F: FnOnce(&AppState, Emit) -> Result<LoadSummary, String> + Send + 'static,
+{
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = tauri::Manager::state::<AppState>(&app);
+        let emit = emitter(&app);
+        job(&state, &emit)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Charge des fichiers en annonçant « Analyse i/n : fichier ».
+fn load_with_progress(arts: &Arts, paths: Vec<String>, emit: Emit) -> Result<LoadSummary, String> {
+    run(|| load_into_with(&mut lock(arts), paths, None, &|i, n, f| emit(&format!("Analyse {}/{n} : {f}", i + 1), i as u32, n as u32)))
+}
+
 #[tauri::command]
-fn add_paths(state: tauri::State<AppState>, paths: Vec<String>) -> Result<LoadSummary, String> {
-    let arts = &state.arts;
-    let p = paths.clone();
-    register(&state.sources, "fichiers", paths, run(move || load_into(&mut lock(arts), p)))
+async fn add_paths(app: tauri::AppHandle, paths: Vec<String>) -> Result<LoadSummary, String> {
+    in_background(app, move |state, emit| {
+        let sum = load_with_progress(&state.arts, paths.clone(), emit);
+        register(&state.sources, "fichiers", paths, sum)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -330,10 +349,15 @@ fn load_legacy(arts: &Mutex<Vec<Artifact>>, spec: &SourceSpec, emit: &(dyn Fn(&s
         sum.loaded += s.loaded;
         sum.errors.extend(s.errors);
     };
+    let on = |i: usize, n: usize, f: &str| emit(&format!("Analyse {}/{n} : {f}", i + 1), i as u32, n as u32);
+    let load = |paths| load_into_with(&mut lock(arts), paths, None, &on);
     match spec.kind.as_str() {
-        "auto" => merge(load_into(&mut lock(arts), autodetect_paths())),
-        "fichiers" => merge(load_into(&mut lock(arts), present)),
-        "dossier" => present.iter().for_each(|p| merge(load_into(&mut lock(arts), nf::scan_folder(p)))),
+        "auto" => {
+            emit("Recherche des profils de navigateurs et de l'origine des téléchargements…", 0, 0);
+            merge(load(autodetect_paths()))
+        }
+        "fichiers" => merge(load(present)),
+        "dossier" => present.iter().for_each(|p| merge(load(nf::scan_folder(p)))),
         "cache" => present.iter().for_each(|p| merge(cache_job(arts, p))),
         "e01" => present.iter().for_each(|p| merge(load_e01_job(arts, p, emit).unwrap_or_else(|e| LoadSummary { loaded: 0, errors: vec![e] }))),
         k => merge(LoadSummary { loaded: 0, errors: vec![format!("Type de source inconnu : {k}")] }),
@@ -506,18 +530,24 @@ async fn open_case(app: tauri::AppHandle, path: String) -> Result<OpenedCase, St
 }
 
 #[tauri::command]
-fn add_folder(state: tauri::State<AppState>, folder: String) -> Result<LoadSummary, String> {
-    let arts = &state.arts;
-    let f = folder.clone();
-    register(&state.sources, "dossier", vec![folder], run(move || load_into(&mut lock(arts), nf::scan_folder(&f))))
+async fn add_folder(app: tauri::AppHandle, folder: String) -> Result<LoadSummary, String> {
+    in_background(app, move |state, emit| {
+        emit(&format!("Recherche des bases dans {folder}…"), 0, 0);
+        let paths = run(|| nf::scan_folder(&folder))?;
+        let sum = load_with_progress(&state.arts, paths, emit);
+        register(&state.sources, "dossier", vec![folder], sum)
+    })
+    .await
 }
 
 #[tauri::command]
-fn add_cache(state: tauri::State<AppState>, folder: String) -> Result<LoadSummary, String> {
-    let arts = &state.arts;
-    let f = folder.clone();
-    let sum = run(move || cache_job(arts, &f));
-    register(&state.sources, "cache", vec![folder], sum)
+async fn add_cache(app: tauri::AppHandle, folder: String) -> Result<LoadSummary, String> {
+    in_background(app, move |state, emit| {
+        emit(&format!("Lecture du cache {folder}…"), 0, 0);
+        let sum = run(|| cache_job(&state.arts, &folder));
+        register(&state.sources, "cache", vec![folder], sum)
+    })
+    .await
 }
 
 fn cache_job(arts: &Mutex<Vec<Artifact>>, folder: &str) -> LoadSummary {
@@ -1481,24 +1511,25 @@ fn autodetect_paths() -> Vec<String> {
 }
 
 #[tauri::command]
-fn autodetect(state: tauri::State<AppState>) -> Result<LoadSummary, String> {
-    let arts = &state.arts;
-    let sum = run(move || {
-        let paths = autodetect_paths();
-        if paths.is_empty() {
-            return LoadSummary {
+async fn autodetect(app: tauri::AppHandle) -> Result<LoadSummary, String> {
+    in_background(app, |state, emit| {
+        emit("Recherche des profils de navigateurs et de l'origine des téléchargements…", 0, 0);
+        let paths = run(autodetect_paths)?;
+        let sum = if paths.is_empty() {
+            Ok(LoadSummary {
                 loaded: 0,
                 errors: vec![
                     "Aucun profil de navigateur detecte sur cette machine (ou profils \
                      verrouilles : fermez les navigateurs et reessayez)."
                         .into(),
                 ],
-            };
-        }
-        let mut a = lock(arts);
-        load_into(&mut a, paths)
-    });
-    register(&state.sources, "auto", vec![], sum)
+            })
+        } else {
+            load_with_progress(&state.arts, paths, emit)
+        };
+        register(&state.sources, "auto", vec![], sum)
+    })
+    .await
 }
 
 #[tauri::command]

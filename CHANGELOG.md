@@ -4,6 +4,13 @@ Toutes les modifications notables de NavForensics sont consignées ici.
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) ;
 le versionnement suit [SemVer](https://semver.org/lang/fr/) à partir de 2.x.
 
+## [2.16.1]
+
+### Corrigé
+- Fenêtre de progression de nouveau affichée pour l'**Auto-détection**, et désormais aussi pour
+  **Fichiers**, **Dossier** et **Cache** (fichier en cours « Analyse i/n », barre d'avancement,
+  temps écoulé) ; ces chargements ne figent plus la fenêtre. Idem au rechargement d'un cas.
+
 ## [2.16.0]
 
 ### Ajouté
