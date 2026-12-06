@@ -1,3 +1,5 @@
+import ecusson from "../assets/ecusson.ico";
+
 /** Écran d'accueil (aucune source chargée) : grands boutons, glisser-déposer, derniers cas. */
 export function Welcome({
   version,
@@ -26,6 +28,7 @@ export function Welcome({
   ];
   return (
     <div className="welcome">
+      <img src={ecusson} alt="" className="welcomelogo" />
       <h2>NavForensics {version}</h2>
       <p className="muted">Lecture seule des artefacts de navigateurs. Commencez par charger une source :</p>
       <div className="tiles">

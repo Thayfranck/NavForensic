@@ -5,6 +5,8 @@ export default defineConfig({
   plugins: [react()],
   // garde les erreurs Rust visibles dans le terminal
   clearScreen: false,
+  // le scan des dépendances part de index.html, pas des profils de test (User Data/…) à la racine
+  optimizeDeps: { entries: ["index.html"] },
   server: {
     port: 5173,
     strictPort: true,

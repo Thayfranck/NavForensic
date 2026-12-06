@@ -10,5 +10,13 @@
 /*-main.zip
 /*.apkm
 /*.apk
-
+/*.ad1
 .superpowers/
+# images disque de test et binaires du plugin X-Ways
+/*.E01
+/*.vhd
+/*.vhdx
+/*.pdf
+/xways-navforensics.obj
+/xways-navforensics.lib
+/xways-navforensics.exp

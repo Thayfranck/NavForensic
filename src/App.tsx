@@ -34,8 +34,10 @@ import { GeoMap } from "./components/GeoMap";
 import { TimelineBrush, type TLEvent } from "./components/TimelineBrush";
 import { HelpModal } from "./components/help";
 import { Modal, modalOpen } from "./components/Modal";
+import { KeywordModal } from "./components/KeywordModal";
+import { HtmlViewModal } from "./components/HtmlViewModal";
 import {
-  BROWSER_PRESETS, DEFAULT_KW_LISTS, DEFAULT_REPORT_OPTS, IDENT_GROUPS, IDENT_OTHER, KW_ORIGINS, REPORT_SECTIONS,
+  BROWSER_PRESETS, DEFAULT_REPORT_OPTS, IDENT_GROUPS, IDENT_OTHER, KW_ORIGINS, REPORT_SECTIONS,
   TAG_PRESETS, THEMES, browserBadge, cellText, countHits, identGroupOf, loadKwLists, readColOrder, rowSummary,
   rowTimeMs, sigOf, tagOrigin, tagRows, viewOrigin, writeColOrder,
   type KwList, type Selection, type View,
@@ -87,7 +89,6 @@ export function App() {
   const [kwLists, setKwLists] = useState<KwList[]>(loadKwLists);
   const [kwQuery, setKwQuery] = useState<KwItem[]>([]);
   const [showKw, setShowKw] = useState<boolean>(false);
-  const [kwSel, setKwSel] = useState<number>(0);
   const [showReportOpts, setShowReportOpts] = useState<boolean>(false);
   // Résultats supplémentaires proposables à l'export (clé, titre), tous cochés par défaut.
   const [viewChoices, setViewChoices] = useState<[string, string][]>([]);
@@ -2646,136 +2647,10 @@ export function App() {
       )}
 
       {showKw && (
-        <Modal wide onClose={() => setShowKw(false)}>
-            <h3>Listes de mots-clés forensiques</h3>
-            <div className="kwwrap">
-              <div className="kwlists">
-                {kwLists.map((l, i) => (
-                  <div
-                    key={i}
-                    className={"kwlistitem" + (i === kwSel ? " sel" : "")}
-                    onClick={() => setKwSel(i)}
-                  >
-                    {l.name} <span className="count">({l.words.length})</span>
-                  </div>
-                ))}
-                <div className="tagbtns" style={{ marginTop: 6 }}>
-                  <button
-                    className="btn"
-                    onClick={() => {
-                      setKwLists([...kwLists, { name: "Nouvelle liste", words: [] }]);
-                      setKwSel(kwLists.length);
-                    }}
-                  >
-                    ＋ Liste
-                  </button>
-                  <button
-                    className="btn"
-                    onClick={() => setKwLists(DEFAULT_KW_LISTS)}
-                    title="Réinitialiser aux listes par défaut"
-                  >
-                    ↺ Défaut
-                  </button>
-                </div>
-              </div>
-              <div className="kwedit">
-                {kwLists[kwSel] && (
-                  <>
-                    <input
-                      type="text"
-                      value={kwLists[kwSel].name}
-                      onChange={(e) =>
-                        setKwLists(kwLists.map((l, i) => (i === kwSel ? { ...l, name: e.target.value } : l)))
-                      }
-                      placeholder="Nom de la liste"
-                    />
-                    <textarea
-                      rows={10}
-                      value={kwLists[kwSel].words.join("\n")}
-                      onChange={(e) =>
-                        setKwLists(
-                          kwLists.map((l, i) =>
-                            i === kwSel ? { ...l, words: e.target.value.split("\n") } : l
-                          )
-                        )
-                      }
-                      placeholder="un mot-clé par ligne…"
-                    />
-                    <div className="tagbtns">
-                      <button
-                        className="btn"
-                        onClick={() =>
-                          runKeywordSearch(
-                            kwLists[kwSel].words
-                              .map((w) => w.trim())
-                              .filter(Boolean)
-                              .map((w) => ({ word: w, list: kwLists[kwSel].name }))
-                          )
-                        }
-                      >
-                        🔑 Rechercher cette liste
-                      </button>
-                      <button
-                        className="btn"
-                        onClick={() =>
-                          runKeywordSearch(
-                            kwLists.flatMap((l) =>
-                              l.words.map((w) => w.trim()).filter(Boolean).map((w) => ({ word: w, list: l.name }))
-                            )
-                          )
-                        }
-                      >
-                        🔎 Toutes les listes
-                      </button>
-                      <button
-                        className="btn"
-                        onClick={() => {
-                          const next = kwLists.filter((_, i) => i !== kwSel);
-                          setKwLists(next.length ? next : DEFAULT_KW_LISTS);
-                          setKwSel(0);
-                        }}
-                      >
-                        🗑 Supprimer la liste
-                      </button>
-                    </div>
-                  </>
-                )}
-              </div>
-            </div>
-            <button className="btn" onClick={() => setShowKw(false)}>Fermer</button>
-        </Modal>
+        <KeywordModal lists={kwLists} setLists={setKwLists} onSearch={runKeywordSearch} onClose={() => setShowKw(false)} />
       )}
 
-      {htmlView && (
-        <Modal wide onClose={() => setHtmlView(null)}>
-            <h3>
-              {htmlView.title || htmlView.name}{" "}
-              <span className="count">({(htmlView.size / 1024).toFixed(0)} Ko)</span>
-            </h3>
-            <div className="note">
-              Code source brut, affiché en lecture seule : aucun script n'est exécuté et la page n'est pas rendue.
-            </div>
-            <div className="k">Ressources liées ({htmlView.resources.length})</div>
-            <div className="htmlres">
-              <table className="helptab">
-                <thead>
-                  <tr><th>Type</th><th>URL</th></tr>
-                </thead>
-                <tbody>
-                  {htmlView.resources.map((r, i) => (
-                    <tr key={i}>
-                      <td>{r.kind}</td>
-                      <td className="mono">{r.url}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-            <div className="k">Code source</div>
-            <pre className="htmlsrc">{htmlView.source}</pre>
-            <button className="btn" onClick={() => setHtmlView(null)}>Fermer</button>
-        </Modal>
-      )}
+      {htmlView && <HtmlViewModal page={htmlView} onClose={() => setHtmlView(null)} />}
 
       {zoomMedia && (
         <Modal wide onClose={() => setZoomMedia(null)}>
