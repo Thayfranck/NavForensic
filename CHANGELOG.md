@@ -4,6 +4,38 @@ Toutes les modifications notables de NavForensics sont consignées ici.
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) ;
 le versionnement suit [SemVer](https://semver.org/lang/fr/) à partir de 2.x.
 
+## [2.31.0]
+
+### Ajouté
+- **Messagerie Session** (premier logiciel du bloc « Communications ») : compte (identifiant
+  Session, nom affiché), conversations (type, nom, surnom, dernière activité), messages
+  (conversation, expéditeur, sens, envoi, réception, texte), paramètres du compte, configuration
+  et installation (version de `Session.exe`, date du désinstalleur). Trouvée dans un dossier,
+  une image (E01, brute, VHD, AD1) et sur « Ce poste ».
+- **Déchiffreur SQLCipher** intégré (v3 et v4, clé brute ou mot de passe), sans dépendance
+  ajoutée : la base est déchiffrée page par page vers une copie temporaire, la source n'est
+  jamais écrite. Le journal `-wal` (chiffré lui aussi, où se trouvent les messages les plus
+  récents) est rejoué sur la copie.
+- **Bloc « Communications »** dans le volet, sous le P2P, avec une synthèse : une ligne par
+  compte (logiciel, version, installation, première et dernière activité, conversations,
+  messages), reprise dans le rapport et les exports.
+- Tout ce qui n'a pas pu être lu est noté sur l'artefact : base protégée par mot de passe,
+  clé incorrecte, pages illisibles, trames du journal ignorées, erreur de lecture d'une table.
+- La clé de la base et la clé privée d'identité ne sont jamais recopiées dans les résultats
+  (seule leur présence est indiquée).
+
+### Non validé
+- Aucun fichier Session réel n'a servi : chemins (`%APPDATA%\Session\config.json`,
+  `sql\db.sqlite`, `%LOCALAPPDATA%\Programs\Session`), profil SQLCipher (v4, clé brute)
+  et colonnes (`items`, `conversations`, `messages`) écrits d'après la documentation publique.
+  Le déchiffreur, lui, est vérifié contre des bases produites par SQLCipher 4.12.
+
+### Non couvert
+- Base de plus de 2 Go dans une image, un AD1 ou « Ce poste » : non extraite, sans
+  avertissement (limite commune à toute l'extraction ; un dossier sur disque n'est pas concerné).
+- Session protégé par mot de passe : base non déchiffrée (signalé).
+- Le rapport HTML n'affiche pas encore les notes des artefacts.
+
 ## [2.30.8]
 
 ### Corrigé
