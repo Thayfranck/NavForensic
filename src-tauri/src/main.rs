@@ -1805,8 +1805,9 @@ fn viewed_media(state: tauri::State<AppState>) -> Result<ViewData, String> {
 
 /// Vignettes : médias d'un dossier de cache associés aux URL de l'historique.
 #[tauri::command]
-fn media_thumbnails(folder: String) -> Result<Vec<nf::ThumbItem>, String> {
-    run(move || nf::carve_cache_thumbs(Path::new(&folder), 3000, 2 * 1024 * 1024))
+fn media_thumbnails(folder: String, urls: Vec<String>) -> Result<Vec<nf::ThumbItem>, String> {
+    let wanted: std::collections::HashSet<String> = urls.into_iter().collect();
+    run(move || nf::carve_cache_thumbs(Path::new(&folder), &wanted, 2 * 1024 * 1024))
 }
 
 #[tauri::command]

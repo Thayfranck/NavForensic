@@ -1916,10 +1916,8 @@ fn walk(dir: &Path) -> std::io::Result<Vec<std::path::PathBuf>> {
 
 fn read_capped(p: &Path, cap: usize) -> std::io::Result<Vec<u8>> {
     use std::io::Read;
-    let mut f = std::fs::File::open(p)?;
-    let mut buf = vec![0u8; cap];
-    let n = f.read(&mut buf)?;
-    buf.truncate(n);
+    let mut buf = Vec::new();
+    std::fs::File::open(p)?.take(cap as u64).read_to_end(&mut buf)?;
     Ok(buf)
 }
 
@@ -1976,7 +1974,20 @@ pub fn build_viewed_media(arts: &[Artifact]) -> Vec<Row> {
 
 #[cfg(test)]
 mod media_view_tests {
-    use super::{find_media, media_kind};
+    use super::{find_media, media_kind, resource_url, simple_cache_key, SIMPLE_CACHE_MAGIC};
+
+    #[test]
+    fn cle_simple_cache_et_url_ressource() {
+        let key = b"_dk_https://a.fr https://a.fr https://cdn.a.fr/pic.jpg";
+        let mut buf = SIMPLE_CACHE_MAGIC.to_vec();
+        buf.extend_from_slice(&1u32.to_le_bytes()); // version
+        buf.extend_from_slice(&(key.len() as u32).to_le_bytes()); // key_length
+        buf.extend_from_slice(&0u32.to_le_bytes()); // key_hash
+        buf.extend_from_slice(key);
+        let k = simple_cache_key(&buf).unwrap();
+        assert_eq!(resource_url(k).unwrap(), "https://cdn.a.fr/pic.jpg");
+        assert!(simple_cache_key(b"pas un en-tete simple cache du tout").is_none());
+    }
 
     #[test]
     fn trouve_signature_apres_entete() {
@@ -2007,28 +2018,47 @@ pub struct ThumbItem {
     pub data: String, // base64
 }
 
-/// Associe chaque média du cache (image ou vidéo) à la première URL http(s) trouvée
-/// dans le même fichier. Les fichiers au-delà de `max_bytes` sont ignorés.
-pub fn carve_cache_thumbs(folder: &Path, max_items: usize, max_bytes: usize) -> Vec<ThumbItem> {
+/// En-tête Simple Cache de Chromium : magic (8) | version (4) | key_length (4) |
+/// key_hash (4), puis la clé de `key_length` octets.
+const SIMPLE_CACHE_MAGIC: [u8; 8] = [0x30, 0x5c, 0x72, 0xa7, 0x1b, 0x6d, 0xfb, 0xfc];
+
+/// Clé d'une entrée Simple Cache (souvent partitionnée : plusieurs URL séparées
+/// par des espaces, la ressource en dernier).
+fn simple_cache_key(d: &[u8]) -> Option<&str> {
+    if d.len() < 20 || d[0..8] != SIMPLE_CACHE_MAGIC {
+        return None;
+    }
+    let kl = u32::from_le_bytes(d[12..16].try_into().ok()?) as usize;
+    std::str::from_utf8(d.get(20..20 + kl)?).ok()
+}
+
+/// URL de la ressource d'une clé de cache : le dernier jeton http(s).
+fn resource_url(key: &str) -> Option<String> {
+    key.split_whitespace().rev().find(|t| t.starts_with("http")).map(str::to_string)
+}
+
+/// Média du cache (image ou vidéo) associé à son URL, limité aux `wanted` (URL des
+/// médias consultés) pour ne renvoyer que les vignettes utiles. Pour le cache Simple
+/// Cache, l'URL vient de la clé de l'entrée ; sinon, dernière URL http(s) du fichier.
+pub fn carve_cache_thumbs(folder: &Path, wanted: &std::collections::HashSet<String>, max_bytes: usize) -> Vec<ThumbItem> {
     use std::collections::HashSet;
     let mut out: Vec<ThumbItem> = Vec::new();
     let mut seen: HashSet<String> = HashSet::new();
     let mut total = 0usize;
+    if wanted.is_empty() {
+        return out;
+    }
     let Ok(files) = walk(folder) else { return out };
     for p in files {
-        if out.len() >= max_items || total >= MEDIA_TOTAL_CAP {
+        if out.len() >= wanted.len() || total >= MEDIA_TOTAL_CAP {
             break;
-        }
-        let too_big = std::fs::metadata(&p).map(|m| m.len() as usize > max_bytes).unwrap_or(true);
-        if too_big {
-            continue;
         }
         let Ok(data) = read_capped(&p, max_bytes) else { continue };
         let Some((mime, off)) = find_media(&data) else { continue };
-        // La clé (URL) précède les octets du média dans le fichier de cache.
-        let Some(url) = crate::sessions::carve_urls(&data).into_iter().find(|u| u.starts_with("http")) else {
-            continue;
-        };
+        let url = simple_cache_key(&data)
+            .and_then(resource_url)
+            .or_else(|| crate::sessions::carve_urls(&data).into_iter().rev().find(|u| u.starts_with("http")));
+        let Some(url) = url.filter(|u| wanted.contains(u)) else { continue };
         if !seen.insert(url.clone()) {
             continue;
         }

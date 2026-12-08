@@ -213,8 +213,8 @@ export const api = {
     ),
   exportTimesketch: (path: string) => invoke<number>("export_timesketch", { path }),
   viewedMedia: () => invoke<ViewData>("viewed_media"),
-  mediaThumbnails: (folder: string) =>
-    invoke<{ url: string; mime: string; data: string }[]>("media_thumbnails", { folder }),
+  mediaThumbnails: (folder: string, urls: string[]) =>
+    invoke<{ url: string; mime: string; data: string }[]>("media_thumbnails", { folder, urls }),
   firefoxPasswords: (masterPassword: string, dir?: string | null) =>
     invoke<ViewData>("firefox_passwords", { masterPassword, dir: dir ?? null }),
   syncAccounts: () => invoke<ViewData>("sync_accounts"),

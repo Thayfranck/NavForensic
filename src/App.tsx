@@ -653,7 +653,8 @@ export function App() {
         title: "Dossier de cache / profil (vignettes des médias consultés)",
       });
       if (!dir || Array.isArray(dir)) return;
-      const items = await api.mediaThumbnails(dir);
+      const urls = (view?.rows ?? []).map((r) => cellText(r.values["URL"])).filter(Boolean);
+      const items = await api.mediaThumbnails(dir, urls);
       const map: Record<string, { mime: string; data: string }> = {};
       for (const it of items) map[it.url] = { mime: it.mime, data: it.data };
       setThumbs(map);

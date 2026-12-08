@@ -4,6 +4,20 @@ Toutes les modifications notables de NavForensics sont consignées ici.
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) ;
 le versionnement suit [SemVer](https://semver.org/lang/fr/) à partir de 2.x.
 
+## [2.30.5]
+
+### Corrigé
+- **Vignettes des médias consultés toujours en carrés noirs** : l'URL associée à une image du
+  cache était tirée d'un ensemble trié (URL arbitraire du fichier), et les clés partitionnées de
+  Chromium (`_dk_… … URL`) n'étaient pas comprises. L'URL de la ressource est désormais lue dans
+  l'en-tête Simple Cache (clé de l'entrée, dernier jeton http) ; repli sur la dernière URL http
+  du fichier.
+- **Lecture de cache tronquée** : `read_capped` ne faisait qu'un `read()` (image parfois coupée) ;
+  lecture complète bornée désormais.
+- **Gel de l'application au chargement des vignettes** : le backend renvoyait toutes les images du
+  cache (jusqu'à 90 Mo). L'interface transmet la liste des médias consultés et seules ces vignettes
+  sont renvoyées, la recherche s'arrêtant dès qu'elles sont toutes trouvées.
+
 ## [2.30.4]
 
 ### Corrigé
