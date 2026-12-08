@@ -2092,11 +2092,13 @@ fn walk(vol: &mut dyn VolumeFs, rel: &str, out: &Path, extracted: &mut Vec<PathB
         let child = format!("{rel}/{}", e.name);
         let n = e.name.to_lowercase();
         if e.is_dir {
-            let soft = software_of(&n) != TORRENT_FILES;
-            if inside || soft || (USER_DIRS.contains(&n.as_str()) && depth < 4) {
+            let soft = software_of(&n) != TORRENT_FILES || crate::comms::software_dir(&n);
+            // « Programs » (%LOCALAPPDATA%\Programs) : installations par utilisateur (Session…).
+            let user_dir = USER_DIRS.contains(&n.as_str()) || n == "programs";
+            if inside || soft || (user_dir && depth < 4) {
                 walk(vol, &child, out, extracted, depth + 1, inside || soft);
             }
-        } else if wanted(&child) {
+        } else if wanted(&child) || crate::comms::wanted(&child) {
             copy(vol, &child, e.modified, out, extracted);
         }
     }

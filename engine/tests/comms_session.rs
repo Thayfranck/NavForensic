@@ -75,3 +75,55 @@ fn pas_de_faux_positif() {
     assert!(comms::wanted("C:/Users/u/AppData/Roaming/Session/sql/db.sqlite"));
     assert!(comms::wanted("C:/Users/u/AppData/Local/Programs/Session/Session.exe"));
 }
+
+/// Arborescence d'utilisateur : profil Session, exécutable, et un dossier Sessions de Chrome.
+fn user_tree(root: &Path, db: &[u8]) {
+    let s = root.join("Users/u/AppData/Roaming/Session");
+    std::fs::create_dir_all(s.join("sql")).unwrap();
+    std::fs::copy(profile("ok").join("config.json"), s.join("config.json")).unwrap();
+    std::fs::write(s.join("sql/db.sqlite"), db).unwrap();
+    let p = root.join("Users/u/AppData/Local/Programs/Session");
+    std::fs::create_dir_all(&p).unwrap();
+    std::fs::write(p.join("Session.exe"), b"MZ\x90\0pas un vrai PE").unwrap();
+    let c = root.join("Users/u/AppData/Local/Google/Chrome/User Data/Default/Sessions");
+    std::fs::create_dir_all(&c).unwrap();
+    std::fs::write(c.join("Session_13300000000000000"), b"SNSS").unwrap();
+}
+
+fn collect(root: &Path, out: &Path) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    navforensics_engine::p2p::collect(&mut navforensics_engine::deepscan::LocalDir(root.to_path_buf()), out, &mut found);
+    found
+}
+
+#[test]
+fn collecte_dossier_utilisateur() {
+    let (t, out) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    user_tree(t.path(), &std::fs::read(profile("ok").join("sql/db.sqlite")).unwrap());
+    let names: Vec<String> = collect(t.path(), out.path()).iter().map(|p| p.file_name().unwrap().to_string_lossy().to_lowercase()).collect();
+    for n in ["config.json", "db.sqlite", "session.exe"] {
+        assert!(names.contains(&n.to_string()), "{n} absent de {names:?}");
+    }
+    assert!(!names.iter().any(|n| n.starts_with("session_")), "{names:?}");
+}
+
+#[test]
+fn chargement_par_load_artifacts() {
+    let (t, out) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    user_tree(t.path(), &std::fs::read(profile("ok").join("sql/db.sqlite")).unwrap());
+    let db = collect(t.path(), out.path()).into_iter().find(|p| p.ends_with("db.sqlite")).unwrap();
+    let arts = navforensics_engine::load_artifacts(db.to_str().unwrap(), None).unwrap();
+    assert_eq!(arts.len(), 1);
+    assert_eq!(arts[0].browser, SESSION);
+    assert_eq!(cat(&arts[0], CAT_MESSAGES).rows.len(), 3);
+}
+
+#[test]
+fn base_tronquee_isolee() {
+    let t = tempfile::tempdir().unwrap();
+    user_tree(t.path(), &std::fs::read(profile("ok").join("sql/db.sqlite")).unwrap()[..100]);
+    let db = t.path().join("Users/u/AppData/Roaming/Session/sql/db.sqlite");
+    let arts = navforensics_engine::load_artifacts(db.to_str().unwrap(), None).unwrap();
+    assert!(arts[0].categories.is_empty());
+    assert!(!arts[0].notes.is_empty());
+}

@@ -241,7 +241,7 @@ fn detect_open(path: &Path) -> Option<(&'static str, Option<db::ReadOnlyDb>)> {
 const SQLITE_HEAD: &str = "\0sqlite";
 
 fn detect_head(path: &Path) -> Option<&'static str> {
-    if let Some(k) = p2p::detect(path).or_else(|| winact::detect(path)) {
+    if let Some(k) = p2p::detect(path).or_else(|| comms::detect(path)).or_else(|| winact::detect(path)) {
         return Some(k);
     }
     // Reconnaissance par nom : WebCacheV*.dat (base ESE IE/Edge Legacy), souvent
@@ -544,6 +544,10 @@ fn load_detected(path_str: &str, kind: &'static str, dbh: Option<db::ReadOnlyDb>
                 .ok_or_else(|| "Aucune trace de logiciel P2P dans cette ruche.".to_string());
         }
         return p2p::load(kind, path_str, evidence, sha256_file(path)?);
+    }
+    if kind.starts_with("comm_") {
+        let evidence = evidence.unwrap_or_else(|| path.file_name().and_then(|n| n.to_str()).unwrap_or("?").to_string());
+        return comms::load(kind, path_str, evidence, sha256_file(path)?);
     }
     if kind.starts_with("win_") {
         let evidence = evidence.unwrap_or_else(|| path.file_name().and_then(|n| n.to_str()).unwrap_or("?").to_string());
