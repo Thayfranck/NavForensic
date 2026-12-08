@@ -1210,6 +1210,7 @@ const CHR_COLUMNS: &[&str] = &[
     "URL",
     "Identifiant",
     "Mot de passe",
+    "Déchiffré",
     "Créé",
     "Dernière utilisation",
     "Source (chemin)",
@@ -1234,8 +1235,9 @@ fn chromium_sources(arts: &[nf::Artifact]) -> Vec<(String, std::path::PathBuf)> 
     out
 }
 
-/// Identifiants Chromium (URL, identifiant, état du mot de passe). Les mots de
-/// passe ne sont pas déchiffrés : voir engine/src/chromium_login.rs.
+/// Identifiants Chromium. Les mots de passe sont déchiffrés avec le compte
+/// Windows courant (DPAPI + AES-GCM) quand la base est sur ce poste ; sinon,
+/// la colonne montre l'état du champ (chiffré, app-bound v20…).
 #[tauri::command]
 fn chromium_passwords(state: tauri::State<AppState>) -> Result<ViewData, String> {
     let arts = &state.arts;
@@ -1266,7 +1268,9 @@ fn chromium_rows(sources: &[(String, std::path::PathBuf)]) -> (Vec<Row>, Vec<Str
                         r.set("Navigateur", Cell::text(browser.clone()));
                         r.set("URL", Cell::text(c.url));
                         r.set("Identifiant", Cell::text(c.username));
-                        r.set("Mot de passe", Cell::text(c.state));
+                        // Mot de passe déchiffré sur ce poste si possible, sinon état du champ.
+                        r.set("Mot de passe", Cell::text(c.password.clone().unwrap_or_else(|| c.state.clone())));
+                        r.set("Déchiffré", Cell::text(if c.password.is_some() { "Oui" } else { "Non" }));
                         r.set("Créé", Cell::opt_time(c.created_ms));
                         r.set("Dernière utilisation", Cell::opt_time(c.last_used_ms));
                         r.set("Source (chemin)", Cell::text(path.display().to_string()));
@@ -1295,8 +1299,9 @@ fn report_extras(
     if o.include_passwords {
         v.push(Section::new("fxpw", "Mots de passe Firefox (dechiffres)", FX_COLUMNS, fx.to_vec(),
             "Identifiants dechiffres depuis key4.db + logins.json (copie de travail)."));
-        v.push(Section::new("chrpw", "Identifiants Chromium (mots de passe non dechiffres)", CHR_COLUMNS,
-            chromium_rows(&chromium_sources(a)).0, ""));
+        v.push(Section::new("chrpw", "Identifiants Chromium", CHR_COLUMNS,
+            chromium_rows(&chromium_sources(a)).0,
+            "Mots de passe dechiffres avec le compte Windows courant (DPAPI) quand la source est sur ce poste ; sinon etat du champ."));
     }
     if o.include_kwresults && !kw_terms.is_empty() {
         v.push(Section::new("kw", "Recherches par mots-cles", nf::SEARCH_KW_COLUMNS,

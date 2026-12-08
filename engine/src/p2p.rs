@@ -1435,7 +1435,8 @@ fn resume_row(d: &B, utorrent: bool) -> Row {
         Cell::text(first_str(d, &["save_path", "qBt-savePath", "destination", "path"])),
         t(&["added_time", "added-date", "added_on"]),
         t(&["completed_time", "done-date", "completed_on"]),
-        t(&["last_download", "activity-date", "last_active", "last_seen_complete"]),
+        // µTorrent : « last seen complete » (avec espaces) ; son « last_active » est une durée.
+        t(&["last_download", "last_upload", "activity-date", "last_seen_complete", "last seen complete"]),
         Cell::opt_int(first_int(d, &["total_downloaded", "downloaded"])),
         Cell::opt_int(first_int(d, &["total_uploaded", "uploaded"])),
         Cell::text(peers.join(" ")),
@@ -1524,6 +1525,19 @@ fn utorrent_rss(d: &[u8]) -> R<Vec<Category>> {
     Ok(vec![Category::new("Flux RSS", RSS_COLUMNS, rows)])
 }
 
+/// born_on : secondes depuis 1601 (µTorrent 3.x, vérifié sur 3.6.0), ou depuis 1970 si plus petit.
+fn utorrent_born(v: i64) -> u64 {
+    (if v > 11_644_473_600 { v - 11_644_473_600 } else { v }).max(0) as u64
+}
+
+/// « v » : majeure << 25 | mineure << 21 | correctif << 17 | build (16 bits) ; 113359134 → 3.6.0.47390.
+fn utorrent_version(v: i64) -> String {
+    if v < 1 << 25 {
+        return v.to_string();
+    }
+    format!("{}.{}.{}.{}", v >> 25, (v >> 21) & 15, (v >> 17) & 15, v & 0xffff)
+}
+
 /// settings.dat (µTorrent / BitTorrent) : paramètres ; born_on = première exécution.
 fn utorrent_settings(d: &[u8], soft: &str) -> R<Vec<Category>> {
     let B::D(entries) = bdecode_all(d)? else { return Err("settings.dat invalide".into()) };
@@ -1537,8 +1551,8 @@ fn utorrent_settings(d: &[u8], soft: &str) -> R<Vec<Category>> {
         pairs.push((text(k), val));
     }
     let root = B::D(entries);
-    let born = root.int("born_on").unwrap_or(0).max(0) as u64;
-    let version = root.int("v").map(|v| v.to_string());
+    let born = utorrent_born(root.int("born_on").unwrap_or(0));
+    let version = root.int("v").map(utorrent_version);
     Ok(vec![
         install_cat(soft, version, secs(born), "settings.dat (born_on : premiere execution ; v : numero de version interne)", ""),
         Category::new("Configuration", &["Parametre", "Valeur"], kv_rows(pairs)),
@@ -2155,6 +2169,14 @@ mod tests {
         assert_eq!(r.get("Info-hash").unwrap().as_search(), hex::encode(Sha1::digest(info)));
         assert_eq!(r.get("Nom").unwrap().as_search(), "abc");
         assert_eq!(r.get("Taille").unwrap().as_search(), "5");
+    }
+
+    #[test]
+    fn utorrent_settings_reels() {
+        // Valeurs relevées sur µTorrent 3.6.0.47390 installé le 04/11/2026.
+        assert_eq!(utorrent_version(113_359_134), "3.6.0.47390");
+        assert_eq!(utorrent_born(13_438_286_021), 1_793_812_421);
+        assert_eq!(utorrent_born(1_700_000_000), 1_700_000_000);
     }
 
     #[test]

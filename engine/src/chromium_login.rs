@@ -14,6 +14,8 @@ pub struct ChrLogin {
     pub url: String,
     pub username: String,
     pub state: String,
+    /// Mot de passe déchiffré si possible sur ce poste (DPAPI + AES-GCM), sinon `None`.
+    pub password: Option<String>,
     pub created_ms: Option<i64>,
     pub last_used_ms: Option<i64>,
 }
@@ -33,6 +35,13 @@ pub fn password_state(blob: &[u8]) -> &'static str {
 
 /// Lit les identifiants d'une base Login Data (copie en lecture seule).
 pub fn read_logins(path: &Path) -> Result<Vec<ChrLogin>, String> {
+    // Local State est à la racine du dossier « User Data » (deux niveaux au-dessus du profil).
+    let key = path
+        .parent()
+        .and_then(|p| p.parent())
+        .map(|ud| ud.join("Local State"))
+        .filter(|p| p.exists())
+        .and_then(|p| crate::chromium_crypt::master_key(&p));
     let db = ReadOnlyDb::open(path)?;
     let mut stmt = db
         .conn
@@ -55,10 +64,12 @@ pub fn read_logins(path: &Path) -> Result<Vec<ChrLogin>, String> {
     let mut out = Vec::new();
     for row in rows.flatten() {
         let (url, user, pw, created, used) = row;
+        let blob = pw.unwrap_or_default();
         out.push(ChrLogin {
             url: url.unwrap_or_default(),
             username: user.unwrap_or_default(),
-            state: password_state(pw.as_deref().unwrap_or(&[])).to_string(),
+            state: password_state(&blob).to_string(),
+            password: crate::chromium_crypt::decrypt_value(&blob, key.as_deref()),
             created_ms: created.and_then(from_webkit),
             last_used_ms: used.and_then(from_webkit),
         });

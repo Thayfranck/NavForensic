@@ -68,6 +68,11 @@ pub fn is_dips(db: &ReadOnlyDb) -> bool {
 pub fn chromium_dips(db: &ReadOnlyDb) -> R<Vec<Category>> {
     let cols = present(db, "bounces", "b", &[
         ("site", "Site", false),
+        // Noms actuels (Chromium 2026), puis anciens.
+        ("first_user_activation_time", "Premiere interaction", true),
+        ("last_user_activation_time", "Derniere interaction", true),
+        ("first_bounce_time", "Premier rebond", true),
+        ("last_bounce_time", "Dernier rebond", true),
         ("first_user_interaction_time", "Premiere interaction", true),
         ("last_user_interaction_time", "Derniere interaction", true),
         ("first_site_storage_time", "Premier stockage", true),
@@ -163,15 +168,33 @@ pub fn hsts_hash(host: &str) -> String {
     crate::views::b64_encode(&Sha256::digest(&wire))
 }
 
-/// Hôtes connus du même profil (History, Cookies) : permettent de nommer les empreintes HSTS.
+/// Hôtes connus du même profil (historique, cookies, favicons, serveurs contactés) :
+/// permettent de nommer les empreintes HSTS.
 fn profile_hosts(profile: &Path) -> HashMap<String, String> {
     let mut map = HashMap::new();
-    let sources = [("History", "SELECT url FROM urls"), ("Cookies", "SELECT host_key FROM cookies"), ("Cookies-Network", "SELECT host_key FROM cookies")];
+    let sources = [
+        ("History", "SELECT url FROM urls"),
+        ("Favicons", "SELECT page_url FROM icon_mapping"),
+        ("Cookies", "SELECT host_key FROM cookies"),
+        ("Cookies-Network", "SELECT host_key FROM cookies"),
+        ("Network/Cookies", "SELECT host_key FROM cookies"),
+    ];
+    let mut all: Vec<String> = Vec::new();
     for (file, sql) in sources {
         let Ok(db) = ReadOnlyDb::open(&profile.join(file)) else { continue };
         let Ok(mut st) = db.conn.prepare(sql) else { continue };
         let Ok(rows) = st.query_map([], |r| r.get::<_, String>(0)) else { continue };
-        for v in rows.flatten() {
+        all.extend(rows.flatten());
+    }
+    for f in ["Network Persistent State", "Network/Network Persistent State"] {
+        if let Ok(v) = serde_json::from_slice::<serde_json::Value>(&std::fs::read(profile.join(f)).unwrap_or_default()) {
+            if let Some(list) = v["net"]["http_server_properties"]["servers"].as_array() {
+                all.extend(list.iter().filter_map(|s| s["server"].as_str().map(str::to_string)));
+            }
+        }
+    }
+    {
+        for v in all {
             let host = crate::views::host_of(&v);
             let host = if host.is_empty() { v.trim_start_matches('.').to_string() } else { host };
             let mut h = host.as_str();
@@ -223,6 +246,16 @@ pub fn chromium_transport_security(path: &Path) -> R<Vec<Category>> {
     Ok(vec![Category::new("Sites HTTPS memorises (HSTS)", &["Hote", "Type", "Score (visites)", "Dernier acces", "Expiration"], rows)])
 }
 
+/// Site d'une clé d'anonymisation récente : base64 d'un Pickle Chromium (taille u32, longueur u32,
+/// texte). Vérifié sur Chromium 2026 : « GAAAABIAAABodHRwczovL2dvb2dsZS5jb20AAA== » → https://google.com.
+fn pickled_site(s: &str) -> String {
+    let decoded = Some(crate::views::b64_decode(s)).filter(|b| b.len() >= 8).and_then(|b| {
+        let n = u32::from_le_bytes(b[4..8].try_into().unwrap()) as usize;
+        String::from_utf8(b.get(8..8 + n)?.to_vec()).ok()
+    });
+    decoded.filter(|t| t.contains("://")).unwrap_or_else(|| s.to_string())
+}
+
 /// `Network Persistent State` : serveurs contactés (HTTP/2, QUIC), avec le site d'origine.
 pub fn chromium_network_state(path: &Path) -> R<Vec<Category>> {
     let v: serde_json::Value = serde_json::from_slice(&std::fs::read(path).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
@@ -249,7 +282,7 @@ pub fn chromium_network_state(path: &Path) -> R<Vec<Category>> {
                 .filter_map(|a| a["expiration"].as_str().and_then(|s| s.parse::<i64>().ok()).and_then(from_webkit))
                 .max();
             let ctx = e["anonymization"].as_array().or(e["isolation"].as_array()).map(|a| {
-                a.iter().filter_map(|x| x.as_str()).collect::<Vec<_>>().join(", ")
+                a.iter().filter_map(|x| x.as_str()).map(pickled_site).collect::<Vec<_>>().join(", ")
             });
             let mut r = Row::new();
             r.set("Serveur", Cell::text(server));
@@ -740,6 +773,12 @@ mod tests {
         assert!(proto_scan(&m, &mut t, &mut d, 0));
         assert_eq!(t, vec!["https://a.fr", "Titre", "Corps"]);
         assert_eq!(d, vec![1_700_000_000_000]);
+    }
+
+    #[test]
+    fn pickled_site_real_value() {
+        assert_eq!(pickled_site("GAAAABIAAABodHRwczovL2dvb2dsZS5jb20AAA=="), "https://google.com");
+        assert_eq!(pickled_site("https://site.fr"), "https://site.fr");
     }
 
     #[test]

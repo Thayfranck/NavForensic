@@ -4,6 +4,27 @@ Toutes les modifications notables de NavForensics sont consignées ici.
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) ;
 le versionnement suit [SemVer](https://semver.org/lang/fr/) à partir de 2.x.
 
+## [2.30.1]
+
+### Ajouté
+- **Mots de passe Chromium déchiffrés** (Chrome, Edge, Brave, Opera…) : sur ce poste, avec le compte
+  Windows courant, la clé du `Local State` (protégée par DPAPI) sert à déchiffrer les entrées `v10` /
+  `v11` en AES-256-GCM, et les anciennes entrées par DPAPI direct. Colonne « Déchiffré » (Oui/Non).
+  Sur une image ou un autre compte, DPAPI refuse la clé et la colonne garde l'état du champ ; les
+  entrées « app-bound » (`v20`, Chrome / Edge 127+) restent non déchiffrables hors du navigateur.
+
+### Corrigé (vérifié sur µTorrent 3.6.0.47390 et Chromium installés)
+- **µTorrent `settings.dat`** : date d'installation (`born_on`, en secondes depuis 1601) affichée en
+  2395 au lieu de la vraie date ; version interne décodée (113359134 → 3.6.0.47390).
+- **µTorrent `resume.dat`** : « Dernière activité » lue dans `last seen complete` ; `last_active`,
+  qui est une durée, n'est plus pris pour une date.
+- **DIPS** : colonnes actuelles de Chromium (`first/last_user_activation_time`,
+  `first/last_bounce_time`) ; les interactions n'apparaissaient pas.
+- **Sites HTTPS mémorisés** : hôtes aussi cherchés dans `Network/Cookies`, les favicons et les
+  serveurs contactés (4 hôtes sur 7 nommés au lieu de 2 sur le profil de test).
+- **Serveurs contactés** : site de premier niveau décodé (`https://google.com` au lieu d'un texte
+  base64).
+
 ## [2.30.0]
 
 ### Ajouté

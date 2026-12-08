@@ -1412,7 +1412,7 @@ export function App() {
         },
       }),
       ...chrKeys.map((k) =>
-        go("pw:" + k, "🌐 " + k.slice(4), { kind: "chrpasswords", browser: k.slice(4) }, resCounts[k] ?? 0, "Métadonnées des identifiants Chromium : mots de passe non déchiffrés"),
+        go("pw:" + k, "🌐 " + k.slice(4), { kind: "chrpasswords", browser: k.slice(4) }, resCounts[k] ?? 0, "Identifiants Chromium : mots de passe déchiffrés sur ce poste (compte Windows courant), sinon état du champ"),
       ),
       { key: "pw:ie", label: "IE / Edge Legacy : non pris en charge", disabled: true, tip: "Stockés dans le registre et le coffre Windows" },
     ],

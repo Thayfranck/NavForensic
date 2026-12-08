@@ -1,6 +1,6 @@
 [package]
 name = "navforensics-engine"
-version = "2.30.0"
+version = "2.30.1"
 edition = "2021"
 description = "Coeur d'analyse forensique des bases de navigateurs (NavForensics)"
 
@@ -37,6 +37,7 @@ hmac = "0.12"
 sha1 = "0.10"
 md-5 = "0.10"
 base64 = "0.22"
+aes-gcm = "0.10"
 
 [dev-dependencies]
 ad1-core = { version = "0.2", features = ["testfix"] }

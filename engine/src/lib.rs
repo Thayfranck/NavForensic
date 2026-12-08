@@ -9,6 +9,7 @@ pub mod db;
 pub mod ese;
 pub mod model;
 pub mod carve;
+pub mod chromium_crypt;
 pub mod chromium_login;
 pub mod crypto;
 pub mod e01;
@@ -54,6 +55,7 @@ pub use taxonomy::{
 pub use crypto::{build_crypto, CRYPTO_COLUMNS};
 pub use firefox_login::{decrypt_profile, FxLogin};
 pub use chromium_login::{read_logins as read_chromium_logins, ChrLogin};
+pub use chromium_crypt::{decrypt_value as chromium_decrypt_value, master_key as chromium_master_key};
 pub use ioc::{build_ioc_matches, parse_iocs, Ioc, IOC_COLUMNS};
 pub use profiles::{
     build_cast_devices, build_extensions, build_sync_accounts, build_sync_devices, CAST_COLUMNS,

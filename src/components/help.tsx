@@ -390,7 +390,7 @@ export const HELP_GUIDE: { t: string; items: string[] }[] = [
     t: "7. Fonctions particulières",
     items: [
       "Mots de passe Firefox : déchiffrement de key4.db et logins.json, sur copie uniquement. Mot de passe maître optionnel. Un champ affiché « <erreur : …> » indique un échec.",
-      "Mots de passe Chromium : liste des identifiants (URL, identifiant, état du mot de passe) par navigateur. Les mots de passe ne sont pas déchiffrés : Chrome et Edge récents utilisent un chiffrement lié au service du navigateur.",
+      "Mots de passe Chromium : identifiants (URL, identifiant, mot de passe) par navigateur. Quand la base est sur ce poste, le mot de passe est déchiffré avec le compte Windows courant (clé du Local State protégée par DPAPI, puis AES-256-GCM) et la colonne « Déchiffré » indique Oui. Sur une image ou un autre compte, DPAPI refuse la clé et la colonne montre l'état du champ ; les entrées « app-bound » (v20, Chrome / Edge 127+) ne sont pas déchiffrables hors du service du navigateur.",
       "Carving SQLite : récupération de lignes supprimées dans les bases chargées.",
       "IOC : chargement d'une liste d'indicateurs à croiser avec les artefacts.",
     ],
