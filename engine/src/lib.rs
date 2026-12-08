@@ -674,6 +674,25 @@ fn carve_target(kind: &str) -> bool {
     )
 }
 
+/// Compte Windows propriétaire d'un fichier de profil, d'après son chemin.
+/// Dans une extraction d'image (`navforensics_e01_*`, `navforensics_src_*`), le
+/// `C:\Users` du dossier temporaire est celui de l'enquêteur : seul compte ce qui
+/// suit l'extraction (`<compte>/…`, `VSS…/<compte>/…` ou `…/Users/<compte>/…`).
+pub fn user_of(path: &str) -> Option<String> {
+    let parts: Vec<&str> = path.split(['/', '\\']).filter(|s| !s.is_empty()).collect();
+    let is_users = |s: &&str| s.eq_ignore_ascii_case("users") || s.eq_ignore_ascii_case("documents and settings");
+    let start = parts.iter().rposition(|s| s.starts_with("navforensics_e01_") || s.starts_with("navforensics_src_"));
+    let tail = &parts[start.map_or(0, |i| i + 1)..];
+    let i = match tail.iter().rposition(is_users) {
+        Some(u) => u + 1,
+        None if start.is_some() => usize::from(tail.first().is_some_and(|s| s.starts_with("VSS"))),
+        None => return None,
+    };
+    // Le compte est un dossier (pas le fichier lui-même), hors arborescences sans compte.
+    let user = tail.get(i).filter(|_| i + 1 < tail.len())?;
+    (!["android", "fat", "p2p", "ad1"].contains(&user.to_ascii_lowercase().as_str())).then(|| user.to_string())
+}
+
 pub fn scan_folder(folder: &str) -> Vec<String> {
     let mut found = Vec::new();
     if winact::detect(Path::new(folder)).is_some() {
@@ -711,6 +730,23 @@ pub fn scan_folder(folder: &str) -> Vec<String> {
 #[cfg(test)]
 mod browser_tests {
     use super::{refine_browser, CHROMIUM};
+    #[test]
+    fn compte_utilisateur_du_chemin() {
+        use super::user_of;
+        // Poste ou dossier : segment après Users / Documents and Settings.
+        assert_eq!(user_of(r"C:\Users\alice\AppData\Local\Google\Chrome\User Data\Default\History").as_deref(), Some("alice"));
+        assert_eq!(user_of("E:/Documents and Settings/bob/Local Settings/History/index.dat").as_deref(), Some("bob"));
+        // Extraction d'image : le C:/Users du dossier temporaire ne compte pas.
+        let tmp = "C:/Users/enqueteur/AppData/Local/Temp";
+        assert_eq!(user_of(&format!("{tmp}/navforensics_e01_17/alice/Chrome/Default/History")).as_deref(), Some("alice"));
+        assert_eq!(user_of(&format!("{tmp}/navforensics_src_17_0/VSS1_2026-01-02_10h00/bob/Firefox/x.default/places.sqlite")).as_deref(), Some("bob"));
+        assert_eq!(user_of(&format!("{tmp}/navforensics_e01_17/ad1/C_/Users/carol/AppData/Roaming/Session/sql/db.sqlite")).as_deref(), Some("carol"));
+        // Pas de compte : Android, FAT, fichier posé à la racine de l'extraction.
+        assert_eq!(user_of(&format!("{tmp}/navforensics_e01_17/android/com.android.chrome/History")), None);
+        assert_eq!(user_of(&format!("{tmp}/navforensics_e01_17/fat/Default/History")), None);
+        assert_eq!(user_of(&format!("{tmp}/navforensics_e01_17/rapport.zone.txt")), None);
+        assert_eq!(user_of("D:/export/History"), None);
+    }
     #[test]
     fn refine_real_browser() {
         assert_eq!(refine_browser(CHROMIUM, "C:/Users/x/AppData/Local/Google/Chrome/User Data/Default/History"), "Google Chrome");

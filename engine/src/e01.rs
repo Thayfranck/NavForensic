@@ -1140,6 +1140,17 @@ pub fn extract_browser_files_with(image_path: &str, out_dir: &Path, progress: &d
     if crate::cancel::requested() {
         return Err(crate::cancel::MSG.into());
     }
+    if extracted.is_empty() {
+        let vols: Vec<String> = [("NTFS", ntfs.len()), ("ext4", ext.len()), ("FAT/exFAT", fat.len())]
+            .iter()
+            .filter(|(_, n)| *n > 0)
+            .map(|(k, n)| format!("{n} volume(s) {k}"))
+            .collect();
+        return Err(format!(
+            "Image lue ({}) : aucun profil de navigateur, logiciel P2P, messagerie ni trace Windows trouvé. Disque de données sans dossier Users ? Une image de disque contenue dans celui-ci (.vhd, .vhdx, .E01…) doit être extraite puis ouverte à part.",
+            vols.join(", ")
+        ));
+    }
     progress(&format!("{} fichier(s) de navigateur ou P2P extrait(s).", extracted.len()));
     Ok(extracted)
 }
@@ -1189,6 +1200,33 @@ mod tests {
         let r = extract_browser_files_with(img.to_str().unwrap(), tmp.path(), &|m| msgs.borrow_mut().push(m.to_string()));
         assert!(r.is_err());
         assert_eq!(msgs.borrow().first().map(String::as_str), Some("Ouverture de l'image…"));
+    }
+
+    /// Volume lisible mais sans aucun profil (disque de données) : l'utilisateur doit
+    /// le savoir, pas voir un chargement qui ne produit rien sans un mot.
+    #[test]
+    fn image_sans_profil_le_dit() {
+        let tmp = tempfile::tempdir().unwrap();
+        // FAT12 vide : 512 o/secteur, 1 secteur/cluster, 1 FAT, 16 entrées racine, 40 secteurs.
+        let mut img = vec![0u8; 512 * 40];
+        let b = &mut img[..512];
+        b[0] = 0xEB;
+        b[3..11].copy_from_slice(b"MSDOS5.0");
+        b[11..13].copy_from_slice(&512u16.to_le_bytes());
+        b[13] = 1;
+        b[14..16].copy_from_slice(&1u16.to_le_bytes());
+        b[16] = 1;
+        b[17..19].copy_from_slice(&16u16.to_le_bytes());
+        b[19..21].copy_from_slice(&40u16.to_le_bytes());
+        b[22..24].copy_from_slice(&1u16.to_le_bytes());
+        b[510] = 0x55;
+        b[511] = 0xAA;
+        let p = tmp.path().join("donnees.img");
+        std::fs::write(&p, &img).unwrap();
+        let out = tmp.path().join("out");
+        std::fs::create_dir_all(&out).unwrap();
+        let e = extract_browser_files_with(p.to_str().unwrap(), &out, &|_| {}).unwrap_err();
+        assert!(e.contains("FAT") && e.contains("aucun profil"), "{e}");
     }
 
     #[test]

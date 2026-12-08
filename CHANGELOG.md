@@ -4,6 +4,25 @@ Toutes les modifications notables de NavForensics sont consignées ici.
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) ;
 le versionnement suit [SemVer](https://semver.org/lang/fr/) à partir de 2.x.
 
+## [2.31.1]
+
+### Corrigé
+- **Image sans donnée exploitable** (disque de données sans dossier `Users`, par exemple un VHD
+  de stockage) : le chargement se terminait sans aucun message. L'image indique maintenant les
+  volumes lus et qu'aucun profil n'y a été trouvé, en rappelant qu'une image de disque contenue
+  dans le scellé (.vhd, .vhdx, .E01…) doit être extraite puis ouverte à part.
+
+### Ajouté
+- **Un niveau par utilisateur** dans la liste des navigateurs : quand un navigateur est utilisé
+  par plusieurs comptes Windows, chaque compte a son nœud (👤 nom), avec ses historiques,
+  marque-pages, téléchargements… Le compte est lu dans le chemin (`Users\<nom>` sur le poste,
+  un dossier ou un AD1 ; dossier du compte dans une image, clichés VSS compris). Un seul compte :
+  affichage inchangé.
+
+### Non couvert
+- Les blocs P2P, Communications et Activité Windows ne sont pas encore découpés par utilisateur.
+- Une image de disque contenue dans une autre n'est pas ouverte automatiquement.
+
 ## [2.31.0]
 
 ### Ajouté

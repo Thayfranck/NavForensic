@@ -58,6 +58,8 @@ export interface SubItem {
 export interface SubGroup {
   name: string;
   items: SubItem[];
+  /** Compte Windows, quand le navigateur en a plusieurs. */
+  user: string | null;
 }
 export interface BrowserGroup {
   browser: string;

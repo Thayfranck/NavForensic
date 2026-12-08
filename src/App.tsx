@@ -17,6 +17,7 @@ import {
   type ReportOptions,
   type Row,
   type SourceSpec,
+  type SubGroup,
   type SubItem,
   type TagEntry,
 } from "./api";
@@ -1561,11 +1562,38 @@ export function App() {
                 {g.browser}
                 {meta && <div className="count" style={{ marginLeft: 22, fontSize: 11 }}>{meta}</div>}
               </div>
-              {open && g.subs.map((s, si) => {
-                const subKey = g.browser + "\u0000" + s.name;
+              {open && (() => {
+                // Plusieurs comptes Windows : niveau « utilisateur » entre navigateur et catégories.
+                const users = [...new Set(g.subs.flatMap((s) => (s.user ? [s.user] : [])))];
+                const own = g.subs.filter((s) => !s.user);
+                return [
+                  ...users.map((u) => {
+                    const userKey = g.browser + "\u0000user\u0000" + u;
+                    const userOpen = !collapsed.has(userKey);
+                    const subs = g.subs.filter((s) => s.user === u);
+                    const n = subs.reduce((t, s) => t + s.items.reduce((c, it) => c + it.count, 0), 0);
+                    return (
+                      <div key={"u:" + u}>
+                        <div className="node subhdr" onClick={() => toggleCollapsed(userKey)} title={`Compte Windows « ${u} »`}>
+                          <span className="chev">{userOpen ? "▾" : "▸"}</span>
+                          👤 {u} <span className="count">({n})</span>
+                        </div>
+                        {userOpen && <div style={{ paddingLeft: 12 }}>{subs.map((s, si) => renderSub(s, si, userKey))}</div>}
+                      </div>
+                    );
+                  }),
+                  ...own.map((s, si) => renderSub(s, si, g.browser)),
+                ];
+              })()}
+            </div>
+          );
+  };
+
+  const renderSub = (s: SubGroup, si: number, parent: string) => {
+                const subKey = parent + "\u0000" + s.name;
                 const subOpen = !collapsed.has(subKey);
                 return (
-                <div key={si}>
+                <div key={s.name + si}>
                   <div
                     className="node subhdr"
                     onClick={() => toggleCollapsed(subKey)}
@@ -1597,9 +1625,6 @@ export function App() {
                   })}
                 </div>
                 );
-              })}
-            </div>
-          );
   };
 
   // --- Sélection de lignes : plage Maj+clic / Maj+flèches ---

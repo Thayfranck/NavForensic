@@ -184,6 +184,8 @@ struct SubItem {
 struct SubGroup {
     name: String,
     items: Vec<SubItem>,
+    /// Compte Windows, quand le navigateur en a plusieurs (niveau « utilisateur » du volet).
+    user: Option<String>,
 }
 #[derive(Serialize)]
 struct BrowserGroup {
@@ -754,7 +756,7 @@ fn browser_groups(state: tauri::State<AppState>) -> Result<Vec<BrowserGroup>, St
                         };
                         match subs.iter_mut().find(|s| s.name == cat.name) {
                             Some(s) => s.items.push(item),
-                            None => subs.push(SubGroup { name: cat.name.clone(), items: vec![item] }),
+                            None => subs.push(SubGroup { name: cat.name.clone(), items: vec![item], user: None }),
                         }
                     }
                 }
@@ -763,36 +765,47 @@ fn browser_groups(state: tauri::State<AppState>) -> Result<Vec<BrowserGroup>, St
                 groups.push(BrowserGroup { browser: b.clone(), subs, p2p: !system && !comm, comm, system, version, installed });
                 continue;
             }
-            let mut buckets: Vec<(String, Vec<SubItem>)> = nf::SUBCATEGORY_ORDER
-                .iter()
-                .map(|n| (n.to_string(), Vec::new()))
-                .collect();
-            for (ai, art) in a.iter().enumerate() {
-                if &art.browser != b {
-                    continue;
-                }
-                for (ci, cat) in art.categories.iter().enumerate() {
-                    let sub = nf::sub_category(&cat.name);
-                    if let Some(slot) = buckets.iter_mut().find(|(n, _)| n.as_str() == sub) {
-                        slot.1.push(SubItem {
-                            label: format!("{} — {}", art.evidence, cat.name),
-                            count: cat.rows.len(),
-                            kind: "cat".to_string(),
-                            ai: Some(ai),
-                            ci: Some(ci),
-                            browser: None,
-                        });
+            // Plusieurs comptes Windows pour ce navigateur : un niveau par utilisateur.
+            let user = |p: &str| nf::user_of(p).unwrap_or_else(|| "(utilisateur inconnu)".into());
+            let mut users: Vec<String> = a.iter().filter(|x| &x.browser == b).map(|x| user(&x.path)).collect();
+            users.sort_by_key(|u| u.to_lowercase());
+            users.dedup();
+            let split: Vec<Option<String>> = if users.len() > 1 { users.into_iter().map(Some).collect() } else { vec![None] };
+            let mut subs: Vec<SubGroup> = Vec::new();
+            for u in split {
+                let mut buckets: Vec<(String, Vec<SubItem>)> = nf::SUBCATEGORY_ORDER
+                    .iter()
+                    .map(|n| (n.to_string(), Vec::new()))
+                    .collect();
+                for (ai, art) in a.iter().enumerate() {
+                    if &art.browser != b || u.as_ref().is_some_and(|u| u != &user(&art.path)) {
+                        continue;
+                    }
+                    for (ci, cat) in art.categories.iter().enumerate() {
+                        let sub = nf::sub_category(&cat.name);
+                        if let Some(slot) = buckets.iter_mut().find(|(n, _)| n.as_str() == sub) {
+                            slot.1.push(SubItem {
+                                label: format!("{} — {}", art.evidence, cat.name),
+                                count: cat.rows.len(),
+                                kind: "cat".to_string(),
+                                ai: Some(ai),
+                                ci: Some(ci),
+                                browser: None,
+                            });
+                        }
                     }
                 }
+                subs.extend(
+                    buckets
+                        .into_iter()
+                        .filter(|(_, v)| !v.is_empty())
+                        .map(|(name, items)| SubGroup { name, items, user: u.clone() }),
+                );
             }
-            let mut subs: Vec<SubGroup> = buckets
-                .into_iter()
-                .filter(|(_, v)| !v.is_empty())
-                .map(|(name, items)| SubGroup { name, items })
-                .collect();
             let flagged_count = nf::build_flagged(&a, Some(b)).len();
             if flagged_count > 0 {
                 subs.push(SubGroup {
+                    user: None,
                     name: nf::FLAGGED_SUB.to_string(),
                     items: vec![SubItem {
                         label: format!("Liens signales ({})", flagged_count),

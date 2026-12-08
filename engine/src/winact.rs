@@ -113,15 +113,9 @@ pub fn load(kind: &str, path_str: &str, evidence: String, sha256: String) -> R<A
     Ok(Artifact { evidence, path: path_str.to_string(), sha256, browser: WINDOWS.into(), kind: label.into(), categories, notes })
 }
 
-/// Compte Windows d'après le chemin (segment après Users / Documents and Settings).
+/// Compte Windows d'après le chemin (voir `crate::user_of`).
 fn user_of(p: &Path) -> String {
-    let parts: Vec<String> = p.to_string_lossy().replace('\\', "/").split('/').map(str::to_string).collect();
-    parts
-        .iter()
-        // Dernier « Users » : le dossier d'extraction peut lui-même être sous C:\Users.
-        .rposition(|s| s.eq_ignore_ascii_case("users") || s.eq_ignore_ascii_case("documents and settings"))
-        .and_then(|i| parts.get(i + 1).cloned())
-        .unwrap_or_default()
+    crate::user_of(&p.to_string_lossy()).unwrap_or_default()
 }
 
 fn sha256_hex(d: &[u8]) -> String {
