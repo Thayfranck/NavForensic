@@ -562,6 +562,9 @@ pub fn load_artifact(path_str: &str, evidence: Option<String>) -> Result<Artifac
                 "chromium_history" => {
                     let mut c = parsers::chromium_history(&dbh)?;
                     c.extend(profile_extra::partitioned_visited_links(&dbh));
+                    if let Some(dir) = path.parent() {
+                        profiles::resolve_origin_devices(&mut c, dir);
+                    }
                     c
                 }
                 "chromium_cookies" => parsers::chromium_cookies(&dbh)?,

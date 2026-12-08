@@ -4,6 +4,14 @@ Toutes les modifications notables de NavForensics sont consignées ici.
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) ;
 le versionnement suit [SemVer](https://semver.org/lang/fr/) à partir de 2.x.
 
+## [2.30.3]
+
+### Ajouté
+- **Appareil d'origine des visites synchronisées nommé** : le GUID de l'appareil qui a créé une
+  visite reçue par la synchronisation est désormais résolu en « Nom — GUID » quand le profil
+  déclare cet appareil (DeviceInfo de la synchronisation), au lieu du seul identifiant base64. Le
+  GUID reste affiché pour la traçabilité ; non résolu si l'appareil n'est pas déclaré.
+
 ## [2.30.2]
 
 ### Ajouté

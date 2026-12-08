@@ -6,7 +6,7 @@
 //! d'une base vers le profil, puis en extrait le compte de synchronisation et
 //! la liste des extensions, en lecture seule.
 
-use crate::model::{Artifact, Cell, Row};
+use crate::model::{Artifact, Category, Cell, Row};
 use serde_json::Value;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -273,6 +273,53 @@ pub fn build_sync_devices(arts: &[Artifact]) -> Vec<Row> {
         }
     }
     best.into_values().map(|(_, r)| r).collect()
+}
+
+/// cache_guid → nom d'appareil, lus dans les DeviceInfo de la synchronisation du profil.
+fn device_names(dir: &Path) -> std::collections::HashMap<String, String> {
+    let mut m = std::collections::HashMap::new();
+    for (v, _) in device_info_blobs(dir) {
+        let f = proto_fields(&v);
+        let s = |n: u64| {
+            f.iter().find_map(|(t, x)| match x {
+                Pv::Bytes(b) if *t == n => Some(String::from_utf8_lossy(b).into_owned()),
+                _ => None,
+            })
+        };
+        if let (Some(guid), Some(name)) = (s(1), s(2)) {
+            if !guid.is_empty() && !name.is_empty() {
+                m.insert(guid, name);
+            }
+        }
+    }
+    m
+}
+
+/// Remplace, dans les visites synchronisées, le GUID de l'appareil d'origine par
+/// « Nom — GUID » quand le profil déclare cet appareil (DeviceInfo). Le GUID reste
+/// visible pour la traçabilité.
+pub fn resolve_origin_devices(cats: &mut [Category], profile_dir: &Path) {
+    let names = device_names(profile_dir);
+    if !names.is_empty() {
+        apply_device_names(cats, &names);
+    }
+}
+
+fn apply_device_names(cats: &mut [Category], names: &std::collections::HashMap<String, String>) {
+    for cat in cats.iter_mut().filter(|c| c.name == "Visites") {
+        for r in &mut cat.rows {
+            let Some(guid) = r
+                .get("Appareil d'origine (GUID)")
+                .map(|c| c.as_search())
+                .filter(|g| !g.is_empty())
+            else {
+                continue;
+            };
+            if let Some(name) = names.get(&guid) {
+                r.set("Appareil d'origine (GUID)", Cell::text(&format!("{name} — {guid}")));
+            }
+        }
+    }
 }
 
 // --- Appareils Cast découverts (extension Chrome Media Router) ---------------
@@ -549,6 +596,23 @@ fn push_ext(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn origin_guid_replaced_by_device_name() {
+        let mut r = Row::new();
+        r.set("Appareil d'origine (GUID)", Cell::text("Zm9vYmFy"));
+        let mut r2 = Row::new();
+        r2.set("Appareil d'origine (GUID)", Cell::text("inconnu"));
+        let mut cats = vec![Category::new(
+            "Visites",
+            &["Appareil d'origine (GUID)"],
+            vec![r, r2],
+        )];
+        let names = [("Zm9vYmFy".to_string(), "Pixel 7".to_string())].into_iter().collect();
+        apply_device_names(&mut cats, &names);
+        assert_eq!(cats[0].rows[0].get("Appareil d'origine (GUID)").unwrap().as_search(), "Pixel 7 — Zm9vYmFy");
+        assert_eq!(cats[0].rows[1].get("Appareil d'origine (GUID)").unwrap().as_search(), "inconnu");
+    }
 
     #[test]
     fn cast_walk_inherits_network() {
