@@ -44,6 +44,7 @@ pub mod vss;
 pub mod registry;
 pub mod case;
 pub mod views;
+pub mod profile_extra;
 
 pub use model::{Artifact, Category, Cell, Row};
 pub use report::{CaseInfo, ReportOptions};
@@ -202,6 +203,9 @@ fn plist_kind(path: &Path) -> Option<&'static str> {
     }
     let v = plist::Value::from_file(path).ok()?;
     let d = v.as_dictionary()?;
+    if d.contains_key("ClosedTabOrWindowPersistentStates") {
+        return Some("safari_closedtabs");
+    }
     if d.contains_key("DownloadHistory") {
         return Some("safari_downloads");
     }
@@ -232,6 +236,25 @@ pub fn detect(path: &Path) -> Option<&'static str> {
         }
         if n == "sitesecurityservicestate.txt" || n == "sitesecurityservicestate.bin" {
             return Some("firefox_hsts");
+        }
+        if n == "visited links" {
+            return Some("chromium_visitedlinks");
+        }
+        let parent = path.parent().and_then(|d| d.file_name()).map(|d| d.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+        if n == "current" && parent == "platform notifications" {
+            return Some("chromium_notifications");
+        }
+        if n == "index" && parent == "cache2" && path.with_file_name("entries").is_dir() {
+            return Some("firefox_cache2");
+        }
+        if n == "transportsecurity" {
+            return Some("chromium_transportsecurity");
+        }
+        if n == "network persistent state" {
+            return Some("chromium_netstate");
+        }
+        if n.ends_with(".binarycookies") {
+            return Some("safari_cookies");
         }
         if n.starts_with("torrc") {
             let txt = std::fs::read_to_string(path).ok()?;
@@ -280,6 +303,14 @@ pub fn detect(path: &Path) -> Option<&'static str> {
     let has = |n: &str| t.contains(n);
     if mibrowser::history_table(&dbh).is_some() {
         Some("mibrowser")
+    } else if profile_extra::is_dips(&dbh) {
+        Some("chromium_dips")
+    } else if profile_extra::is_media_history(&dbh) {
+        Some("chromium_mediahistory")
+    } else if profile_extra::is_webassist(&dbh) {
+        Some("chromium_webassist")
+    } else if profile_extra::is_cloudtabs(&dbh) {
+        Some("safari_cloudtabs")
     } else if has("tabs") && dbh.columns("tabs").contains("last_viewed_time") {
         Some("safari_tabs")
     } else if indexeddb::is_firefox_idb(&dbh) {
@@ -423,6 +454,17 @@ fn labels(kind: &str) -> (&'static str, String) {
         "chromium_preferences" => "Preferences",
         "chromium_session" => "Session (SNSS)",
         "chromium_predictor" => "Network Action Predictor",
+        "chromium_dips" => "DIPS",
+        "chromium_mediahistory" => "Media History",
+        "chromium_webassist" => "WebAssistDatabase",
+        "chromium_transportsecurity" => "TransportSecurity",
+        "chromium_netstate" => "Network Persistent State",
+        "chromium_visitedlinks" => "Visited Links",
+        "chromium_notifications" => "Platform Notifications",
+        "firefox_cache2" => "cache2",
+        "safari_cookies" => "Cookies.binarycookies",
+        "safari_cloudtabs" => "CloudTabs.db",
+        "safari_closedtabs" => "RecentlyClosedTabs.plist",
         "firefox_permissions" => "permissions.sqlite",
         "firefox_contentprefs" => "content-prefs.sqlite",
         "firefox_hsts" => "SiteSecurityServiceState",
@@ -505,10 +547,21 @@ pub fn load_artifact(path_str: &str, evidence: Option<String>) -> Result<Artifac
         "firefox_hsts" => traces::firefox_hsts(path)?,
         "zone_identifiers" => zone::zone_categories(path)?,
         "chromium_indexeddb" => indexeddb::chromium_indexeddb(path),
+        "chromium_transportsecurity" => profile_extra::chromium_transport_security(path)?,
+        "chromium_netstate" => profile_extra::chromium_network_state(path)?,
+        "chromium_visitedlinks" => profile_extra::chromium_visited_links(path)?,
+        "chromium_notifications" => profile_extra::chromium_platform_notifications(path.parent().unwrap_or(path)),
+        "firefox_cache2" => profile_extra::firefox_cache2(path)?,
+        "safari_cookies" => profile_extra::safari_binarycookies(path)?,
+        "safari_closedtabs" => profile_extra::safari_closed_tabs(path)?,
         _ => {
             let dbh = db::ReadOnlyDb::open(path)?;
             let mut cats = match kind {
-                "chromium_history" => parsers::chromium_history(&dbh)?,
+                "chromium_history" => {
+                    let mut c = parsers::chromium_history(&dbh)?;
+                    c.extend(profile_extra::partitioned_visited_links(&dbh));
+                    c
+                }
                 "chromium_cookies" => parsers::chromium_cookies(&dbh)?,
                 "chromium_webdata" => parsers::chromium_webdata(&dbh)?,
                 "chromium_logins" => parsers::chromium_logins(&dbh)?,
@@ -526,10 +579,15 @@ pub fn load_artifact(path_str: &str, evidence: Option<String>) -> Result<Artifac
                 "firefox_indexeddb" => indexeddb::firefox_indexeddb(&dbh)?,
                 "firefox_permissions" => traces::firefox_permissions(&dbh)?,
                 "firefox_contentprefs" => uploads::firefox_content_prefs(&dbh)?,
+                "chromium_dips" => profile_extra::chromium_dips(&dbh)?,
+                "chromium_mediahistory" => profile_extra::chromium_media_history(&dbh)?,
+                "chromium_webassist" => profile_extra::edge_webassist(&dbh)?,
+                "safari_cloudtabs" => profile_extra::safari_cloudtabs(&dbh)?,
                 _ => vec![],
             };
             if kind == "firefox_places" {
                 cats.extend(traces::firefox_inputhistory(&dbh));
+                cats.extend(traces::firefox_clear_settings(&path.with_file_name("prefs.js")));
             }
             if kind == "chromium_history" || kind == "firefox_places" {
                 cats.extend(gaps::history_gaps(&dbh, kind == "firefox_places"));

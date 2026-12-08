@@ -42,6 +42,8 @@ pub const TIMELINE_CORE: &[&str] = &[
     "Marque-page",
     "Identifiant",
     "Activite Tor",
+    "Effacement",
+    "Notification",
 ];
 pub const TIMELINE_NOISY: &[&str] = &["Cookie", "Autofill", "Formulaire"];
 
@@ -50,6 +52,8 @@ fn timeline_cfg(cat: &str) -> Option<(&'static str, &'static str, Vec<&'static s
     match cat {
         "Visites" => Some(("Visite", "Date visite", vec!["URL", "Titre"])),
         "Activite Tor (state)" => Some(("Activite Tor", "Date", vec!["Element", "Valeur"])),
+        crate::traces::CLEAR_CATEGORY => Some(("Effacement", "Date", vec!["Signification", "Reglage"])),
+        crate::winact::NOTIF_CATEGORY | crate::profile_extra::WEB_NOTIF_CATEGORY => Some(("Notification", "Date", vec!["Application", "Origine", "Texte"])),
         "Historique (IE/Edge Legacy)" => {
             Some(("Visite", "Derniere visite", vec!["URL", "Fichier"]))
         }
@@ -1546,7 +1550,7 @@ pub const MEDIA_TOTAL_CAP: usize = 90 * 1024 * 1024; // cumul base64
 
 const B64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
-fn b64_encode(data: &[u8]) -> String {
+pub(crate) fn b64_encode(data: &[u8]) -> String {
     let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
     for chunk in data.chunks(3) {
         let b0 = chunk[0];
@@ -2019,7 +2023,18 @@ pub fn carve_cache_thumbs(folder: &Path, max_items: usize, max_bytes: usize) -> 
 /// (clé, titre, catégories fusionnées) des vues « Résultats » génériques.
 pub const MERGED_VIEWS: &[(&str, &str, &[&str])] = &[
     ("typed", "URLs saisies au clavier", &["Visites"]),
-    ("gaps", "Effacements detectes", &[crate::gaps::GAP_CATEGORY]),
+    ("synced", "Visites synchronisees (autre appareil)", &["Visites"]),
+    ("dwell", "Temps passe par page", &[crate::parsers::DWELL_CATEGORY]),
+    ("navpaths", "Chemins de navigation", &[crate::parsers::NAV_PATH_CATEGORY]),
+    ("typedreg", "URLs saisies (registre TypedURLs)", &[crate::profile_extra::TYPED_URLS_CATEGORY]),
+    ("dips", "Interactions par site (DIPS)", &["Interactions par site (DIPS)", "Fenetres ouvertes par site (DIPS)"]),
+    ("mediahist", "Medias lus (Media History)", &["Medias lus (sessions)", "Medias lus (temps de visionnage)"]),
+    ("notifs", "Notifications (Windows et sites web)", &[crate::winact::NOTIF_CATEGORY, crate::profile_extra::WEB_NOTIF_CATEGORY]),
+    ("visitedlinks", "Liens visites (Visited Links)", &[crate::profile_extra::VISITED_LINKS_CATEGORY, "Liens visites (partitionnes)"]),
+    ("ffcache", "Cache Firefox (cache2)", &[crate::profile_extra::FF_CACHE_CATEGORY]),
+    ("netstate", "Serveurs contactes", &["Serveurs contactes (Network Persistent State)"]),
+    ("icloudtabs", "Onglets d'autres appareils (iCloud)", &["Onglets d'autres appareils (iCloud)", "Onglets fermes recemment"]),
+    ("gaps", "Effacements detectes", &[crate::gaps::GAP_CATEGORY, crate::traces::CLEAR_CATEGORY]),
     ("omnibox", "Saisies barre d'adresse", &["Saisies barre d'adresse (predicteur)", "Saisies barre d'adresse (inputhistory)"]),
     ("engagement", "Engagement par site", &["Engagement par site (persiste apres effacement)", "Lecture de medias par site"]),
     ("permissions", "Autorisations par site", &["Autorisations par site"]),
@@ -2027,8 +2042,10 @@ pub const MERGED_VIEWS: &[(&str, &str, &[&str])] = &[
     ("zone", "Origine des telechargements", &[crate::zone::ZONE_CATEGORY]),
     ("cacheidx", "Cache (index)", &[crate::cache::CACHE_CATEGORY]),
     ("idb", "Applications web (IndexedDB)", &[crate::indexeddb::IDB_CATEGORY]),
-    // Vue calculée (`build_url_insights`), pas une fusion de catégories.
+    // Vues calculées (`build_url_insights`, `build_diffusion`), pas des fusions de catégories.
     ("urls", "URL decodees", &[]),
+    ("diffusion", "Partage et diffusion (P2P)", &[]),
+    ("chain", "Du navigateur au logiciel P2P", &[]),
 ];
 
 pub const URL_INSIGHT_COLUMNS: &[&str] = &["Navigateur", "Type", "Element", "Details", "Date", "URL", "Source"];
@@ -2150,6 +2167,12 @@ pub fn build_merged(arts: &[Artifact], key: &str) -> Option<(Vec<String>, Vec<Ro
     if key == "urls" {
         return Some((URL_INSIGHT_COLUMNS.iter().map(|c| c.to_string()).collect(), build_url_insights(arts)));
     }
+    if key == "chain" {
+        return Some((crate::p2p::CHAIN_COLUMNS.iter().map(|c| c.to_string()).collect(), crate::p2p::build_browser_p2p(arts)));
+    }
+    if key == "diffusion" {
+        return Some((crate::p2p::DIFFUSION_COLUMNS.iter().map(|c| c.to_string()).collect(), crate::p2p::build_diffusion(arts)));
+    }
     let mut cols: Vec<String> = vec!["Navigateur".into()];
     let mut rows = Vec::new();
     for a in arts {
@@ -2157,9 +2180,10 @@ pub fn build_merged(arts: &[Artifact], key: &str) -> Option<(Vec<String>, Vec<Ro
             let mut kept = c
                 .rows
                 .iter()
-                .filter(|r| {
-                    key != "typed"
-                        || ["Transition", "Type"].iter().any(|k| r.get(k).is_some_and(|v| v.as_search() == "Saisie URL"))
+                .filter(|r| match key {
+                    "typed" => ["Transition", "Type"].iter().any(|k| r.get(k).is_some_and(|v| v.as_search() == "Saisie URL")),
+                    "synced" => r.get("Origine").is_some_and(|v| v.as_search() == crate::parsers::SYNCED_VISIT),
+                    _ => true,
                 })
                 .peekable();
             if kept.peek().is_none() {

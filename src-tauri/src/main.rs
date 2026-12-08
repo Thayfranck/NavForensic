@@ -1796,6 +1796,13 @@ fn export_category(
     })?
 }
 
+/// Chronologie complète (cookies, autofill, formulaires compris) au format Timesketch.
+#[tauri::command]
+fn export_timesketch(state: tauri::State<AppState>, path: String) -> Result<usize, String> {
+    let arts = &state.arts;
+    run(move || nf::report::export_timesketch(&path, &nf::build_timeline(&lock(arts), &noisy_set(true))))?
+}
+
 #[tauri::command]
 fn export_view(
     state: tauri::State<AppState>,
@@ -2107,6 +2114,7 @@ fn main() {
             firefox_passwords,
             chromium_passwords,
             export_sqlite,
+            export_timesketch,
             viewed_media,
             media_thumbnails,
             results_counts,

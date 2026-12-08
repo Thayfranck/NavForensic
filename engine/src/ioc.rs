@@ -24,6 +24,14 @@ pub struct Ioc {
 /// Les lignes vides et celles commençant par `#` sont ignorées. Une ligne
 /// peut s'écrire `valeur` (type déduit) ou `valeur | type` (type imposé).
 pub fn parse_iocs(text: &str) -> Vec<Ioc> {
+    let t = text.trim_start_matches('\u{feff}').trim_start();
+    if t.starts_with('{') || t.starts_with('[') {
+        if let Ok(v) = serde_json::from_str::<serde_json::Value>(t) {
+            let mut out = Vec::new();
+            json_hashes(&v, "", &mut out, 0);
+            return out;
+        }
+    }
     let mut out = Vec::new();
     for line in text.lines() {
         let l = line.trim();
@@ -47,10 +55,49 @@ pub fn parse_iocs(text: &str) -> Vec<Ioc> {
     out
 }
 
+/// Liste d'empreintes JSON (Project VIC / VICS, CAID, export maison) : toute valeur hexadécimale
+/// rangée sous une clé MD5, SHA1, SHA256, ED2K ou BTH, avec la catégorie de l'objet s'il en a une.
+fn json_hashes(v: &serde_json::Value, cat: &str, out: &mut Vec<Ioc>, depth: u32) {
+    use serde_json::Value;
+    match v {
+        Value::Array(a) if depth < 16 => a.iter().for_each(|x| json_hashes(x, cat, out, depth + 1)),
+        Value::Object(m) if depth < 16 => {
+            let own = m.iter().find(|(k, _)| k.eq_ignore_ascii_case("category")).map(|(_, c)| match c {
+                Value::String(s) => s.clone(),
+                other => other.to_string(),
+            });
+            let cat = own.as_deref().unwrap_or(cat);
+            for (k, x) in m {
+                let ku = k.to_ascii_uppercase();
+                match x {
+                    Value::String(s) if ["MD5", "SHA1", "SHA256", "ED2K", "BTH"].contains(&ku.as_str()) && hash_len(s) => {
+                        let kind = if cat.is_empty() { format!("Hash {ku}") } else { format!("Hash {ku} (categorie {cat})") };
+                        out.push(Ioc { value: s.to_ascii_lowercase(), kind });
+                    }
+                    _ => json_hashes(x, cat, out, depth + 1),
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Empreinte hexadécimale MD5 / MD4 (ED2K), SHA-1 ou SHA-256.
+fn hash_len(s: &str) -> bool {
+    matches!(s.len(), 32 | 40 | 64) && s.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
 /// Déduit le type d'un indicateur à partir de sa forme.
 fn detect_kind(v: &str) -> String {
     let low = v.to_ascii_lowercase();
-    if low.contains("://") {
+    if hash_len(v) {
+        match v.len() {
+            32 => "Hash MD5 / ED2K",
+            40 => "Hash SHA1 / BTH",
+            _ => "Hash SHA256",
+        }
+        .into()
+    } else if low.contains("://") {
         "URL".into()
     } else if v.contains('@') && v.contains('.') && !v.contains(' ') {
         "Email".into()
@@ -90,9 +137,13 @@ fn is_mostly_digits(v: &str) -> bool {
 pub fn build_ioc_matches(arts: &[Artifact], iocs: &[Ioc]) -> Vec<Row> {
     let mut out: Vec<Row> = Vec::new();
     let mut seen: HashSet<(String, String, String, String)> = HashSet::new();
-    // Indicateurs pré-normalisés en minuscules.
+    // Empreintes : recherche exacte (une liste VIC compte des millions d'entrées) ;
+    // autres indicateurs : recherche de sous-chaîne, pré-normalisés en minuscules.
+    let hashes: std::collections::HashMap<String, &Ioc> =
+        iocs.iter().filter(|i| hash_len(&i.value)).map(|i| (i.value.to_ascii_lowercase(), i)).collect();
     let needles: Vec<(String, &Ioc)> = iocs
         .iter()
+        .filter(|i| !hash_len(&i.value))
         .map(|i| (i.value.to_ascii_lowercase(), i))
         .filter(|(n, _)| !n.is_empty())
         .collect();
@@ -106,8 +157,13 @@ pub fn build_ioc_matches(arts: &[Artifact], iocs: &[Ioc]) -> Vec<Row> {
                         _ => continue,
                     };
                     let low = text.to_ascii_lowercase();
-                    for (needle, ioc) in &needles {
-                        if low.contains(needle.as_str()) {
+                    let hits = low
+                        .split(|c: char| !c.is_ascii_hexdigit())
+                        .filter(|w| hash_len(w))
+                        .filter_map(|w| hashes.get(w).map(|i| (w, *i)));
+                    let subs = needles.iter().filter(|(n, _)| low.contains(n.as_str())).map(|(n, i)| (n.as_str(), *i));
+                    for (_, ioc) in hits.chain(subs) {
+                        {
                             let key = (
                                 ioc.value.clone(),
                                 art.browser.clone(),

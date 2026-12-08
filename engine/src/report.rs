@@ -332,6 +332,35 @@ fn csv_field(s: &str) -> String {
     }
 }
 
+/// Chronologie au format CSV de Timesketch / Plaso (`message`, `datetime` ISO 8601 UTC,
+/// `timestamp` en µs, `timestamp_desc`), virgule comme séparateur. Renvoie le nombre d'évènements.
+pub fn export_timesketch(path: &str, timeline: &[Row]) -> Result<usize, String> {
+    let q = |s: &str| format!("\"{}\"", s.replace('"', "\"\""));
+    let mut s = String::from("message,datetime,timestamp,timestamp_desc,browser,evidence,source,data_type\n");
+    let mut n = 0;
+    for r in timeline {
+        let Some(ms) = r.get("Date").and_then(|c| c.time_ms()) else { continue };
+        let Some(dt) = Utc.timestamp_millis_opt(ms).single() else { continue };
+        let g = |k: &str| r.get(k).map(|c| c.as_search()).unwrap_or_default();
+        let kind = g("Type");
+        let line = [
+            q(&format!("{kind} : {}", g("Detail"))),
+            dt.format("%Y-%m-%dT%H:%M:%S%.3f+00:00").to_string(),
+            (ms * 1000).to_string(),
+            q(&kind),
+            q(&g("Navigateur")),
+            q(&g("Scelle")),
+            q(&g("Source")),
+            q("navforensics:timeline"),
+        ];
+        s.push_str(&line.join(","));
+        s.push('\n');
+        n += 1;
+    }
+    std::fs::write(path, s).map_err(|e| e.to_string())?;
+    Ok(n)
+}
+
 pub fn export_csv(path: &str, columns: &[String], rows: &[Row], tz: &str) -> Result<(), String> {
     let mut s = String::new();
     s.push('\u{feff}');

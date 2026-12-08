@@ -390,8 +390,16 @@ fn grab(fs: &NtfsFs<OffsetReaderAny>, path: &str, dest: &Path) -> bool {
 
 /// Fichiers SQLite d'un profil (avec leurs sidecars -wal/-shm).
 const CHROMIUM_FILES: &[&str] = &[
-    "History", "Cookies", "Web Data", "Login Data", "Bookmarks", "Favicons", "Top Sites",
+    "History", "Cookies", "Web Data", "Login Data", "Bookmarks", "Favicons", "Top Sites", "Visited Links",
     "Shortcuts", "Preferences", "Secure Preferences", "Network Action Predictor",
+    "DIPS", "Media History", "WebAssistDatabase", "TransportSecurity", "Network Persistent State",
+];
+/// Fichiers rangés sous `Network/` dans les Chromium récents (copie : `Cookies-Network`, sinon même nom,
+/// qui remplace l'ancienne copie de la racine du profil : la version récente prime).
+const NETWORK_FILES: &[(&str, &str)] = &[
+    ("Cookies", "Cookies-Network"),
+    ("TransportSecurity", "TransportSecurity"),
+    ("Network Persistent State", "Network Persistent State"),
 ];
 pub(crate) const FIREFOX_FILES: &[&str] = &[
     "places.sqlite",
@@ -484,6 +492,7 @@ fn grab_indexeddb(fs: &NtfsFs<OffsetReaderAny>, idb: &str, dest: &Path, extracte
 /// et stockage de l'extension Media Router (appareils Cast).
 const PROFILE_DIRS: &[&str] = &[
     "Sync Data/LevelDB",
+    "Platform Notifications",
     "Local Storage/leveldb",
     "Local Extension Settings/pkedcjkdefgpdelpbcmbmeomcjbeemfm",
     "Local Extension Settings/enhhojjnijigcajfphajepfemndkmdlo",
@@ -575,11 +584,12 @@ fn extract_volume(
                 grab_leveldb(fs, &format!("{udata}/{profile}"), &out.join(&user_out).join(product).join(&prof_out));
                 grab_indexeddb(fs, &format!("{udata}/{profile}/IndexedDB"), &out.join(&user_out).join(product).join(&prof_out).join("IndexedDB"), extracted);
                 grab_session_dir(fs, &format!("{udata}/{profile}/Sessions"), &out.join(&user_out).join(product).join(&prof_out).join("Sessions"), extracted);
-                // Cookies récents (sous Network/).
-                let src = format!("{udata}/{profile}/Network/Cookies");
-                let dest = out.join(&user_out).join(product).join(&prof_out).join("Cookies-Network");
-                if grab(fs, &src, &dest) {
-                    extracted.push(dest);
+                // Fichiers récents (sous Network/).
+                for (f, to) in NETWORK_FILES {
+                    let dest = out.join(&user_out).join(product).join(&prof_out).join(to);
+                    if grab(fs, &format!("{udata}/{profile}/Network/{f}"), &dest) && !extracted.contains(&dest) {
+                        extracted.push(dest);
+                    }
                 }
             }
         }
@@ -603,10 +613,11 @@ fn extract_volume(
                 }
             }
             grab_leveldb(fs, &base, &out.join(&user_out).join(&vdir));
-            let src = format!("{base}/Network/Cookies");
-            let dest = out.join(&user_out).join(&vdir).join("Cookies-Network");
-            if grab(fs, &src, &dest) {
-                extracted.push(dest);
+            for (f, to) in NETWORK_FILES {
+                let dest = out.join(&user_out).join(&vdir).join(to);
+                if grab(fs, &format!("{base}/Network/{f}"), &dest) && !extracted.contains(&dest) {
+                    extracted.push(dest);
+                }
             }
         }
 
@@ -621,6 +632,17 @@ fn extract_volume(
                     if grab_with_sidecars(fs, &src, &dest) {
                         extracted.push(dest);
                     }
+                }
+                // Cache disque : AppData/Local/<racine>/<profil>/cache2 (index + entries).
+                let c2 = format!("{la}/{root}/{profile}/cache2");
+                let c2_out = out.join(&user_out).join(product).join(&prof_out).join("cache2");
+                // shortcut: 20 000 entrées au plus par profil, chacune copiée entière (MAX_FILE) ; à revoir si des caches plus gros comptent.
+                let entries: Vec<String> = list_dir(fs, &format!("{c2}/entries")).into_iter().filter(|(_, d)| !d).map(|(n, _)| n).take(20_000).collect();
+                if !entries.is_empty() && grab(fs, &format!("{c2}/index"), &c2_out.join("index")) {
+                    for n in entries.iter().filter_map(|n| safe_name(n)) {
+                        grab(fs, &format!("{c2}/entries/{n}"), &c2_out.join("entries").join(&n));
+                    }
+                    extracted.push(c2_out.join("index"));
                 }
                 grab_session_dir(fs, &format!("{ff}/{profile}/sessionstore-backups"), &out.join(&user_out).join(product).join(&prof_out).join("sessionstore-backups"), extracted);
                 // IndexedDB : storage/default/<origine>/idb/*.sqlite
@@ -766,10 +788,12 @@ fn extract_fat<T: Read + Seek>(
         }
         if let Some(net) = find("Network").filter(|e| e.is_dir) {
             let sub = fs.list(&net).unwrap_or_default();
-            if let Some(c) = sub.iter().find(|e| e.name.eq_ignore_ascii_case("Cookies")) {
-                let dest = dest_dir.join("Cookies-Network");
-                if copy(fs, c, dest.clone()) {
-                    extracted.push(dest);
+            for (f, to) in NETWORK_FILES {
+                if let Some(c) = sub.iter().find(|e| e.name.eq_ignore_ascii_case(f)) {
+                    let dest = dest_dir.join(to);
+                    if copy(fs, c, dest.clone()) && !extracted.contains(&dest) {
+                        extracted.push(dest);
+                    }
                 }
             }
         }
@@ -860,9 +884,11 @@ fn extract_android(ext: &Ext4, out: &Path, extracted: &mut Vec<PathBuf>) {
                     extracted.push(dest);
                 }
             }
-            let dest = dir.join("Cookies-Network");
-            if grab_ext4(ext, &format!("{base}/Network/Cookies"), &dest) {
-                extracted.push(dest);
+            for (f, to) in NETWORK_FILES {
+                let dest = dir.join(to);
+                if grab_ext4(ext, &format!("{base}/Network/{f}"), &dest) && !extracted.contains(&dest) {
+                    extracted.push(dest);
+                }
             }
             if extracted.len() > before {
                 for sub in PROFILE_DIRS {

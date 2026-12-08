@@ -189,6 +189,141 @@ pub fn firefox_hsts(path: &Path) -> R<Vec<Category>> {
     Ok(vec![Category::new("Sites HTTPS memorises (HSTS)", cols, rows)])
 }
 
+// --- Réglages d'effacement et navigation privée ------------------------------------
+
+pub const CLEAR_CATEGORY: &str = "Effacement et navigation privee (reglages)";
+// « Date » = date d'un effacement (chronologie) ; « Date fichier » = date de prefs.js, sans en être un.
+pub const CLEAR_COLUMNS: &[&str] = &["Reglage", "Valeur", "Signification", "Date", "Date fichier"];
+
+fn clear_row(key: &str, value: String, meaning: String, date: Option<i64>) -> Row {
+    let mut r = Row::new();
+    r.set("Reglage", Cell::text(key));
+    r.set("Valeur", Cell::text(value));
+    r.set("Signification", Cell::text(meaning));
+    r.set("Date", Cell::opt_time(date));
+    r
+}
+
+/// Élément effacé désigné par la fin d'un nom de réglage (Chromium et Firefox).
+fn cleared_item(name: &str) -> Option<&'static str> {
+    let n = name.rsplit('.').next().unwrap_or(name).to_ascii_lowercase();
+    let n = n.trim_end_matches("_basic");
+    Some(match n {
+        "browsing_history" | "history" | "browsinghistoryanddownloads" | "historyformdataanddownloads" => "historique de navigation",
+        "download_history" | "downloads" => "historique des telechargements",
+        "cookies" | "cookiesandstorage" | "offlineapps" => "cookies et donnees de sites",
+        "cache" => "images et fichiers en cache",
+        "form_data" | "formdata" => "saisie automatique / formulaires",
+        "passwords" => "mots de passe",
+        "site_settings" | "sitesettings" => "parametres des sites",
+        "hosted_apps_data" => "donnees d'applications hebergees",
+        "sessions" => "sessions ouvertes (connexions actives)",
+        _ => return None,
+    })
+}
+
+fn chrome_period(v: i64) -> &'static str {
+    match v {
+        0 => "Derniere heure",
+        1 => "Dernieres 24 heures",
+        2 => "7 derniers jours",
+        3 => "4 dernieres semaines",
+        4 => "Depuis toujours",
+        5 => "Plus de 30 jours",
+        6 => "15 dernieres minutes",
+        _ => "?",
+    }
+}
+
+/// Date du dernier « Effacer les données de navigation » et réglages de la fenêtre
+/// d'effacement (`browser.*clear*`), cookies effacés à la fermeture, historique désactivé.
+pub fn chromium_clear_settings(prefs: &serde_json::Value) -> Option<Category> {
+    fn walk(path: &str, v: &serde_json::Value, out: &mut Vec<Row>) {
+        match v {
+            serde_json::Value::Object(m) => m.iter().for_each(|(k, x)| walk(&format!("{path}.{k}"), x, out)),
+            _ if !path.contains("clear") || path.ends_with("last_clear_browsing_data_time") => {}
+            serde_json::Value::Bool(b) => {
+                let meaning = match cleared_item(path) {
+                    Some(item) => format!("Fenetre d'effacement : {item} {}", if *b { "coche" } else { "non coche" }),
+                    None => String::new(),
+                };
+                out.push(clear_row(path, b.to_string(), meaning, None));
+            }
+            serde_json::Value::Number(n) if path.contains("time_period") => {
+                let p = n.as_i64().map_or("?", chrome_period);
+                out.push(clear_row(path, n.to_string(), format!("Periode choisie dans la fenetre d'effacement : {p}"), None));
+            }
+            serde_json::Value::Number(_) | serde_json::Value::String(_) => out.push(clear_row(path, v.to_string(), String::new(), None)),
+            _ => {}
+        }
+    }
+    let mut rows = Vec::new();
+    let last = prefs.pointer("/browser/last_clear_browsing_data_time");
+    if let Some(ms) = webkit_val(last) {
+        let raw = last.map(|v| v.to_string()).unwrap_or_default();
+        rows.push(clear_row("browser.last_clear_browsing_data_time", raw, "Dernier « Effacer les donnees de navigation »".into(), Some(ms)));
+    }
+    walk("browser", &prefs["browser"], &mut rows);
+    match prefs.pointer("/profile/default_content_setting_values/cookies").and_then(|v| v.as_i64()) {
+        Some(4) => rows.push(clear_row("profile.default_content_setting_values.cookies", "4".into(), "Cookies et donnees de sites effaces a chaque fermeture".into(), None)),
+        Some(2) => rows.push(clear_row("profile.default_content_setting_values.cookies", "2".into(), "Cookies bloques".into(), None)),
+        _ => {}
+    }
+    if prefs.pointer("/history/saving_disabled").and_then(|v| v.as_bool()) == Some(true) {
+        rows.push(clear_row("history.saving_disabled", "true".into(), "Historique de navigation non enregistre".into(), None));
+    }
+    (!rows.is_empty()).then(|| Category::new(CLEAR_CATEGORY, CLEAR_COLUMNS, rows))
+}
+
+/// Réglages d'effacement et de navigation privée de Firefox (`prefs.js` du profil).
+/// prefs.js ne contient que les valeurs modifiées : un réglage absent garde sa valeur par défaut.
+pub fn firefox_clear_settings(prefs_js: &Path) -> Option<Category> {
+    static RE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    let re = RE.get_or_init(|| regex::Regex::new(r#"^\s*user_pref\("([^"]+)",\s*(.*)\);\s*$"#).unwrap());
+    let text = std::fs::read_to_string(prefs_js).ok()?;
+    let mut rows = Vec::new();
+    for c in text.lines().filter_map(|l| re.captures(l)) {
+        let (name, val) = (&c[1], c[2].trim().trim_matches('"'));
+        let on = val == "true";
+        let meaning = if name == "privacy.sanitize.sanitizeOnShutdown" {
+            if on { "Effacement automatique a la fermeture de Firefox".into() } else { "Pas d'effacement automatique a la fermeture".into() }
+        } else if name.starts_with("privacy.clearOnShutdown") {
+            cleared_item(name).map_or(String::new(), |i| format!("A la fermeture : {i} {}", if on { "efface" } else { "conserve" }))
+        } else if name.starts_with("privacy.cpd.") || name.starts_with("privacy.clearHistory.") {
+            cleared_item(name).map_or(String::new(), |i| format!("Fenetre « Effacer l'historique recent » : {i} {}", if on { "coche" } else { "non coche" }))
+        } else if name == "privacy.sanitize.timeSpan" || name == "privacy.clearHistory.timeSpan" {
+            let p = match val { "0" => "Tout", "1" => "Derniere heure", "2" => "2 dernieres heures", "3" => "4 dernieres heures", "4" => "Aujourd'hui", "5" => "5 dernieres minutes", "6" => "24 dernieres heures", _ => "?" };
+            format!("Periode choisie dans la fenetre d'effacement : {p}")
+        } else if name.starts_with("privacy.sanitize.") {
+            String::new()
+        } else {
+            match (name, val) {
+                ("browser.privatebrowsing.autostart", "true") => "Toujours en navigation privee : aucun historique conserve".into(),
+                ("places.history.enabled", "false") => "Historique desactive (« Ne jamais conserver l'historique »)".into(),
+                ("privacy.history.custom", "true") => "Parametres d'historique personnalises".into(),
+                ("browser.formfill.enable", "false") => "Saisies de formulaires non conservees".into(),
+                ("signon.rememberSignons", "false") => "Mots de passe non enregistres".into(),
+                ("network.cookie.lifetimePolicy", "2") => "Cookies supprimes a la fermeture".into(),
+                _ => continue,
+            }
+        };
+        rows.push(clear_row(name, val.to_string(), meaning, None));
+    }
+    if rows.is_empty() {
+        return None;
+    }
+    let mtime = std::fs::metadata(prefs_js).and_then(|m| m.modified()).ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok());
+    let mut f = clear_row(
+        "prefs.js",
+        String::new(),
+        "Dernier enregistrement des preferences, souvent la fermeture de Firefox. Reglage absent = valeur par defaut.".into(),
+        None,
+    );
+    f.set("Date fichier", Cell::opt_time(mtime.and_then(|d| crate::time::from_unix_ms(d.as_millis() as i64))));
+    rows.push(f);
+    Some(Category::new(CLEAR_CATEGORY, CLEAR_COLUMNS, rows))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

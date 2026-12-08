@@ -4,6 +4,58 @@ Toutes les modifications notables de NavForensics sont consignées ici.
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) ;
 le versionnement suit [SemVer](https://semver.org/lang/fr/) à partir de 2.x.
 
+## [2.30.0]
+
+### Ajouté
+- **Chemins de navigation** : colonne « Venant de » (URL de la page précédente) dans les visites
+  Chromium et Firefox, et vue des chemins menant à chaque page finale (recherche → site → page).
+- **Interactions par site (DIPS, Chromium)** : première et dernière interaction de l'utilisateur et
+  écritures de stockage par site ; non vidées avec l'historique.
+- **Médias lus (Media History, Chromium)** : titre, artiste, album, durée, position, temps regardé.
+- **Edge WebAssistDatabase** : historique de navigation propre à Edge.
+- **Sites HTTPS mémorisés (Chromium `TransportSecurity`)** : hôtes retrouvés à partir des empreintes
+  grâce à l'historique et aux cookies du même profil ; **Serveurs contactés**
+  (`Network Persistent State`, HTTP/2, QUIC, site d'origine).
+- **Safari** : cookies `Cookies.binarycookies`, onglets d'autres appareils iCloud (`CloudTabs.db`),
+  onglets fermés récemment (`RecentlyClosedTabs.plist`).
+- **URLs saisies (registre)** : Internet Explorer / Edge Legacy, `NTUSER.DAT` TypedURLs avec date de
+  saisie (TypedURLsTime).
+- **Partage et diffusion (P2P)** : fichiers envoyés ou proposés à d'autres (octets envoyés, demandes
+  reçues, partage actif), du plus envoyé au moins (known.met, reprise BitTorrent, Shareaza).
+- **Export Timesketch / Plaso** : chronologie complète en CSV UTC (`message`, `datetime`,
+  `timestamp`, `timestamp_desc`), menu Export.
+- **Liens visités (Chromium `Visited Links`)** : URL du profil (favicons, cookies, raccourcis, sites
+  les plus visités, saisies) dont l'empreinte figure dans la table : visitées même après effacement
+  de l'historique (« Dans l'historique » = Non) ; table `visited_links` des Chrome récents.
+- **Notifications** : base Windows `wpndatabase.db` (texte, application, navigateur émetteur, date,
+  aussi dans la chronologie) et notifications des sites conservées par Chromium
+  (`Platform Notifications`, lecture générique).
+- **Cache Firefox (cache2)** : URL, dernière récupération, nombre de récupérations, statut HTTP, type,
+  serveur, taille.
+- **P2P** : Deluge (`torrents.fastresume`), Vuze (`downloads.config`), flux RSS µTorrent / BitTorrent
+  (`rss.dat`).
+- **Listes d'empreintes** (liste de surveillance) : JSON Project VIC / VICS (MD5, SHA1, SHA256, ED2K,
+  BTH, avec la catégorie) ou une empreinte par ligne ; correspondance exacte, rapide sur des millions
+  d'entrées.
+- **Du navigateur au logiciel P2P** : lien magnet (hexadécimal ou base32) / ed2k ou fichier .torrent
+  vu dans un navigateur, retrouvé dans un logiciel P2P (même empreinte, même nom).
+- **Images E01** : extraction de DIPS, Media History, WebAssistDatabase, TransportSecurity,
+  Network Persistent State, Visited Links, Platform Notifications, cache Firefox (20 000 entrées au
+  plus par profil) et `wpndatabase.db`.
+
+## [2.29.0]
+
+### Ajouté
+- **Réglages d'effacement** (vue « Effacements détectés ») : date du dernier « Effacer les données de
+  navigation » (Chromium, placée dans la chronologie, type « Effacement »), cases cochées et période
+  de la fenêtre d'effacement, cookies effacés à la fermeture, historique désactivé ; Firefox
+  (`prefs.js`) : effacement à la fermeture et éléments concernés, navigation privée permanente,
+  historique désactivé, période choisie.
+- **Visites synchronisées** : colonne « Origine » des visites Chromium (Locale, Synchronisée, Extension,
+  Importée) d'après `visit_source` et le GUID de l'appareil d'origine ; vue « Visites synchronisées ».
+- **Temps passé par page** (Firefox 90+, `moz_places_metadata`) : temps de lecture, de frappe, touches,
+  défilement, recherche d'origine et page précédente ; vue dédiée.
+
 ## [2.28.1]
 
 ### Ajouté

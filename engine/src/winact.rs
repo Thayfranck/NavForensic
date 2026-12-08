@@ -26,6 +26,7 @@ fn kind_of(lp: &str) -> Option<&'static str> {
     let name = lp.rsplit('/').next().unwrap_or(lp);
     Some(match name {
         "activitiescache.db" => "win_timeline",
+        "wpndatabase.db" => "win_notifications",
         "amcache.hve" => "win_amcache",
         "srudb.dat" => "win_srum",
         // Dossiers : retenus seulement s'ils contiennent des membres (voir `detect`).
@@ -66,7 +67,7 @@ pub fn wanted(path: &str) -> bool {
     let lp = path.replace('\\', "/").to_lowercase();
     let (dir, name) = lp.rsplit_once('/').unwrap_or(("", &lp));
     let in_dir = |k: &str| kind_of(dir) == Some(k) && member_ext(k).is_some_and(|e| name.ends_with(e));
-    ["activitiescache.db", "activitiescache.db-wal", "amcache.hve", "srudb.dat"].contains(&name)
+    ["activitiescache.db", "activitiescache.db-wal", "wpndatabase.db", "wpndatabase.db-wal", "amcache.hve", "srudb.dat"].contains(&name)
         || ["win_lnk_dir", "win_jl_auto", "win_jl_custom", "win_prefetch"].iter().any(|k| in_dir(k))
 }
 
@@ -79,7 +80,7 @@ pub fn detect(path: &Path) -> Option<&'static str> {
     let mut head = [0u8; 16];
     let n = std::fs::File::open(path).and_then(|mut f| std::io::Read::read(&mut f, &mut head)).unwrap_or(0);
     let ok = match kind {
-        "win_timeline" => n == 16 && &head == b"SQLite format 3\0",
+        "win_timeline" | "win_notifications" => n == 16 && &head == b"SQLite format 3\0",
         "win_amcache" => n >= 4 && &head[..4] == b"regf",
         "win_srum" => n >= 8 && head[4..8] == [0xef, 0xcd, 0xab, 0x89],
         _ => false,
@@ -91,6 +92,7 @@ pub fn load(kind: &str, path_str: &str, evidence: String, sha256: String) -> R<A
     let path = Path::new(path_str);
     let (label, cats) = match kind {
         "win_timeline" => ("Windows Timeline (ActivitiesCache.db)", timeline(path)?),
+        "win_notifications" => ("Notifications Windows (wpndatabase.db)", notifications(path)?),
         "win_lnk_dir" => ("Raccourcis recents (Recent)", lnk_dir(path)),
         "win_jl_auto" | "win_jl_custom" => ("Jump Lists", jumplists(path, kind)),
         "win_prefetch" => ("Prefetch", prefetch_dir(path)),
@@ -224,6 +226,58 @@ fn as_text(v: rusqlite::types::Value) -> String {
         rusqlite::types::Value::Real(f) => f.to_string(),
         rusqlite::types::Value::Null => String::new(),
     }
+}
+
+pub const NOTIF_CATEGORY: &str = "Notifications Windows";
+const NOTIF_COLUMNS: &[&str] = &["Date", "Application", "Navigateur", "Texte", "Type", "Expiration", "Tag", "Groupe"];
+
+/// Navigateur émetteur d'une notification, d'après l'identifiant de l'application.
+fn notif_browser(app: &str) -> &'static str {
+    let a = app.to_ascii_lowercase();
+    [("msedge", "Microsoft Edge"), ("chrome", "Google Chrome"), ("firefox", "Mozilla Firefox"), ("308046b0af4a39cb", "Mozilla Firefox"),
+     ("opera", "Opera"), ("brave", "Brave"), ("vivaldi", "Vivaldi")]
+        .iter()
+        .find(|(k, _)| a.contains(k))
+        .map_or("", |(_, n)| n)
+}
+
+/// wpndatabase.db (Windows 10 / 11) : notifications affichées, dont celles des sites web
+/// relayées par les navigateurs (texte du toast, application, date d'arrivée).
+fn notifications(path: &Path) -> R<Vec<Category>> {
+    let db = crate::db::ReadOnlyDb::open(path)?;
+    if !db.table_names().contains("Notification") {
+        return Err("Table Notification absente".into());
+    }
+    let has_handler = db.table_names().contains("NotificationHandler");
+    let join = if has_handler { "LEFT JOIN NotificationHandler h ON h.RecordId = n.HandlerId" } else { "" };
+    let app = if has_handler { "h.PrimaryId" } else { "n.HandlerId" };
+    let sql = format!("SELECT n.ArrivalTime, {app}, n.Payload, n.Type, n.ExpiryTime, n.Tag, n.\"Group\" FROM Notification n {join} ORDER BY n.ArrivalTime DESC");
+    let text_re = regex::Regex::new(r"(?s)<text[^>]*>(.*?)</text>").unwrap();
+    let mut stmt = db.conn.prepare(&sql).map_err(|e| e.to_string())?;
+    let mut rows = stmt.query([]).map_err(|e| e.to_string())?;
+    let mut out = Vec::new();
+    while let Some(r) = rows.next().map_err(|e| e.to_string())? {
+        let v = |i: usize| r.get::<_, rusqlite::types::Value>(i).map(as_text).unwrap_or_default();
+        let ft = |i: usize| r.get::<_, Option<i64>>(i).ok().flatten().and_then(crate::time::from_filetime);
+        let payload = v(2);
+        let texts: Vec<String> = text_re
+            .captures_iter(&payload)
+            .map(|c| c[1].replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&apos;", "'"))
+            .filter(|t| !t.trim().is_empty())
+            .collect();
+        let app = v(1);
+        out.push(row(NOTIF_COLUMNS, vec![
+            Cell::opt_time(ft(0)),
+            Cell::text(app.clone()),
+            Cell::text(notif_browser(&app)),
+            Cell::text(if texts.is_empty() { payload } else { texts.join(" — ") }),
+            Cell::text(v(3)),
+            Cell::opt_time(ft(4)),
+            Cell::text(v(5)),
+            Cell::text(v(6)),
+        ]));
+    }
+    Ok(vec![Category::new(NOTIF_CATEGORY, NOTIF_COLUMNS, out)])
 }
 
 fn timeline(path: &Path) -> R<Vec<Category>> {
@@ -812,6 +866,20 @@ pub fn collect(vol: &mut dyn VolumeFs, out: &Path, extracted: &mut Vec<PathBuf>)
             for (sub, kind) in [("AutomaticDestinations", "win_jl_auto"), ("CustomDestinations", "win_jl_custom")] {
                 if let Some(d) = find_dir(vol, &recent, sub) {
                     copy_dir(vol, &d, kind, out, extracted);
+                }
+            }
+        }
+        // Notifications : AppData/Local/Microsoft/Windows/Notifications/wpndatabase.db (+ -wal).
+        let notif = find_dir(vol, &home, "AppData")
+            .and_then(|a| find_dir(vol, &a, "Local"))
+            .and_then(|l| find_dir(vol, &l, "Microsoft"))
+            .and_then(|m| find_dir(vol, &m, "Windows"))
+            .and_then(|w| find_dir(vol, &w, "Notifications"));
+        if let Some(dir) = notif {
+            for f in vol.list(&dir).into_iter().filter(|e| !e.is_dir) {
+                let n = f.name.to_lowercase();
+                if n == "wpndatabase.db" || n == "wpndatabase.db-wal" {
+                    copy(vol, &format!("{dir}/{}", f.name), f.modified, out, extracted, n.ends_with(".db"));
                 }
             }
         }

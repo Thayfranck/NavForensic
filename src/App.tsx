@@ -1040,6 +1040,17 @@ export function App() {
       await reportError(e);
     }
   };
+  const exportTimesketch = async () => {
+    try {
+      const path = await save({ defaultPath: "navforensics-timesketch.csv", filters: [{ name: "CSV", extensions: ["csv"] }] });
+      if (!path) return;
+      const n = await withProgress("Chronologie Timesketch…", () => api.exportTimesketch(path));
+      const h = await api.sha256Of(path).catch(() => "");
+      await message(`${n} évènement(s) exporté(s) : ${path}\n\nÀ importer dans Timesketch (ou psort / Plaso).${h ? "\n\nSHA-256 : " + h : ""}`, { title: "NavForensics" });
+    } catch (e) {
+      await reportError(e);
+    }
+  };
   const exportSqlite = async () => {
     try {
       const path = await save({
@@ -1437,8 +1448,17 @@ export function App() {
         }),
         merged("typed", "⌨️ URLs saisies au clavier", "Visites dont l'URL a été tapée dans la barre d'adresse (transition « Saisie URL »)", [
           merged("omnibox", "🔤 Saisies barre d'adresse", "Début de saisie et page choisie (Network Action Predictor, moz_inputhistory)"),
+          merged("typedreg", "🗝️ URLs saisies (registre)", "Adresses tapées dans Internet Explorer / Edge Legacy (NTUSER.DAT TypedURLs, date de saisie TypedURLsTime)"),
         ]),
-        merged("gaps", "🕳️ Effacements détectés", "Identifiants manquants dans les tables de visites et de téléchargements : lignes supprimées, bornées par les dates voisines"),
+        merged("icloudtabs", "☁️ Onglets d'autres appareils (iCloud)", "Onglets ouverts sur les autres appareils du compte iCloud (Safari CloudTabs.db) et onglets fermés récemment"),
+        merged("synced", "🔄 Visites synchronisées", "Visites reçues d'un autre appareil par la synchronisation du compte (Chromium visit_source, GUID de l'appareil) : pas faites sur ce poste"),
+        merged("navpaths", "🧭 Chemins de navigation", "Suite des pages qui mène à chaque page finale (recherche → site → page), d'après la visite précédente de chaque visite"),
+        merged("dips", "👆 Interactions par site (DIPS)", "Première et dernière interaction de l'utilisateur par site (Chromium DIPS) : non vidée avec l'historique"),
+        merged("mediahist", "🎵 Médias lus (Media History)", "Vidéos et morceaux lus : titre, artiste, album, durée, position, temps regardé (Chromium Media History)"),
+        merged("visitedlinks", "🔎 Liens visités (Visited Links)", "Adresses dont l'empreinte figure dans le fichier Visited Links de Chromium : visitées même si l'historique a été effacé (« Dans l'historique » = Non)"),
+        merged("notifs", "🔔 Notifications", "Notifications affichées par Windows (wpndatabase.db), dont celles des sites relayées par les navigateurs, et notifications des sites conservées par Chromium (Platform Notifications)"),
+        merged("dwell", "⏱️ Temps passé par page", "Temps de lecture, de frappe et de défilement par page (Firefox moz_places_metadata) : page réellement consultée ou seulement ouverte"),
+        merged("gaps", "🕳️ Effacements détectés", "Identifiants manquants dans les tables de visites et de téléchargements, date du dernier « Effacer les données de navigation » (Chromium) et réglages d'effacement / navigation privée (Preferences, prefs.js)"),
         merged("engagement", "📈 Engagement par site", "Score d'engagement et lecture de médias par site (Preferences) : survit souvent à l'effacement de l'historique", [
           merged("permissions", "🔐 Autorisations par site", "Caméra, micro, notifications, géolocalisation… accordées ou refusées (permissions.sqlite)"),
           merged("hsts", "🛡️ Sites HTTPS mémorisés", "Sites HSTS mémorisés avec dernier accès (SiteSecurityServiceState) : survit à l'effacement"),
@@ -1474,6 +1494,8 @@ export function App() {
       label: "Fichiers et envois",
       nodes: [
         go("downloads", "⬇️ Téléchargements", { kind: "downloads" }, resCounts.downloads ?? 0),
+        merged("chain", "🔗 Du navigateur au logiciel P2P", "Lien magnet / ed2k ou fichier .torrent vu dans un navigateur, puis retrouvé (même empreinte, même nom) dans un logiciel P2P"),
+        merged("diffusion", "📡 Partage et diffusion (P2P)", "Fichiers proposés ou envoyés à d'autres : octets envoyés, demandes reçues, partage actif (known.met, reprise BitTorrent, bibliothèque Shareaza)"),
         merged("zone", "📥 Origine des téléchargements", "Flux NTFS Zone.Identifier : URL et page d'origine des fichiers téléchargés, même après effacement de l'historique"),
         go("uploads", "📤 Envois de fichiers (uploads)", { kind: "uploads" }, resCounts.uploads ?? 0,
           "Ce que l'utilisateur a pu envoyer sur Internet : dossier ouvert pour un envoi, pages d'envoi, liens de partage et espaces de fichiers personnels"),
@@ -1496,6 +1518,8 @@ export function App() {
       label: "Technique",
       nodes: [
         go("extensions", "🧩 Extensions", { kind: "extensions" }, resCounts.extensions ?? 0, "Extensions installées et leurs permissions"),
+        merged("ffcache", "🗃️ Cache Firefox (cache2)", "Éléments du cache disque Firefox : URL, dernière récupération, nombre de récupérations, statut HTTP, type, serveur"),
+        merged("netstate", "🌐 Serveurs contactés", "Serveurs avec lesquels le navigateur a négocié HTTP/2 ou QUIC, et site d'origine (Chromium Network Persistent State)"),
         go("cast", "📺 Appareils Cast découverts", { kind: "cast" }, resCounts.cast ?? 0, "Appareils de diffusion découverts par l'extension Chrome Media Router (IP, modèle, réseau)"),
       ],
     },
@@ -1797,6 +1821,7 @@ export function App() {
             ["export", "⬇ Export", [
               ["⬇ CSV (vue courante)", () => exportTable("csv")],
               ["⬇ XLSX (vue courante)", () => exportTable("xlsx")],
+              ["🕒 Chronologie pour Timesketch / Plaso (CSV)", exportTimesketch, "Tous les évènements datés, en UTC (message, datetime, timestamp, timestamp_desc)"],
               "sep",
               ["📄 Rapport HTML / PDF, classeur XLSX, base SQLite (choix des résultats)…", () => setShowReportOpts(true), "Cocher les résultats à inclure (tout cocher / tout décocher), puis choisir le format"],
             ]],

@@ -1,4 +1,4 @@
-# NavForensics 2.28.1 (Tauri + React)
+# NavForensics 2.30.0 (Tauri + React)
 
 NavForensics est une application de bureau forensique écrite en Rust (Tauri 2) + React/TypeScript. Elle lit **en lecture seule** les bases de données des navigateurs extraites via X-Ways ou d'une image E01 (Chromium, Firefox, Safari, Internet Explorer / Edge Legacy, sur bureau comme sur mobile) ainsi que les artefacts des **logiciels P2P** (eMule, Shareaza, clients BitTorrent…) et l'**activité Windows** (Prefetch, Amcache, raccourcis LNK, Jump Lists, Timeline), y compris dans les **clichés instantanés (VSS)**, en tire des vues d'analyse (chronologie interactive, domaines, identité, géolocalisations, téléchargements, VPN, crypto-actifs, mots de passe Firefox, etc.), **récupère les enregistrements supprimés** par carving SQLite, et génère un rapport horodaté — **HTML ou PDF** — avec empreinte **SHA-256** pour chaque export.
 
@@ -212,7 +212,19 @@ Chaque entrée affiche son nombre d'éléments entre parenthèses.
 - **Envois de fichiers (uploads)** : dossier ouvert pour un envoi, par site et daté (Firefox `content-prefs.sqlite` — `browser.upload.lastDir`, aussi dossier de téléchargement et zoom par site ; Chromium `Preferences` — dernier dossier du sélecteur, dossiers accordés aux sites), pages d'envoi (YouTube Studio, TikTok Studio, WeTransfer, SwissTransfer, VirusTotal, GitHub, imgur, rédaction Gmail / Outlook…), liens de partage créés ou reçus (WeTransfer, MEGA, Google Drive, Dropbox, OneDrive…) et espaces de fichiers personnels ; classés Fort / Moyen / Indice. Le navigateur ne conserve pas le contenu envoyé.
 - **Traces qui survivent à l'effacement** :
   - **URLs saisies au clavier** (transition « Saisie URL ») et **Saisies barre d'adresse** (texte tapé → page choisie : Network Action Predictor, `moz_inputhistory`) ;
-  - **Effacements détectés** : identifiants manquants dans les tables de visites et de téléchargements, et compteur `sqlite_sequence` supérieur au dernier identifiant ; les dates voisines bornent la période effacée (un trou en début de table peut venir de l'expiration automatique) ;
+  - **Effacements détectés** : identifiants manquants dans les tables de visites et de téléchargements, et compteur `sqlite_sequence` supérieur au dernier identifiant ; les dates voisines bornent la période effacée (un trou en début de table peut venir de l'expiration automatique) ; date du dernier « Effacer les données de navigation » (Chromium `browser.last_clear_browsing_data_time`, aussi dans la chronologie), cases et période de la fenêtre d'effacement, effacement à la fermeture, navigation privée permanente et historique désactivé (`Preferences`, `prefs.js`) ;
+  - **Visites synchronisées** : colonne « Origine » des visites Chromium (Locale, Synchronisée, Extension, Importée — table `visit_source`, GUID de l'appareil d'origine) et vue des visites reçues d'un autre appareil ;
+  - **Temps passé par page** (Firefox 90+, `moz_places_metadata`) : temps de lecture, de frappe, touches, défilement, recherche d'origine et page précédente ;
+  - **Chemins de navigation** : colonne « Venant de » des visites et suite des pages menant à chaque page finale (recherche → site → page) ;
+  - **Interactions par site** (Chromium DIPS) et **Médias lus** (Media History : titre, artiste, position, temps regardé), **Historique Edge** (WebAssistDatabase) ;
+  - **Sites HTTPS mémorisés Chromium** (`TransportSecurity`, hôtes retrouvés depuis l'historique et les cookies) et **Serveurs contactés** (`Network Persistent State`) ;
+  - **Safari** : `Cookies.binarycookies`, onglets iCloud d'autres appareils (`CloudTabs.db`), onglets fermés récemment ;
+  - **URLs saisies (registre)** : Internet Explorer / Edge Legacy, `NTUSER.DAT` TypedURLs et TypedURLsTime ;
+  - **Liens visités** (Chromium `Visited Links`) : URL du profil dont l'empreinte figure dans la table, visitées même après effacement de l'historique ;
+  - **Notifications** : Windows `wpndatabase.db` (texte, application, navigateur) et Chromium `Platform Notifications` ;
+  - **Cache Firefox** (`cache2`) : URL, récupérations, statut HTTP, type, serveur ;
+- **P2P (compléments)** : Deluge `torrents.fastresume`, Vuze `downloads.config`, flux RSS µTorrent `rss.dat` ; vue **Partage et diffusion** ; vue **Du navigateur au logiciel P2P** (magnet / ed2k / .torrent retrouvés par empreinte) ; listes d'empreintes **Project VIC / VICS** dans la liste de surveillance ;
+- **Export Timesketch / Plaso** : chronologie complète en CSV UTC ;
   - **Engagement par site** et lecture de médias (`Preferences`), **Autorisations par site** (`permissions.sqlite`), **Sites HTTPS mémorisés** (HSTS, `SiteSecurityServiceState`) ;
   - **Origine des téléchargements** : flux NTFS `Zone.Identifier` (zone, URL, page d'origine) relevés dans l'image E01 (Users, hors AppData) ou en auto-détection (Téléchargements, Bureau, Documents).
 - **Cache (index)** : URL, date de réponse, statut HTTP, type, serveur et fichier de contenu de chaque élément du cache Chromium (le carving complète).

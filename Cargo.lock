@@ -2598,7 +2598,7 @@ checksum = "743fb55ba31b18fb1ecef6bdc9aa2743314978ac084044301a7eee33fb99a20d"
 
 [[package]]
 name = "navforensics"
-version = "2.28.1"
+version = "2.30.0"
 dependencies = [
  "navforensics-engine",
  "serde",
@@ -2611,7 +2611,7 @@ dependencies = [
 
 [[package]]
 name = "navforensics-engine"
-version = "2.28.1"
+version = "2.30.0"
 dependencies = [
  "ad1-core",
  "aes",
@@ -2628,6 +2628,7 @@ dependencies = [
  "hex",
  "hmac",
  "lz4_flex",
+ "md-5",
  "ntfs-core",
  "pbkdf2",
  "plist",

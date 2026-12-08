@@ -84,6 +84,9 @@ fn kind_of(lp: &str) -> Option<&'static str> {
         "searches.dat" if soft == "Shareaza" => "p2p_shareaza_searches",
         "profile.xml" if soft == "Shareaza" => "p2p_shareaza_profile",
         "resume.dat" if utor => "p2p_bt_resumedat",
+        "rss.dat" if utor => "p2p_bt_rss",
+        "torrents.fastresume" if soft == "Deluge" => "p2p_deluge_resume",
+        "downloads.config" if soft == "Vuze" => "p2p_vuze_downloads",
         "settings.dat" if utor => "p2p_bt_settings",
         "dht.dat" if utor => "p2p_bt_dht",
         "qbittorrent.ini" | "qbittorrent-data.ini" | "frostwire.props" | "limewire.props" => "p2p_ini",
@@ -119,7 +122,8 @@ pub fn detect(path: &Path) -> Option<&'static str> {
         b
     };
     let ok = match kind {
-        "p2p_torrent" | "p2p_bt_resume" | "p2p_bt_resumedat" | "p2p_bt_settings" | "p2p_bt_dht" => head(1) == b"d",
+        "p2p_torrent" | "p2p_bt_resume" | "p2p_bt_resumedat" | "p2p_bt_settings" | "p2p_bt_dht" | "p2p_bt_rss" | "p2p_deluge_resume"
+        | "p2p_vuze_downloads" => head(1) == b"d",
         "p2p_emule_prefs" => String::from_utf8_lossy(&head(4096)).contains("[eMule]"),
         "p2p_shareaza_profile" => String::from_utf8_lossy(&head(4096)).contains("gProfile"),
         "p2p_shareaza_sd" => head(3) == b"SDL",
@@ -175,6 +179,9 @@ pub fn load(kind: &str, path_str: &str, evidence: String, sha256: String) -> R<A
             vec![Category::new(CAT_RESUME, RESUME_COLUMNS, vec![r])]
         }
         "p2p_bt_resumedat" => utorrent_resume(&data)?,
+        "p2p_bt_rss" => utorrent_rss(&data)?,
+        "p2p_deluge_resume" => deluge_resume(&data)?,
+        "p2p_vuze_downloads" => vuze_downloads(&data)?,
         "p2p_bt_settings" => utorrent_settings(&data, soft)?,
         "p2p_bt_dht" => bt_dht(&data)?,
         "p2p_qbt_log" => qbt_log(&data, soft),
@@ -1453,6 +1460,70 @@ fn utorrent_resume(d: &[u8]) -> R<Vec<Category>> {
     Ok(vec![Category::new(CAT_RESUME, RESUME_COLUMNS, rows)])
 }
 
+/// torrents.fastresume (Deluge) : { info-hash hexadécimal : données de reprise libtorrent bencodées }.
+fn deluge_resume(d: &[u8]) -> R<Vec<Category>> {
+    let B::D(entries) = bdecode_all(d)? else { return Err("torrents.fastresume invalide".into()) };
+    let rows = entries
+        .iter()
+        .filter_map(|(k, v)| {
+            let B::S(inner) = v else { return None };
+            let mut r = resume_row(&bdecode_all(inner).ok()?, false);
+            if r.get("Info-hash").is_none_or(|c| c.as_search().is_empty()) {
+                r.set("Info-hash", Cell::text(text(k)));
+            }
+            Some(r)
+        })
+        .collect();
+    Ok(vec![Category::new(CAT_RESUME, RESUME_COLUMNS, rows)])
+}
+
+/// downloads.config (Vuze / Azureus) : liste « downloads » (torrent, save_dir, uploaded, downloaded…).
+fn vuze_downloads(d: &[u8]) -> R<Vec<Category>> {
+    let top = bdecode_all(d)?;
+    let Some(B::L(list)) = top.get("downloads") else { return Err("downloads.config sans liste downloads".into()) };
+    let rows = list
+        .iter()
+        .map(|v| {
+            let mut r = resume_row(v, false);
+            let torrent = v.str("torrent");
+            if r.get("Nom").is_none_or(|c| c.as_search().is_empty()) {
+                r.set("Nom", Cell::text(torrent.rsplit(['/', '\\']).next().unwrap_or(&torrent)));
+            }
+            if r.get("Dossier").is_none_or(|c| c.as_search().is_empty()) {
+                r.set("Dossier", Cell::text(v.str("save_dir")));
+            }
+            r
+        })
+        .collect();
+    Ok(vec![Category::new(CAT_RESUME, RESUME_COLUMNS, rows)])
+}
+
+const RSS_COLUMNS: &[&str] = &["Flux", "Element", "URL", "Date"];
+
+/// rss.dat (µTorrent / BitTorrent) : flux RSS abonnés et éléments vus ou téléchargés.
+/// Format non documenté : tout dictionnaire portant une « url » donne une ligne.
+fn utorrent_rss(d: &[u8]) -> R<Vec<Category>> {
+    fn walk(b: &B, feed: &str, out: &mut Vec<Row>, depth: u32) {
+        match b {
+            B::L(l) if depth < 8 => l.iter().for_each(|x| walk(x, feed, out, depth + 1)),
+            B::D(m) if depth < 8 => {
+                let url = b.str("url");
+                let name = first_str(b, &["name", "alias", "title"]);
+                let here = if url.is_empty() { feed.to_string() } else { url.clone() };
+                if !url.is_empty() {
+                    let t = first_int(b, &["time", "timestamp", "added", "last_update"]).filter(|t| *t > 0).map(|t| t as u64);
+                    out.push(row(RSS_COLUMNS, vec![Cell::text(feed), Cell::text(name), Cell::text(url), t.map(secs).unwrap_or(Cell::Null)]));
+                }
+                m.iter().for_each(|(_, v)| walk(v, &here, out, depth + 1));
+            }
+            _ => {}
+        }
+    }
+    let mut rows = Vec::new();
+    walk(&bdecode_all(d)?, "", &mut rows, 0);
+    Ok(vec![Category::new("Flux RSS", RSS_COLUMNS, rows)])
+}
+
 /// settings.dat (µTorrent / BitTorrent) : paramètres ; born_on = première exécution.
 fn utorrent_settings(d: &[u8], soft: &str) -> R<Vec<Category>> {
     let B::D(entries) = bdecode_all(d)? else { return Err("settings.dat invalide".into()) };
@@ -1530,6 +1601,149 @@ pub fn version_install(arts: &[Artifact], soft: &str) -> (Option<String>, Option
     let version = (!versions.is_empty()).then(|| versions.join(" / "));
     let date = rows.iter().filter_map(|r| r.get("Date d'installation").and_then(|c| c.time_ms())).min();
     (version, date)
+}
+
+pub const CHAIN_COLUMNS: &[&str] = &[
+    "Lien", "Nom", "Navigateur", "Vu dans le navigateur", "URL ou fichier", "Logiciel P2P", "Trouve dans", "Date P2P", "Empreinte",
+];
+
+/// Empreinte d'un lien magnet (BTIH hexadécimal ou base32) ou ed2k, et nom annoncé.
+fn link_hash(s: &str) -> Option<(&'static str, String, String)> {
+    let low = s.to_ascii_lowercase();
+    if let Some(i) = low.find("urn:btih:") {
+        let h: String = low[i + 9..].chars().take_while(|c| c.is_ascii_alphanumeric()).collect();
+        let hex = match h.len() {
+            40 if h.bytes().all(|b| b.is_ascii_hexdigit()) => h,
+            32 => {
+                let mut bits = (0u64, 0u32);
+                let mut out = Vec::new();
+                for c in h.to_ascii_uppercase().bytes() {
+                    let v = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ234567".iter().position(|x| *x == c)? as u64;
+                    bits = ((bits.0 << 5) | v, bits.1 + 5);
+                    if bits.1 >= 8 {
+                        out.push((bits.0 >> (bits.1 - 8)) as u8);
+                        bits.1 -= 8;
+                    }
+                }
+                hex::encode(out)
+            }
+            _ => return None,
+        };
+        let name = low.find("dn=").map(|j| s[j + 3..].split('&').next().unwrap_or("").replace('+', " ")).unwrap_or_default();
+        return Some(("Lien magnet", hex, name));
+    }
+    let i = low.find("ed2k://|file|")?;
+    let parts: Vec<&str> = s[i + 13..].split('|').collect();
+    let hash = parts.get(2).filter(|h| h.len() == 32 && h.bytes().all(|b| b.is_ascii_hexdigit()))?;
+    Some(("Lien ed2k", hash.to_ascii_lowercase(), parts[0].to_string()))
+}
+
+/// Chaîne navigateur → logiciel P2P : lien magnet / ed2k ou fichier .torrent vu dans un navigateur,
+/// puis retrouvé (même empreinte, même nom de .torrent) dans les artefacts d'un logiciel P2P.
+pub fn build_browser_p2p(arts: &[Artifact]) -> Vec<Row> {
+    use std::collections::HashMap;
+    let first_time = |c: &Category, r: &Row| c.columns.iter().find_map(|k| r.get(k).and_then(|v| v.time_ms()));
+    // Côté P2P : empreinte (hex minuscule) ou nom de .torrent → (logiciel, élément, date).
+    let mut p2p: HashMap<String, Vec<(String, String, Option<i64>)>> = HashMap::new();
+    for a in arts.iter().filter(|a| is_p2p(&a.browser)) {
+        let file = Path::new(&a.path).file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
+        for c in &a.categories {
+            for r in &c.rows {
+                let what = format!("{} : {}", c.name, r.get("Nom").map(|v| v.as_search()).unwrap_or_default());
+                for k in ["Info-hash", "Hash ED2K", "ED2K", "BTH"] {
+                    if let Some(h) = r.get(k).map(|v| v.as_search().to_ascii_lowercase()).filter(|h| h.len() == 32 || h.len() == 40) {
+                        p2p.entry(h).or_default().push((a.browser.clone(), what.clone(), first_time(c, r)));
+                    }
+                }
+            }
+        }
+        if file.ends_with(".torrent") {
+            p2p.entry(file).or_default().push((a.browser.clone(), format!("Fichier {}", a.path), None));
+        }
+    }
+    let mut out = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for a in arts.iter().filter(|a| !is_p2p(&a.browser)) {
+        for c in &a.categories {
+            for r in &c.rows {
+                for v in r.values.values() {
+                    let Cell::Text(s) = v else { continue };
+                    let found = link_hash(s).map(|(k, h, n)| (k, h.clone(), n, h)).or_else(|| {
+                        let l = s.to_ascii_lowercase();
+                        let name = l.rsplit(['/', '\\']).next().filter(|n| n.ends_with(".torrent") && !l.starts_with("magnet:"))?;
+                        Some(("Fichier .torrent", name.to_string(), name.to_string(), String::new()))
+                    });
+                    let Some((kind, key, name, hash)) = found else { continue };
+                    for (soft, what, t) in p2p.get(&key).into_iter().flatten() {
+                        if !seen.insert((a.path.clone(), s.clone(), what.clone())) {
+                            continue;
+                        }
+                        let mut x = Row::new();
+                        x.set("Lien", Cell::text(kind));
+                        x.set("Nom", Cell::text(name.clone()));
+                        x.set("Navigateur", Cell::text(&a.browser));
+                        x.set("Vu dans le navigateur", Cell::opt_time(first_time(c, r)));
+                        x.set("URL ou fichier", Cell::text(s.clone()));
+                        x.set("Logiciel P2P", Cell::text(soft.clone()));
+                        x.set("Trouve dans", Cell::text(what.clone()));
+                        x.set("Date P2P", Cell::opt_time(*t));
+                        x.set("Empreinte", Cell::text(hash.clone()));
+                        out.push(x);
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+pub const DIFFUSION_COLUMNS: &[&str] = &[
+    "Indice", "Logiciel", "Fichier", "Empreinte", "Octets envoyes", "Demandes recues", "Envois", "Derniere activite", "Source",
+];
+
+/// Partage et diffusion : par fichier, ce qui montre qu'il a été proposé ou envoyé à d'autres
+/// (known.met, données de reprise BitTorrent, bibliothèque Shareaza), du plus envoyé au moins.
+pub fn build_diffusion(arts: &[Artifact]) -> Vec<Row> {
+    let int = |r: &Row, k: &str| r.get(k).and_then(|c| c.int_val()).filter(|n| *n > 0);
+    let txt = |r: &Row, ks: &[&str]| ks.iter().filter_map(|k| r.get(k)).map(|c| c.as_search()).find(|s| !s.is_empty());
+    let mut out: Vec<(i64, Row)> = Vec::new();
+    for a in arts.iter().filter(|a| is_p2p(&a.browser)) {
+        for c in &a.categories {
+            let shareaza = c.name == "Bibliotheque partagee";
+            if !(shareaza || c.name == CAT_RESUME || c.name == "Fichiers connus (telecharges / partages)") {
+                continue;
+            }
+            for r in &c.rows {
+                let sent = int(r, "Octets envoyes");
+                let asked = int(r, "Demandes");
+                let uploads = int(r, "Envois acceptes").or_else(|| int(r, "Envois"));
+                let shared = shareaza && txt(r, &["Partage"]).as_deref() == Some("Oui");
+                let indice = if sent.is_some() || uploads.is_some() {
+                    "Envoi constate"
+                } else if asked.is_some() {
+                    "Demandes recues"
+                } else if shared {
+                    "Partage actif"
+                } else {
+                    continue;
+                };
+                let mut x = Row::new();
+                x.set("Indice", Cell::text(indice));
+                x.set("Logiciel", Cell::text(&a.browser));
+                x.set("Fichier", Cell::opt_text(txt(r, &["Nom"])));
+                x.set("Empreinte", Cell::opt_text(txt(r, &["Hash ED2K", "Info-hash", "SHA1", "ED2K", "BTH"])));
+                x.set("Octets envoyes", Cell::opt_int(sent));
+                x.set("Demandes recues", Cell::opt_int(asked));
+                x.set("Envois", Cell::opt_int(uploads));
+                let last = ["Dernier partage", "Derniere activite", "Termine le", "Date du fichier"].iter().find_map(|k| r.get(k).and_then(|c| c.time_ms()));
+                x.set("Derniere activite", Cell::opt_time(last));
+                x.set("Source", Cell::text(&a.evidence));
+                out.push((sent.unwrap_or(0), x));
+            }
+        }
+    }
+    out.sort_by_key(|(s, _)| std::cmp::Reverse(*s));
+    out.into_iter().map(|(_, r)| r).collect()
 }
 
 pub const P2P_COLUMNS: &[&str] = &["Logiciel", "Version", "Installation", "Artefact", "Element", "Details", "Date", "Source"];
@@ -1750,6 +1964,17 @@ pub fn registry_artifacts<K: Key>(root: &K, src: &str, evidence: &str, path: &st
     reg_software(root, src, &mut hits);
     reg_system(root, src, &mut hits);
     let mut arts: Vec<Artifact> = Vec::new();
+    if let Some(c) = crate::profile_extra::ie_typed_urls(root) {
+        arts.push(Artifact {
+            evidence: evidence.to_string(),
+            path: path.to_string(),
+            sha256: sha256.to_string(),
+            browser: "Internet Explorer / Edge Legacy".into(),
+            kind: format!("{src} (registre)"),
+            categories: vec![c],
+            notes: vec![],
+        });
+    }
     for (soft, cat, cols, r) in hits {
         let i = match arts.iter().position(|a| a.browser == soft) {
             Some(i) => i,

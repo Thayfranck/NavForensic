@@ -211,6 +211,7 @@ export const api = {
       "export_sqlite",
       { path, tz, noisy, options: options ?? null }
     ),
+  exportTimesketch: (path: string) => invoke<number>("export_timesketch", { path }),
   viewedMedia: () => invoke<ViewData>("viewed_media"),
   mediaThumbnails: (folder: string) =>
     invoke<{ url: string; mime: string; data: string }[]>("media_thumbnails", { folder }),

@@ -31,6 +31,62 @@ fn chrome_transition(v: i64) -> &'static str {
     }
 }
 
+pub(crate) const SYNCED_VISIT: &str = "Synchronisee (autre appareil)";
+
+/// `visit_source.source` (Chromium). Une visite absente de la table est une navigation locale.
+fn chrome_visit_source(v: Option<i64>, has_table: bool) -> Cell {
+    Cell::text(match v {
+        None if has_table => "Locale",
+        None => return Cell::Null,
+        Some(0) => SYNCED_VISIT,
+        Some(1) => "Locale",
+        Some(2) => "Extension",
+        Some(3) => "Importee de Firefox",
+        Some(4) => "Importee d'Internet Explorer",
+        Some(5) => "Importee de Safari",
+        Some(n) => return Cell::text(format!("Code {n}")),
+    })
+}
+
+pub const NAV_PATH_CATEGORY: &str = "Chemins de navigation";
+
+/// Visites (id, visite précédente, date, URL), dans l'ordre des lignes de `visits` :
+/// remplit « Venant de » (URL de la page précédente) et reconstitue les chemins menant à
+/// chaque page finale (recherche → site → page), jusqu'à 15 étapes.
+fn nav_paths(nav: &[(i64, i64, Option<i64>, String)], visits: &mut Category) -> Option<Category> {
+    use std::collections::{HashMap, HashSet};
+    let by_id: HashMap<i64, (i64, &str)> = nav.iter().map(|(id, from, _, url)| (*id, (*from, url.as_str()))).collect();
+    for (row, (_, from, _, _)) in visits.rows.iter_mut().zip(nav) {
+        if let Some((_, u)) = by_id.get(from) {
+            row.set("Venant de", Cell::text(*u));
+        }
+    }
+    let parents: HashSet<i64> = nav.iter().map(|v| v.1).collect();
+    let mut rows = Vec::new();
+    for (id, from, t, url) in nav {
+        if *from == 0 || parents.contains(id) {
+            continue; // pas de page précédente, ou étape intermédiaire d'un chemin plus long
+        }
+        let (mut steps, mut cur, mut seen) = (vec![url.as_str()], *from, HashSet::new());
+        while let Some((prev, u)) = by_id.get(&cur).filter(|_| steps.len() < 15 && seen.insert(cur)) {
+            steps.push(u);
+            cur = *prev;
+        }
+        if steps.len() < 2 {
+            continue;
+        }
+        steps.reverse();
+        let mut r = Row::new();
+        r.set("Date", Cell::opt_time(*t));
+        r.set("Depart", Cell::text(steps[0]));
+        r.set("Arrivee", Cell::text(url.as_str()));
+        r.set("Etapes", Cell::Int(steps.len() as i64));
+        r.set("Chemin", Cell::text(steps.join("  →  ")));
+        rows.push(r);
+    }
+    (!rows.is_empty()).then(|| Category::new(NAV_PATH_CATEGORY, &["Date", "Depart", "Arrivee", "Etapes", "Chemin"], rows))
+}
+
 fn ff_visit(v: i64) -> &'static str {
     match v {
         1 => "Lien",
@@ -92,10 +148,14 @@ pub fn chromium_history(db: &ReadOnlyDb) -> R<Vec<Category>> {
     // Visites
     let vcols = db.columns("visits");
     let dur = pick(&vcols, "visit_duration");
+    // Origine : table visit_source (visites synchronisées, importées…) ; GUID de l'appareil
+    // d'origine (Chrome récent) pour les visites reçues par la synchronisation.
+    let has_src = tables.contains("visit_source");
+    let (src, src_join) = if has_src { ("vs.source", "LEFT JOIN visit_source vs ON vs.id=v.id") } else { ("NULL", "") };
+    let guid = if vcols.contains("originator_cache_guid") { "v.originator_cache_guid" } else { "NULL" };
     let sql = format!(
-        "SELECT v.visit_time, u.url, u.title, v.transition, {} AS dur, v.from_visit \
-         FROM visits v LEFT JOIN urls u ON u.id=v.url ORDER BY v.visit_time DESC",
-        dur
+        "SELECT v.visit_time, u.url, u.title, v.transition, {dur} AS dur, v.from_visit, {src}, {guid}, v.id \
+         FROM visits v LEFT JOIN urls u ON u.id=v.url {src_join} ORDER BY v.visit_time DESC"
     );
     let mut stmt = db.conn.prepare(&sql).map_err(|e| e.to_string())?;
     let rows = stmt
@@ -107,12 +167,20 @@ pub fn chromium_history(db: &ReadOnlyDb) -> R<Vec<Category>> {
                 r.get::<_, Option<i64>>(3)?,
                 r.get::<_, Option<i64>>(4)?,
                 r.get::<_, Option<i64>>(5)?,
+                r.get::<_, Option<i64>>(6)?,
+                r.get::<_, Option<String>>(7)?,
+                r.get::<_, i64>(8)?,
             ))
         })
         .map_err(|e| e.to_string())?;
     let mut out = Vec::new();
+    let mut nav = Vec::new();
     for row in rows {
-        let (vt, url, title, trans, dur, from) = row.map_err(|e| e.to_string())?;
+        let (vt, url, title, trans, dur, from, source, guid, id) = row.map_err(|e| e.to_string())?;
+        nav.push((id, from.unwrap_or(0), vt.and_then(from_webkit), url.clone().unwrap_or_default()));
+        let guid = guid.filter(|g| !g.is_empty());
+        // Un GUID d'appareil d'origine signale une visite synchronisée, même sans visit_source.
+        let source = if guid.is_some() && source.is_none() { Some(0) } else { source };
         let mut rr = Row::new();
         rr.set("Date visite", Cell::opt_time(vt.and_then(from_webkit)));
         rr.set("URL", Cell::opt_text(url));
@@ -126,13 +194,18 @@ pub fn chromium_history(db: &ReadOnlyDb) -> R<Vec<Category>> {
             },
         );
         rr.set("Depuis visite #", Cell::opt_int(from.filter(|v| *v != 0)));
+        rr.set("Origine", chrome_visit_source(source, has_src || guid.is_some()));
+        rr.set("Appareil d'origine (GUID)", Cell::opt_text(guid));
         out.push(rr);
     }
     cats.push(Category::new(
         "Visites",
-        &["Date visite", "URL", "Titre", "Transition", "Duree (s)", "Depuis visite #"],
+        &["Date visite", "URL", "Titre", "Transition", "Duree (s)", "Depuis visite #", "Venant de", "Origine", "Appareil d'origine (GUID)"],
         out,
     ));
+    let last = cats.len() - 1;
+    let paths = nav_paths(&nav, &mut cats[last]);
+    cats.extend(paths);
 
     // Telechargements
     if tables.contains("downloads") {
@@ -451,6 +524,63 @@ pub fn chromium_favicons(db: &ReadOnlyDb) -> R<Vec<Category>> {
 }
 
 // ------------------------------- Firefox ----------------------------------
+pub const DWELL_CATEGORY: &str = "Temps passe par page";
+pub const DWELL_COLUMNS: &[&str] = &[
+    "Debut", "Fin", "URL", "Titre", "Temps de lecture (s)", "Temps de frappe (s)", "Touches",
+    "Defilement (s)", "Distance defilee (px)", "Type", "Recherche", "Venant de",
+];
+
+/// Interactions par page (`moz_places_metadata`, Firefox 90+) : temps au premier plan, frappe,
+/// défilement. Distingue une page réellement consultée d'une page seulement ouverte.
+fn firefox_page_metadata(db: &ReadOnlyDb) -> Option<Category> {
+    let t = db.table_names();
+    if !t.contains("moz_places_metadata") {
+        return None;
+    }
+    let c = db.columns("moz_places_metadata");
+    let col = |n: &str| if c.contains(n) { format!("m.{n}") } else { "NULL".into() };
+    let (q, qj) = if t.contains("moz_places_metadata_search_queries") && c.contains("search_query_id") {
+        ("q.terms", "LEFT JOIN moz_places_metadata_search_queries q ON q.id=m.search_query_id")
+    } else {
+        ("NULL", "")
+    };
+    let rj = if c.contains("referrer_place_id") { "LEFT JOIN moz_places r ON r.id=m.referrer_place_id" } else { "" };
+    let rurl = if rj.is_empty() { "NULL" } else { "r.url" };
+    let sql = format!(
+        "SELECT {}, {}, p.url, p.title, {}, {}, {}, {}, {}, {}, {q}, {rurl} FROM moz_places_metadata m \
+         LEFT JOIN moz_places p ON p.id=m.place_id {qj} {rj} ORDER BY 1 DESC",
+        col("created_at"), col("updated_at"), col("total_view_time"), col("typing_time"),
+        col("key_presses"), col("scrolling_time"), col("scrolling_distance"), col("document_type"),
+    );
+    let mut st = db.conn.prepare(&sql).ok()?;
+    let secs = |ms: Option<i64>| ms.filter(|v| *v > 0).map_or(Cell::Null, |v| Cell::Int((v + 500) / 1000));
+    let rows: Vec<Row> = st
+        .query_map([], |r| {
+            let mut rr = Row::new();
+            rr.set("Debut", Cell::opt_time(r.get::<_, Option<i64>>(0)?.and_then(from_unix_ms)));
+            rr.set("Fin", Cell::opt_time(r.get::<_, Option<i64>>(1)?.and_then(from_unix_ms)));
+            rr.set("URL", Cell::opt_text(r.get(2)?));
+            rr.set("Titre", Cell::opt_text(r.get(3)?));
+            rr.set("Temps de lecture (s)", secs(r.get(4)?));
+            rr.set("Temps de frappe (s)", secs(r.get(5)?));
+            rr.set("Touches", Cell::opt_int(r.get::<_, Option<i64>>(6)?.filter(|v| *v > 0)));
+            rr.set("Defilement (s)", secs(r.get(7)?));
+            rr.set("Distance defilee (px)", Cell::opt_int(r.get::<_, Option<i64>>(8)?.filter(|v| *v > 0)));
+            rr.set("Type", match r.get::<_, Option<i64>>(9)? {
+                Some(1) => Cell::text("Media"),
+                Some(_) => Cell::text("Page"),
+                None => Cell::Null,
+            });
+            rr.set("Recherche", Cell::opt_text(r.get(10)?));
+            rr.set("Venant de", Cell::opt_text(r.get(11)?));
+            Ok(rr)
+        })
+        .ok()?
+        .flatten()
+        .collect();
+    (!rows.is_empty()).then(|| Category::new(DWELL_CATEGORY, DWELL_COLUMNS, rows))
+}
+
 pub fn firefox_places(db: &ReadOnlyDb) -> R<Vec<Category>> {
     let mut cats = Vec::new();
     let mut stmt = db
@@ -485,7 +615,7 @@ pub fn firefox_places(db: &ReadOnlyDb) -> R<Vec<Category>> {
     let mut stmt = db
         .conn
         .prepare(
-            "SELECT hv.visit_date, p.url, p.title, hv.visit_type, hv.from_visit \
+            "SELECT hv.visit_date, p.url, p.title, hv.visit_type, hv.from_visit, hv.id \
              FROM moz_historyvisits hv LEFT JOIN moz_places p ON p.id=hv.place_id \
              ORDER BY hv.visit_date DESC",
         )
@@ -498,12 +628,15 @@ pub fn firefox_places(db: &ReadOnlyDb) -> R<Vec<Category>> {
                 r.get::<_, Option<String>>(2)?,
                 r.get::<_, Option<i64>>(3)?,
                 r.get::<_, Option<i64>>(4)?,
+                r.get::<_, i64>(5)?,
             ))
         })
         .map_err(|e| e.to_string())?;
     let mut out = Vec::new();
+    let mut nav = Vec::new();
     for row in rows {
-        let (vd, url, title, vt, from) = row.map_err(|e| e.to_string())?;
+        let (vd, url, title, vt, from, id) = row.map_err(|e| e.to_string())?;
+        nav.push((id, from.unwrap_or(0), vd.and_then(from_prtime), url.clone().unwrap_or_default()));
         let mut rr = Row::new();
         rr.set("Date visite", Cell::opt_time(vd.and_then(from_prtime)));
         rr.set("URL", Cell::opt_text(url));
@@ -512,7 +645,11 @@ pub fn firefox_places(db: &ReadOnlyDb) -> R<Vec<Category>> {
         rr.set("Depuis visite #", Cell::opt_int(from.filter(|v| *v != 0)));
         out.push(rr);
     }
-    cats.push(Category::new("Visites", &["Date visite", "URL", "Titre", "Type", "Depuis visite #"], out));
+    cats.push(Category::new("Visites", &["Date visite", "URL", "Titre", "Type", "Depuis visite #", "Venant de"], out));
+    let last = cats.len() - 1;
+    let paths = nav_paths(&nav, &mut cats[last]);
+    cats.extend(paths);
+    cats.extend(firefox_page_metadata(db));
 
     if db.table_names().contains("moz_bookmarks") {
         let mut stmt = db
@@ -845,6 +982,7 @@ pub fn chromium_preferences(path: &std::path::Path) -> R<Vec<Category>> {
         cats.push(Category::new("Configuration", &["Parametre", "Valeur"], conf));
     }
     cats.extend(crate::traces::chromium_site_traces(&data));
+    cats.extend(crate::traces::chromium_clear_settings(&data));
     cats.extend(crate::uploads::chromium_upload_prefs(&data));
     Ok(cats)
 }
