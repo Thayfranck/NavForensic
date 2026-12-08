@@ -1635,6 +1635,18 @@ fn sniff_media(d: &[u8]) -> Option<&'static str> {
     None
 }
 
+/// Début de fichier scanné pour localiser une signature média. Couvre l'en-tête
+/// et la clé (URL) que le cache Simple Cache de Chromium place avant les octets.
+const SNIFF_SCAN: usize = 64 * 1024;
+
+/// Première signature image/vidéo dans le fichier : (type MIME, offset de début).
+/// Dans le cache moderne de Chromium les octets du média ne sont pas à l'offset 0
+/// (en-tête + URL d'abord) ; on cherche donc la signature au lieu de la tester seule.
+fn find_media(d: &[u8]) -> Option<(&'static str, usize)> {
+    let scan = d.len().saturating_sub(12).min(SNIFF_SCAN);
+    (0..=scan).find_map(|i| sniff_media(&d[i..]).map(|m| (m, i)))
+}
+
 /// Parcourt un dossier (cache ou profil) et extrait les images/vidéos
 /// détectées par signature, prêtes à l'affichage (data: URI).
 pub fn carve_cache_media(folder: &Path, max_items: usize, max_bytes: usize) -> Vec<MediaItem> {
@@ -1651,12 +1663,10 @@ pub fn carve_cache_media(folder: &Path, max_items: usize, max_bytes: usize) -> V
                 Ok(d) => d,
                 Err(_) => continue,
             };
-            let mime = match sniff_media(&data) {
-                Some(m) => m,
-                None => continue,
-            };
-            let head: Vec<u8> = data.iter().take(24).copied().collect();
-            let key = format!("{}:{}", data.len(), hex::encode(&head));
+            let Some((mime, off)) = find_media(&data) else { continue };
+            let body = &data[off..];
+            let head: Vec<u8> = body.iter().take(24).copied().collect();
+            let key = format!("{}:{}", body.len(), hex::encode(&head));
             if !seen.insert(key) {
                 continue;
             }
@@ -1665,12 +1675,12 @@ pub fn carve_cache_media(folder: &Path, max_items: usize, max_bytes: usize) -> V
                 .and_then(|n| n.to_str())
                 .unwrap_or("?")
                 .to_string();
-            let b64 = b64_encode(&data);
+            let b64 = b64_encode(body);
             total += b64.len();
             out.push(MediaItem {
                 name,
                 mime: mime.to_string(),
-                size: data.len(),
+                size: body.len(),
                 data: b64,
             });
         }
@@ -1966,7 +1976,17 @@ pub fn build_viewed_media(arts: &[Artifact]) -> Vec<Row> {
 
 #[cfg(test)]
 mod media_view_tests {
-    use super::media_kind;
+    use super::{find_media, media_kind};
+
+    #[test]
+    fn trouve_signature_apres_entete() {
+        // En-tête Simple Cache (octets + URL) puis les octets PNG.
+        let mut buf = b"\x30\x5c\x72\xa7abc https://x/img.png ".to_vec();
+        let off = buf.len();
+        buf.extend_from_slice(&[0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 0]);
+        assert_eq!(find_media(&buf), Some(("image/png", off)));
+        assert!(find_media(b"pas de media ici, rien du tout du tout").is_none());
+    }
 
     #[test]
     fn classe_images_et_videos() {
@@ -2004,14 +2024,15 @@ pub fn carve_cache_thumbs(folder: &Path, max_items: usize, max_bytes: usize) -> 
             continue;
         }
         let Ok(data) = read_capped(&p, max_bytes) else { continue };
-        let Some(mime) = sniff_media(&data) else { continue };
+        let Some((mime, off)) = find_media(&data) else { continue };
+        // La clé (URL) précède les octets du média dans le fichier de cache.
         let Some(url) = crate::sessions::carve_urls(&data).into_iter().find(|u| u.starts_with("http")) else {
             continue;
         };
         if !seen.insert(url.clone()) {
             continue;
         }
-        let b64 = b64_encode(&data);
+        let b64 = b64_encode(&data[off..]);
         total += b64.len();
         out.push(ThumbItem { url, mime: mime.to_string(), data: b64 });
     }

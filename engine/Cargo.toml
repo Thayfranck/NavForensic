@@ -1,6 +1,6 @@
 [package]
 name = "navforensics-engine"
-version = "2.30.3"
+version = "2.30.4"
 edition = "2021"
 description = "Coeur d'analyse forensique des bases de navigateurs (NavForensics)"
 

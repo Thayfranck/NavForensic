@@ -4,6 +4,14 @@ Toutes les modifications notables de NavForensics sont consignées ici.
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) ;
 le versionnement suit [SemVer](https://semver.org/lang/fr/) à partir de 2.x.
 
+## [2.30.4]
+
+### Corrigé
+- **Vignettes des médias en carrés noirs** : la signature image/vidéo n'était cherchée qu'au
+  premier octet du fichier de cache. Le cache moderne de Chromium (Simple Cache, fichiers `f_*`)
+  préfixe les octets du média par un en-tête et l'URL : la signature est désormais localisée dans
+  le fichier et l'encodage part de cet offset (galerie média et vignettes des médias consultés).
+
 ## [2.30.3]
 
 ### Ajouté
