@@ -12,6 +12,8 @@
 /*.apk
 /*.ad1
 .superpowers/
+# surcharge de signature de code : contient l'empreinte du certificat, propre au poste
+/src-tauri/tauri.sign.conf.json
 # images disque de test et binaires du plugin X-Ways
 /*.E01
 /*.vhd

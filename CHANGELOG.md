@@ -25,6 +25,12 @@ le versionnement suit [SemVer](https://semver.org/lang/fr/) à partir de 2.x.
 - **Serveurs contactés** : site de premier niveau décodé (`https://google.com` au lieu d'un texte
   base64).
 
+### Build
+- **Signature de code Authenticode** : surcharge `src-tauri/tauri.sign.conf.example.json` et
+  procédure (README) pour signer l'exécutable et le `.msi` avec un certificat de signature de code,
+  horodatage inclus. L'empreinte du certificat reste hors de Git (`tauri.sign.conf.json`, ignoré).
+  C'est la réponse aux faux positifs antivirus — pas l'obfuscation, qui les aggrave.
+
 ## [2.30.0]
 
 ### Ajouté

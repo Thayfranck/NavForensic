@@ -120,7 +120,52 @@ ou, pour l'installeur Windows seul :
 cargo tauri build --bundles msi
 ```
 
-Les binaires et installeurs sont produits dans `src-tauri/target/release/` et `src-tauri/target/release/bundle/` (`.msi` / `.exe` NSIS sous Windows). Un `.msi` signé (certificat de code) évite les faux positifs antivirus.
+Les binaires et installeurs sont produits dans `src-tauri/target/release/` et `src-tauri/target/release/bundle/` (`.msi` / `.exe` NSIS sous Windows).
+
+## Signature de code (Authenticode)
+
+Signer l'exécutable et l'installeur est la bonne façon d'éviter les faux positifs antivirus
+et les blocages SmartScreen : on **ne** cherche **pas** à masquer le code (l'obfuscation
+déclenche au contraire les heuristiques et rend le binaire non certifiable). La signature
+prouve l'éditeur et l'intégrité du fichier, ce qui est aussi attendu d'un outil forensique
+produit pour une procédure.
+
+Prérequis : un certificat de signature de code (OV, ou EV pour une bonne réputation
+SmartScreen immédiate) présent dans le magasin de certificats Windows, et `signtool.exe`
+(fourni par le SDK Windows). Relever l'empreinte SHA-1 du certificat :
+
+```powershell
+Get-ChildItem Cert:\CurrentUser\My -CodeSigningCert | Format-List Subject, Thumbprint
+```
+
+Mise en place (une fois) :
+
+1. Copier le modèle en un fichier local, ignoré par Git :
+
+   ```powershell
+   Copy-Item src-tauri/tauri.sign.conf.example.json src-tauri/tauri.sign.conf.json
+   ```
+
+2. Dans `src-tauri/tauri.sign.conf.json`, remplacer `certificateThumbprint` par l'empreinte
+   relevée (et au besoin l'URL d'horodatage).
+
+Construire un installeur signé (la surcharge est fusionnée par-dessus `tauri.conf.json`,
+le build par défaut reste non signé) :
+
+```powershell
+npx tauri build --bundles msi --config src-tauri/tauri.sign.conf.json
+```
+
+Tauri appelle alors `signtool` pour signer `navforensics.exe` **et** le `.msi`, avec
+horodatage (la signature reste valide après l'expiration du certificat). Vérifier :
+
+```powershell
+signtool verify /pa /v "src-tauri/target/release/bundle/msi/NavForensics_<version>_x64_en-US.msi"
+```
+
+Si un antivirus signale quand même un faux positif, le soumettre à l'éditeur concerné
+(Microsoft via le portail de soumission, les autres via VirusTotal ou leur formulaire) :
+c'est la procédure d'allowlisting, et non l'obfuscation, qui résout durablement le problème.
 
 ## Tester le cœur Rust
 
