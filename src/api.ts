@@ -64,6 +64,8 @@ export interface BrowserGroup {
   subs: SubGroup[];
   /** Logiciel P2P (bloc « P2P » du volet), avec version et date d'installation. */
   p2p: boolean;
+  /** Logiciel de communication (bloc « Communications » du volet). */
+  comm: boolean;
   /** Traces système Windows (bloc « Activité Windows » du volet). */
   system: boolean;
   version: string | null;
@@ -230,6 +232,7 @@ export const api = {
   exportViewChoices: () => invoke<[string, string][]>("export_view_choices"),
   uploadsView: () => invoke<ViewData>("uploads_view"),
   p2pView: () => invoke<ViewData>("p2p_view"),
+  commsView: () => invoke<ViewData>("comms_view"),
   socialView: (app: string) => invoke<ViewData>("social_view", { app }),
   mergedView: (key: string) => invoke<ViewData>("merged_view", { key }),
   addSource: (spec: SourceSpec) => invoke<LoadSummary>("add_source", { spec }),

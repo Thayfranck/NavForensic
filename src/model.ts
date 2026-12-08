@@ -35,6 +35,7 @@ export type Selection =
   | { kind: "social"; app: string; label: string }
   | { kind: "uploads" }
   | { kind: "p2p" }
+  | { kind: "comms" }
   | { kind: "heatmap" }
   | { kind: "media" }
   | { kind: "html" }
@@ -277,6 +278,7 @@ export function browserBadge(name: string): { bg: string; ch: string } {
   if (n.includes("emule")) return { bg: "#2E6DB4", ch: "e" };
   if (n.includes("shareaza")) return { bg: "#3C8D2F", ch: "S" };
   if (n.includes("qbittorrent")) return { bg: "#2F67BA", ch: "q" };
+  if (n === "session") return { bg: "#00A86B", ch: "S" };
   if (n.startsWith("fichiers")) return { bg: "#64748b", ch: "t" };
   if (n.includes("µtorrent")) return { bg: "#76B83F", ch: "µ" };
   if (n.includes("bittorrent")) return { bg: "#E0483C", ch: "B" };

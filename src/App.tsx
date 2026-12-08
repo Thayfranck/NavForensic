@@ -367,6 +367,9 @@ export function App() {
       } else if (sel.kind === "p2p") {
         const v = await api.p2pView();
         setView({ title: "Logiciels P2P — synthèse de tous les artefacts (version, installation, élément, date)", sha: "—", ...v });
+      } else if (sel.kind === "comms") {
+        const v = await api.commsView();
+        setView({ title: "Logiciels de communication — une ligne par compte (version, installation, première et dernière activité, volumes)", sha: "—", ...v });
       } else if (sel.kind === "social") {
         const v = await api.socialView(sel.app);
         setView({ title: `${sel.label} — compte, contacts, profils, conversations, fichiers`, sha: "—", ...v });
@@ -1543,7 +1546,7 @@ export function App() {
             // Blocs navigateurs fermés par défaut : la clé « open: » marque ceux dépliés.
             const open = collapsed.has("open:" + g.browser);
             const inst = g.installed != null ? fmtCell({ t: "time", v: g.installed }, tz) : null;
-            const meta = g.p2p && (g.version || inst)
+            const meta = (g.p2p || g.comm) && (g.version || inst)
               ? [g.version ? "version " + g.version : "", inst ? "installé le " + inst : ""].filter(Boolean).join(" · ")
               : "";
             return (
@@ -1890,8 +1893,8 @@ export function App() {
           {groups.length > 0 && (
             <NavTree groups={navGroups} collapsed={collapsed} toggle={toggleCollapsed} query={navQuery} showEmpty={showEmpty} />
           )}
-          {groups.some((g) => !g.p2p && !g.system) && <div className="navhdr navsub">Navigateurs</div>}
-          {groups.filter((g) => !g.p2p && !g.system).map((g) => renderGroup(g))}
+          {groups.some((g) => !g.p2p && !g.comm && !g.system) && <div className="navhdr navsub">Navigateurs</div>}
+          {groups.filter((g) => !g.p2p && !g.comm && !g.system).map((g) => renderGroup(g))}
           {groups.some((g) => g.p2p) && (
             <>
               <div className="navhdr navsub" title="Logiciels de partage pair-à-pair détectés : eMule, Shareaza, clients BitTorrent…">P2P</div>
@@ -1901,6 +1904,17 @@ export function App() {
                 title="Tous les éléments P2P sur une seule vue exportable (logiciel, version, installation, artefact, élément, date)"
               >🔗 Synthèse P2P <span className="count">({resCounts.p2p ?? 0})</span></div>
               {groups.filter((g) => g.p2p).map((g) => renderGroup(g))}
+            </>
+          )}
+          {groups.some((g) => g.comm) && (
+            <>
+              <div className="navhdr navsub" title="Messageries et logiciels de communication détectés : Session…">Communications</div>
+              <div
+                className={"node child" + (sel?.kind === "comms" ? " sel" : "")}
+                onClick={() => setSel({ kind: "comms" })}
+                title="Une ligne par compte : logiciel, version, installation, première et dernière activité, conversations, messages"
+              >💬 Synthèse communications <span className="count">({resCounts.comms ?? 0})</span></div>
+              {groups.filter((g) => g.comm).map((g) => renderGroup(g))}
             </>
           )}
           {groups.some((g) => g.system) && (
