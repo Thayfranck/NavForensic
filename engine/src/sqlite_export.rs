@@ -187,6 +187,49 @@ pub const BIBLIOTHEQUE: &[(&str, &str, &str, &str)] = &[
     ("Comptes", "Identifiants enregistrés",
      "Sites pour lesquels un identifiant est mémorisé (sans mot de passe).",
      "SELECT navigateur, coalesce(json_extract(valeurs,'$.\"URL origine\"'), json_extract(valeurs,'$.Hote')) AS site, json_extract(valeurs,'$.\"Nom utilisateur\"') AS utilisateur, json_extract(valeurs,'$.Utilisations') AS utilisations FROM v_lignes WHERE categorie LIKE 'Identifiants%' ORDER BY site;"),
+    // --- Traces et profils complémentaires (2.30) ----------------------------------------------
+    ("Navigation", "Chemins de navigation (recherche vers page)",
+     "Suites de pages reconstituées (recherche → site → page) à partir des visites.",
+     "SELECT navigateur, json_extract(valeurs,'$.Depart') AS depart, json_extract(valeurs,'$.Arrivee') AS arrivee, json_extract(valeurs,'$.Etapes') AS etapes, json_extract(valeurs,'$.Chemin') AS chemin, datetime(CAST(json_extract(valeurs,'$.Date') AS INTEGER)/1000,'unixepoch') AS date_utc FROM v_lignes WHERE categorie = 'Chemins de navigation' ORDER BY etapes DESC;"),
+    ("Traces après effacement", "Liens visités absents de l'historique (Visited Links)",
+     "URL dont l'empreinte figure dans Visited Links mais qui ne sont plus dans l'historique : visite effacée.",
+     "SELECT navigateur, json_extract(valeurs,'$.URL') AS url, json_extract(valeurs,'$.\"Trouvee dans\"') AS trouvee_dans FROM v_lignes WHERE categorie = 'Liens visites (Visited Links)' AND json_extract(valeurs,'$.\"Dans l''historique\"') = 'Non' ORDER BY url;"),
+    ("Traces après effacement", "Interactions par site (DIPS)",
+     "Première et dernière interaction de l'utilisateur par site (Chromium DIPS) ; conservées après effacement de l'historique.",
+     "SELECT navigateur, json_extract(valeurs,'$.Site') AS site, datetime(CAST(json_extract(valeurs,'$.\"Premiere interaction\"') AS INTEGER)/1000,'unixepoch') AS premiere_utc, datetime(CAST(json_extract(valeurs,'$.\"Derniere interaction\"') AS INTEGER)/1000,'unixepoch') AS derniere_utc FROM v_lignes WHERE categorie = 'Interactions par site (DIPS)' ORDER BY derniere_utc DESC;"),
+    ("Médias", "Médias lus (Media History)",
+     "Titres lus par Chromium : artiste, album et temps regardé.",
+     "SELECT navigateur, json_extract(valeurs,'$.Titre') AS titre, json_extract(valeurs,'$.Artiste') AS artiste, json_extract(valeurs,'$.Album') AS album, json_extract(valeurs,'$.\"Temps regarde (s)\"') AS temps_regarde_s, json_extract(valeurs,'$.URL') AS url, datetime(CAST(json_extract(valeurs,'$.Date') AS INTEGER)/1000,'unixepoch') AS date_utc FROM v_lignes WHERE categorie IN ('Medias lus (sessions)','Medias lus (temps de visionnage)') ORDER BY date_utc DESC;"),
+    ("HTTPS", "Sites HTTPS mémorisés (HSTS)",
+     "Hôtes mémorisés en HSTS (empreintes retrouvées via l'historique et les cookies du profil).",
+     "SELECT navigateur, json_extract(valeurs,'$.Hote') AS hote, json_extract(valeurs,'$.Type') AS type, datetime(CAST(json_extract(valeurs,'$.\"Dernier acces\"') AS INTEGER)/1000,'unixepoch') AS dernier_acces_utc FROM v_lignes WHERE categorie = 'Sites HTTPS memorises (HSTS)' ORDER BY dernier_acces_utc DESC;"),
+    ("Réseau", "Serveurs contactés (HTTP/2, QUIC)",
+     "Serveurs avec lesquels le navigateur a négocié HTTP/2 ou QUIC, et site de premier niveau.",
+     "SELECT navigateur, json_extract(valeurs,'$.Serveur') AS serveur, json_extract(valeurs,'$.\"Protocoles alternatifs\"') AS protocoles, json_extract(valeurs,'$.\"Contexte (site de premier niveau)\"') AS contexte FROM v_lignes WHERE categorie = 'Serveurs contactes (Network Persistent State)' ORDER BY serveur;"),
+    ("Notifications", "Notifications (Windows et sites)",
+     "Notifications affichées par Windows (wpndatabase) et conservées par Chromium (Platform Notifications).",
+     "SELECT navigateur, categorie, json_extract(valeurs,'$.Application') AS application, json_extract(valeurs,'$.Origine') AS origine, json_extract(valeurs,'$.Texte') AS texte, datetime(CAST(json_extract(valeurs,'$.Date') AS INTEGER)/1000,'unixepoch') AS date_utc FROM v_lignes WHERE categorie IN ('Notifications Windows','Notifications des sites (Chromium)') ORDER BY date_utc DESC;"),
+    ("Cache", "Cache disque Firefox (cache2)",
+     "Éléments du cache disque Firefox : URL, dernière récupération, statut HTTP, type.",
+     "SELECT navigateur, json_extract(valeurs,'$.URL') AS url, datetime(CAST(json_extract(valeurs,'$.\"Derniere recuperation\"') AS INTEGER)/1000,'unixepoch') AS derniere_recup_utc, json_extract(valeurs,'$.\"Statut HTTP\"') AS statut, json_extract(valeurs,'$.Type') AS type FROM v_lignes WHERE categorie = 'Cache Firefox (cache2)' ORDER BY derniere_recup_utc DESC;"),
+    ("Navigation", "URLs saisies au clavier (registre TypedURLs)",
+     "Adresses tapées dans Internet Explorer / Edge Legacy (NTUSER.DAT).",
+     "SELECT navigateur, json_extract(valeurs,'$.URL') AS url, datetime(CAST(json_extract(valeurs,'$.\"Date saisie\"') AS INTEGER)/1000,'unixepoch') AS date_saisie_utc FROM v_lignes WHERE categorie = 'URLs saisies (registre TypedURLs)' ORDER BY date_saisie_utc DESC;"),
+    ("Synchronisation", "Visites synchronisées (autre appareil)",
+     "Visites reçues par la synchronisation du compte (faites sur un autre appareil).",
+     "SELECT navigateur, json_extract(valeurs,'$.URL') AS url, json_extract(valeurs,'$.\"Appareil d''origine (GUID)\"') AS appareil, datetime(CAST(json_extract(valeurs,'$.\"Date visite\"') AS INTEGER)/1000,'unixepoch') AS date_utc FROM v_lignes WHERE categorie = 'Visites' AND json_extract(valeurs,'$.Origine') LIKE 'Synchronisee%' ORDER BY date_utc DESC;"),
+    ("Temps passé", "Temps passé par page (Firefox)",
+     "Temps de lecture au premier plan et de frappe par page (moz_places_metadata).",
+     "SELECT navigateur, json_extract(valeurs,'$.URL') AS url, json_extract(valeurs,'$.\"Temps de lecture (s)\"') AS lecture_s, json_extract(valeurs,'$.\"Temps de frappe (s)\"') AS frappe_s, datetime(CAST(json_extract(valeurs,'$.Debut') AS INTEGER)/1000,'unixepoch') AS debut_utc FROM v_lignes WHERE categorie = 'Temps passe par page' ORDER BY lecture_s DESC;"),
+    ("Onglets", "Onglets d'autres appareils (iCloud)",
+     "Onglets ouverts sur les autres appareils du compte iCloud (Safari CloudTabs).",
+     "SELECT navigateur, json_extract(valeurs,'$.Appareil') AS appareil, json_extract(valeurs,'$.Titre') AS titre, json_extract(valeurs,'$.URL') AS url FROM v_lignes WHERE categorie = 'Onglets d''autres appareils (iCloud)' ORDER BY appareil;"),
+    ("P2P", "Partage et diffusion (fichiers envoyés)",
+     "Fichiers proposés ou envoyés à d'autres, du plus envoyé au moins (table partage_diffusion).",
+     "SELECT indice, logiciel, fichier, empreinte, octets_envoyes, demandes_recues, envois, datetime(derniere_activite/1000,'unixepoch') AS derniere_activite_utc, source FROM partage_diffusion ORDER BY octets_envoyes DESC;"),
+    ("P2P", "Du navigateur au logiciel P2P",
+     "Lien magnet/ed2k ou .torrent vu dans un navigateur puis retrouvé dans un logiciel P2P (table navigateur_vers_p2p).",
+     "SELECT lien, nom, navigateur, datetime(vu_dans_le_navigateur/1000,'unixepoch') AS vu_utc, url_ou_fichier, logiciel_p2p, trouve_dans, empreinte FROM navigateur_vers_p2p ORDER BY vu_utc DESC;"),
     ("Résultats cochés", "Tables des résultats exportés",
      "Tables res_… créées pour les résultats cochés à l'export (à interroger par SELECT * FROM <table>).",
      "SELECT name AS table_resultat FROM sqlite_master WHERE type = 'table' AND name LIKE 'res\\_%' ESCAPE '\\' ORDER BY name;"),
@@ -332,6 +375,11 @@ pub fn export_sqlite(
     write_rows(&tx, "domaines", crate::DOMAIN_COLUMNS, &dom)?;
     let med = crate::build_viewed_media(arts);
     write_rows(&tx, "medias_consultes", crate::MEDIA_VIEW_COLUMNS, &med)?;
+    // Vues P2P calculées (sans catégorie d'artefact propre).
+    let diff = crate::p2p::build_diffusion(arts);
+    write_rows(&tx, "partage_diffusion", crate::p2p::DIFFUSION_COLUMNS, &diff)?;
+    let chain = crate::p2p::build_browser_p2p(arts);
+    write_rows(&tx, "navigateur_vers_p2p", crate::p2p::CHAIN_COLUMNS, &chain)?;
     // Résultats cochés à l'export : une table « res_<id> » chacun.
     for sec in results {
         let cols: Vec<&str> = sec.columns.iter().map(String::as_str).collect();

@@ -1210,7 +1210,7 @@ const CHR_COLUMNS: &[&str] = &[
     "URL",
     "Identifiant",
     "Mot de passe",
-    "Déchiffré",
+    "Statut",
     "Créé",
     "Dernière utilisation",
     "Source (chemin)",
@@ -1246,7 +1246,7 @@ fn chromium_passwords(state: tauri::State<AppState>) -> Result<ViewData, String>
         if sources.is_empty() {
             return Err("Aucune base Login Data Chromium chargée.".into());
         }
-        let (rows, errors) = chromium_rows(&sources);
+        let (rows, errors, _) = chromium_rows(&sources);
         if rows.is_empty() && !errors.is_empty() {
             return Err(errors.join(" ; "));
         }
@@ -1255,22 +1255,41 @@ fn chromium_passwords(state: tauri::State<AppState>) -> Result<ViewData, String>
 }
 
 /// Lignes « Mots de passe Chromium » (métadonnées) et erreurs par base.
-fn chromium_rows(sources: &[(String, std::path::PathBuf)]) -> (Vec<Row>, Vec<String>) {
+/// Comptage des identifiants Chromium pour la mention au rapport.
+#[derive(Default)]
+struct ChrSummary {
+    total: usize,
+    decrypted: usize,
+    app_bound: usize,
+}
+
+fn chromium_rows(sources: &[(String, std::path::PathBuf)]) -> (Vec<Row>, Vec<String>, ChrSummary) {
     use nf::model::Cell;
     {
         let mut rows: Vec<Row> = Vec::new();
         let mut errors: Vec<String> = Vec::new();
+        let mut sum = ChrSummary::default();
         for (browser, path) in sources {
             match nf::read_chromium_logins(path) {
                 Ok(list) => {
                     for c in list {
+                        sum.total += 1;
+                        sum.decrypted += c.password.is_some() as usize;
+                        sum.app_bound += c.app_bound as usize;
+                        let statut = if c.password.is_some() {
+                            "Déchiffré"
+                        } else if c.app_bound {
+                            "App-bound (v20) — non déchiffrable"
+                        } else {
+                            "Chiffré"
+                        };
                         let mut r = Row::new();
                         r.set("Navigateur", Cell::text(browser.clone()));
                         r.set("URL", Cell::text(c.url));
                         r.set("Identifiant", Cell::text(c.username));
                         // Mot de passe déchiffré sur ce poste si possible, sinon état du champ.
                         r.set("Mot de passe", Cell::text(c.password.clone().unwrap_or_else(|| c.state.clone())));
-                        r.set("Déchiffré", Cell::text(if c.password.is_some() { "Oui" } else { "Non" }));
+                        r.set("Statut", Cell::text(statut));
                         r.set("Créé", Cell::opt_time(c.created_ms));
                         r.set("Dernière utilisation", Cell::opt_time(c.last_used_ms));
                         r.set("Source (chemin)", Cell::text(path.display().to_string()));
@@ -1281,7 +1300,7 @@ fn chromium_rows(sources: &[(String, std::path::PathBuf)]) -> (Vec<Row>, Vec<Str
                 Err(e) => errors.push(format!("{} : {e}", path.display())),
             }
         }
-        (rows, errors)
+        (rows, errors, sum)
     }
 }
 
@@ -1299,9 +1318,18 @@ fn report_extras(
     if o.include_passwords {
         v.push(Section::new("fxpw", "Mots de passe Firefox (dechiffres)", FX_COLUMNS, fx.to_vec(),
             "Identifiants dechiffres depuis key4.db + logins.json (copie de travail)."));
-        v.push(Section::new("chrpw", "Identifiants Chromium", CHR_COLUMNS,
-            chromium_rows(&chromium_sources(a)).0,
-            "Mots de passe dechiffres avec le compte Windows courant (DPAPI) quand la source est sur ce poste ; sinon etat du champ."));
+        let (chr_rows, _, s) = chromium_rows(&chromium_sources(a));
+        let chr_note = if s.app_bound > 0 {
+            format!(
+                "Mots de passe dechiffres avec le compte Windows courant (DPAPI) quand la source est sur ce poste. \
+                 {} identifiant(s) sur {} dechiffre(s). {} protege(s) par app-bound (Chrome / Edge >= 127, prefixe v20) : \
+                 la cle est liee au service d'elevation du navigateur, non recuperable depuis une image ; ces entrees sont listees avec l'etat du champ.",
+                s.decrypted, s.total, s.app_bound
+            )
+        } else {
+            "Mots de passe dechiffres avec le compte Windows courant (DPAPI) quand la source est sur ce poste ; sinon etat du champ.".to_string()
+        };
+        v.push(Section::new("chrpw", "Identifiants Chromium", CHR_COLUMNS, chr_rows, &chr_note));
     }
     if o.include_kwresults && !kw_terms.is_empty() {
         v.push(Section::new("kw", "Recherches par mots-cles", nf::SEARCH_KW_COLUMNS,

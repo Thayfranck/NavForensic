@@ -4,6 +4,28 @@ Toutes les modifications notables de NavForensics sont consignées ici.
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) ;
 le versionnement suit [SemVer](https://semver.org/lang/fr/) à partir de 2.x.
 
+## [2.30.2]
+
+### Ajouté
+- **Entrées app-bound (`v20`) détectées et comptées** : la vue mots de passe Chromium a une colonne
+  « Statut » (« Déchiffré », « Chiffré », « App-bound (v20) — non déchiffrable ») et le rapport
+  mentionne le nombre d'identifiants déchiffrés et le nombre protégés par app-bound (Chrome / Edge
+  ≥ 127). L'app-bound n'est pas contourné : le faire exige l'injection dans le navigateur ou le
+  masquage du binaire, écartés comme l'obfuscation.
+- **Export SQLite — nouvelles requêtes de la bibliothèque** : chemins de navigation, liens visités
+  absents de l'historique (Visited Links), interactions par site (DIPS), médias lus (Media History),
+  sites HTTPS mémorisés (HSTS), serveurs contactés, notifications (Windows et sites), cache Firefox,
+  URLs saisies (registre), visites synchronisées, temps passé par page, onglets iCloud, partage et
+  diffusion P2P, chaîne navigateur → P2P.
+- **Export SQLite — nouvelles tables** `partage_diffusion` et `navigateur_vers_p2p` (vues P2P
+  calculées, sans catégorie d'artefact propre).
+
+### Vérifié
+- Toutes les nouvelles vues de synthèse figurent dans tous les exports : CSV / XLSX de la vue
+  courante, rapport HTML / PDF / XLSX (sélecteur alimenté par `view_choices`), base SQLite (table
+  `lignes` pour les catégories, tables dédiées et `res_…` pour les vues calculées) et chronologie
+  Timesketch (types d'évènements « Effacement » et « Notification » inclus).
+
 ## [2.30.1]
 
 ### Ajouté

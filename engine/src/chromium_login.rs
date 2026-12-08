@@ -16,6 +16,8 @@ pub struct ChrLogin {
     pub state: String,
     /// Mot de passe déchiffré si possible sur ce poste (DPAPI + AES-GCM), sinon `None`.
     pub password: Option<String>,
+    /// Entrée chiffrée en app-bound (`v20`) : non déchiffrable hors du navigateur.
+    pub app_bound: bool,
     pub created_ms: Option<i64>,
     pub last_used_ms: Option<i64>,
 }
@@ -70,6 +72,7 @@ pub fn read_logins(path: &Path) -> Result<Vec<ChrLogin>, String> {
             username: user.unwrap_or_default(),
             state: password_state(&blob).to_string(),
             password: crate::chromium_crypt::decrypt_value(&blob, key.as_deref()),
+            app_bound: crate::chromium_crypt::is_app_bound(&blob),
             created_ms: created.and_then(from_webkit),
             last_used_ms: used.and_then(from_webkit),
         });

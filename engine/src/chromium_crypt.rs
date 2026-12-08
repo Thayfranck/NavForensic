@@ -16,6 +16,22 @@
 
 use std::path::Path;
 
+/// Vrai si la valeur est chiffrée en « app-bound » (préfixe `v20`, Chrome / Edge ≥ 127) :
+/// la clé est liée au service d'élévation du navigateur, non déchiffrable ici ni depuis une image.
+pub fn is_app_bound(blob: &[u8]) -> bool {
+    blob.len() >= 3 && &blob[..3] == b"v20"
+}
+
+/// Vrai si le profil active le chiffrement app-bound (clé présente dans `Local State`),
+/// même sans identifiant enregistré. Lu sans déchiffrer quoi que ce soit.
+pub fn app_bound_active(local_state: &Path) -> bool {
+    std::fs::read(local_state)
+        .ok()
+        .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
+        .map(|v| v["os_crypt"]["app_bound_encrypted_key"].is_string())
+        .unwrap_or(false)
+}
+
 /// Clé AES-256 d'un profil, lue dans `Local State` (déchiffrée par DPAPI).
 /// `None` si le fichier manque, n'est pas lisible, ou si DPAPI refuse (autre
 /// compte Windows, p. ex. une image montée ailleurs).
@@ -107,6 +123,20 @@ pub fn dpapi_decrypt(_blob: &[u8]) -> Option<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn detection_app_bound() {
+        assert!(is_app_bound(b"v20abcd"));
+        assert!(!is_app_bound(b"v10abcd"));
+        assert!(!is_app_bound(b"v2"));
+        let t = tempfile::tempdir().unwrap();
+        let ls = t.path().join("Local State");
+        std::fs::write(&ls, br#"{"os_crypt":{"app_bound_encrypted_key":"QVBQQ...","encrypted_key":"x"}}"#).unwrap();
+        assert!(app_bound_active(&ls));
+        std::fs::write(&ls, br#"{"os_crypt":{"encrypted_key":"x"}}"#).unwrap();
+        assert!(!app_bound_active(&ls));
+        assert!(!app_bound_active(&t.path().join("absent")));
+    }
 
     #[test]
     fn v20_et_vide_non_dechiffres() {
