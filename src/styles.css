@@ -125,9 +125,15 @@ tbody tr:nth-child(even) td { background: var(--even); }
 tbody tr:hover td { background: var(--hover); }
 tbody tr.cursor td { box-shadow: inset 0 1px 0 var(--accent), inset 0 -1px 0 var(--accent); }
 
-/* poignee de redimensionnement des colonnes */
-.col-resizer { background: transparent; transition: background .12s; }
-.col-resizer:hover { background: var(--accent); }
+/* poignee de redimensionnement : trait toujours visible au bord droit de chaque en-tete,
+   surligne au survol ; zone de saisie de 9 px pour l'attraper facilement. */
+.col-resizer::after {
+  content: ""; position: absolute; top: 6px; bottom: 6px; right: 3px; width: 2px;
+  border-radius: 1px; background: var(--headfg); opacity: .35; transition: opacity .12s, background .12s;
+}
+.col-resizer:hover::after { top: 0; bottom: 0; background: var(--accent); opacity: 1; }
+/* bord de colonne prolonge dans le corps du tableau */
+tbody td { border-right: 1px solid rgba(128,128,128,.12); }
 
 /* lignes marquees + zone de marquage */
 tbody tr.tagged td:first-child { box-shadow: inset 4px 0 0 #f59e0b; }

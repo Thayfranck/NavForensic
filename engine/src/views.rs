@@ -406,7 +406,12 @@ pub fn build_stats(arts: &[Artifact]) -> Vec<Row> {
     use std::collections::BTreeMap;
     let mut out: Vec<Row> = Vec::new();
 
-    // periode d'activite + volume total (balayage de toutes les cellules Time)
+    // Période : toutes les colonnes datées sauf les expirations (cookies jusqu'en 2395),
+    // et hors dates impossibles (valeurs quasi nulles lues comme 1970, futur lointain).
+    const MIN_PLAUSIBLE_MS: i64 = 788_918_400_000; // 1995-01-01 UTC
+    let max_plausible_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(i64::MAX, |d| d.as_millis() as i64 + 86_400_000);
     let mut min_ms = i64::MAX;
     let mut max_ms = i64::MIN;
     let mut total_rows: i64 = 0;
@@ -415,16 +420,12 @@ pub fn build_stats(arts: &[Artifact]) -> Vec<Row> {
         for cat in &art.categories {
             total_rows += cat.rows.len() as i64;
             *per_browser.entry(art.browser.clone()).or_insert(0) += cat.rows.len() as i64;
-            for r in &cat.rows {
-                for c in &cat.columns {
+            for c in cat.columns.iter().filter(|c| !c.to_lowercase().starts_with("expir")) {
+                for r in &cat.rows {
                     if let Some(Cell::Time(ms)) = r.get(c) {
-                        if *ms > 0 {
-                            if *ms < min_ms {
-                                min_ms = *ms;
-                            }
-                            if *ms > max_ms {
-                                max_ms = *ms;
-                            }
+                        if (MIN_PLAUSIBLE_MS..=max_plausible_ms).contains(ms) {
+                            min_ms = min_ms.min(*ms);
+                            max_ms = max_ms.max(*ms);
                         }
                     }
                 }
@@ -902,6 +903,37 @@ mod darkweb_tests {
         let top = build_top_domains(&[art]);
         assert_eq!(top[0].get("Visites").unwrap().as_search(), "2");
         assert_eq!(top[0].get("Rang").unwrap().as_search(), "1");
+    }
+
+    #[test]
+    fn stats_period_ignores_cookie_expiration() {
+        let mut visits = Category::new("Visites", &["URL", "Date visite"], vec![]);
+        let mut v = Row::new();
+        v.set("URL", Cell::text("https://example.com/"));
+        v.set("Date visite", Cell::Time(1_700_000_002_000));
+        visits.rows.push(v);
+        let mut junk = Row::new();
+        junk.set("Date visite", Cell::Time(520_000)); // 1970-01-01 00:08:40, valeur quasi nulle
+        visits.rows.push(junk);
+        let mut cookies = Category::new("Cookies", &["Hote", "Creation", "Expiration"], vec![]);
+        let mut c = Row::new();
+        c.set("Hote", Cell::text("example.com"));
+        c.set("Creation", Cell::Time(1_700_000_001_000));
+        c.set("Expiration", Cell::Time(13_469_364_821_000)); // 2396
+        cookies.rows.push(c);
+        let art = Artifact {
+            evidence: String::new(),
+            path: String::new(),
+            sha256: String::new(),
+            browser: "Chrome".into(),
+            kind: String::new(),
+            categories: vec![visits, cookies],
+            notes: vec![],
+        };
+        let stats = build_stats(&[art]);
+        let get = |d: &str| stats.iter().find(|r| r.get("Detail").unwrap().as_search() == d).and_then(|r| r.get("Valeur")?.time_ms());
+        assert_eq!(get("Premiere activite datee"), Some(1_700_000_001_000));
+        assert_eq!(get("Derniere activite datee"), Some(1_700_000_002_000));
     }
 }
 
@@ -1995,12 +2027,129 @@ pub const MERGED_VIEWS: &[(&str, &str, &[&str])] = &[
     ("zone", "Origine des telechargements", &[crate::zone::ZONE_CATEGORY]),
     ("cacheidx", "Cache (index)", &[crate::cache::CACHE_CATEGORY]),
     ("idb", "Applications web (IndexedDB)", &[crate::indexeddb::IDB_CATEGORY]),
+    // Vue calculée (`build_url_insights`), pas une fusion de catégories.
+    ("urls", "URL decodees", &[]),
 ];
+
+pub const URL_INSIGHT_COLUMNS: &[&str] = &["Navigateur", "Type", "Element", "Details", "Date", "URL", "Source"];
+
+/// « 1h2m3s », « 90s », « 90 » → secondes.
+fn yt_seconds(t: &str) -> Option<u64> {
+    if let Ok(n) = t.parse() {
+        return Some(n);
+    }
+    let (mut total, mut num) = (0u64, String::new());
+    for c in t.chars() {
+        match c {
+            '0'..='9' => num.push(c),
+            'h' | 'm' | 's' => {
+                let n: u64 = num.parse().ok()?;
+                total += n * match c { 'h' => 3600, 'm' => 60, _ => 1 };
+                num.clear();
+            }
+            _ => return None,
+        }
+    }
+    num.is_empty().then_some(total)
+}
+
+fn hms(s: u64) -> String {
+    if s >= 3600 { format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60) } else { format!("{}:{:02}", s / 60, s % 60) }
+}
+
+/// Lecture d'une URL : (type, élément, détails), ou None si rien à décoder.
+pub(crate) fn decode_url(url: &str) -> Option<(&'static str, String, String)> {
+    let lu = url.to_lowercase();
+    if lu.starts_with("magnet:") {
+        let p = |k: &[&str]| query_param(url, k).unwrap_or_default();
+        let ih = p(&["xt"]).rsplit(':').next().unwrap_or("").to_string();
+        return Some(("Lien magnet", p(&["dn"]), format!("info-hash {ih}")));
+    }
+    if lu.starts_with("ed2k://|file|") {
+        let mut it = url[13..].split('|');
+        let (name, size, hash) = (it.next()?, it.next().unwrap_or(""), it.next().unwrap_or(""));
+        return Some(("Lien ed2k", url_decode(name), format!("{size} octets, hash {}", hash.to_uppercase())));
+    }
+    let host = host_of(url);
+    let path = url.split("://").nth(1).unwrap_or(url).split_once('/').map_or("", |(_, p)| p);
+    let path = path.split(['?', '#']).next().unwrap_or("");
+    if host.ends_with("youtube.com") || host == "youtu.be" {
+        let id = if host == "youtu.be" {
+            path.to_string()
+        } else if let Some(s) = path.strip_prefix("shorts/") {
+            s.to_string()
+        } else if path == "watch" {
+            query_param(url, &["v"])?
+        } else {
+            return None;
+        };
+        // La position peut aussi figurer dans le fragment (#t=1m30s).
+        let t = query_param(url, &["t", "start"]).or_else(|| url.split_once("#t=").map(|(_, t)| t.to_string()));
+        let at = t.as_deref().map(|t| t.trim_end_matches('s')).and_then(|t| yt_seconds(t).or_else(|| yt_seconds(&format!("{t}s"))));
+        let det = at.map_or(String::new(), |s| format!("position {}", hms(s)));
+        return Some(("Video YouTube", id, det));
+    }
+    let maps = (host.starts_with("www.google.") || host.starts_with("google.") || host.starts_with("maps.google.")) && path.starts_with("maps")
+        || host == "maps.app.goo.gl";
+    if maps {
+        let parts: Vec<String> = path.split('/').skip(1).map(url_decode).collect();
+        let coords = url.split_once("/@").map(|(_, c)| c.split(['/', '?']).next().unwrap_or("").to_string()).unwrap_or_default();
+        let (kind, elem) = match parts.first().map(String::as_str) {
+            Some("dir") => {
+                let steps: Vec<&str> = parts[1..].iter().map(|s| s.trim()).take_while(|s| !s.starts_with('@') && !s.starts_with("data=")).filter(|s| !s.is_empty()).collect();
+                ("Itineraire Google Maps", steps.join(" → "))
+            }
+            Some("place") => ("Lieu Google Maps", parts.get(1).cloned().unwrap_or_default()),
+            Some("search") => ("Recherche Google Maps", parts.get(1).cloned().unwrap_or_default()),
+            _ => match query_param(url, &["q", "daddr", "destination"]) {
+                Some(q) => ("Recherche Google Maps", q),
+                None if !coords.is_empty() => ("Carte Google Maps", String::new()),
+                None => return None,
+            },
+        };
+        let det = if coords.is_empty() { String::new() } else { format!("@{coords}") };
+        return Some((kind, elem, det));
+    }
+    None
+}
+
+/// Liens magnet / ed2k, vidéos YouTube (position) et Google Maps (itinéraires, lieux).
+pub fn build_url_insights(arts: &[Artifact]) -> Vec<Row> {
+    let mut seen = std::collections::HashSet::new();
+    let mut out = Vec::new();
+    for art in arts {
+        for cat in art.categories.iter().filter(|c| c.columns.iter().any(|c| c == "URL")) {
+            for r in &cat.rows {
+                let url = r.get("URL").map(|c| c.as_search()).unwrap_or_default();
+                let Some((kind, elem, det)) = decode_url(&url) else { continue };
+                let date = row_first_time(r, &cat.columns);
+                if !seen.insert((art.evidence.clone(), art.path.clone(), url.clone(), date)) {
+                    continue;
+                }
+                let mut rr = Row::new();
+                rr.set("Navigateur", Cell::text(browser_label(art)));
+                rr.set("_chemin", Cell::text(art.path.clone()));
+                rr.set("Type", Cell::text(kind));
+                rr.set("Element", Cell::text(elem));
+                rr.set("Details", Cell::text(det));
+                rr.set("Date", date.map(Cell::Time).unwrap_or(Cell::Null));
+                rr.set("URL", Cell::text(url));
+                rr.set("Source", Cell::text(&art.evidence));
+                out.push(rr);
+            }
+        }
+    }
+    out.sort_by_key(|r| std::cmp::Reverse(r.get("Date").and_then(|c| c.time_ms()).unwrap_or(i64::MIN)));
+    out
+}
 
 /// Lignes des catégories de la vue `key`, toutes sources confondues, avec
 /// navigateur et source ; colonnes = union dans l'ordre d'apparition.
 pub fn build_merged(arts: &[Artifact], key: &str) -> Option<(Vec<String>, Vec<Row>)> {
     let (_, _, cats) = MERGED_VIEWS.iter().find(|(k, _, _)| *k == key)?;
+    if key == "urls" {
+        return Some((URL_INSIGHT_COLUMNS.iter().map(|c| c.to_string()).collect(), build_url_insights(arts)));
+    }
     let mut cols: Vec<String> = vec!["Navigateur".into()];
     let mut rows = Vec::new();
     for a in arts {
@@ -2031,4 +2180,43 @@ pub fn build_merged(arts: &[Artifact], key: &str) -> Option<(Vec<String>, Vec<Ro
     }
     cols.push("Source".into());
     Some((cols, rows))
+}
+
+#[cfg(test)]
+mod url_insight_tests {
+    use super::decode_url;
+
+    fn d(u: &str) -> (String, String, String) {
+        decode_url(u).map(|(k, e, x)| (k.to_string(), e, x)).unwrap_or_default()
+    }
+
+    #[test]
+    fn youtube() {
+        assert_eq!(d("https://www.youtube.com/watch?v=abc123&t=90"), ("Video YouTube".into(), "abc123".into(), "position 1:30".into()));
+        assert_eq!(d("https://youtu.be/abc123?t=1h2m3s").2, "position 1:02:03");
+        assert_eq!(d("https://www.youtube.com/watch?v=abc#t=1m5s").2, "position 1:05");
+        assert_eq!(d("https://m.youtube.com/shorts/xyz").1, "xyz");
+        assert_eq!(d("https://www.youtube.com/watch?v=abc").2, "");
+        assert!(decode_url("https://www.youtube.com/results?search_query=x").is_none());
+    }
+
+    #[test]
+    fn maps() {
+        let (k, e, x) = d("https://www.google.fr/maps/dir/Gare+de+Lyon,+Paris/Rue+de+Rivoli/@48.85,2.35,14z/data=!4m2");
+        assert_eq!((k.as_str(), e.as_str(), x.as_str()), ("Itineraire Google Maps", "Gare de Lyon, Paris → Rue de Rivoli", "@48.85,2.35,14z"));
+        assert_eq!(d("https://www.google.com/maps/place/Tour+Eiffel/@48.8,2.29,17z").1, "Tour Eiffel");
+        assert_eq!(d("https://www.google.com/maps/search/pharmacie").0, "Recherche Google Maps");
+        assert_eq!(d("https://maps.google.com/maps?q=Lyon").1, "Lyon");
+        assert!(decode_url("https://www.google.com/search?q=maps").is_none());
+    }
+
+    #[test]
+    fn p2p_links() {
+        let (k, e, x) = d("magnet:?xt=urn:btih:ABCDEF0123&dn=Film+2026.mkv&tr=udp://t");
+        assert_eq!((k.as_str(), e.as_str(), x.as_str()), ("Lien magnet", "Film 2026.mkv", "info-hash ABCDEF0123"));
+        let (k, e, x) = d("ed2k://|file|mon%20film.avi|1024|31d6cfe0d16ae931b73c59d7e0c089c0|/");
+        assert_eq!((k.as_str(), e.as_str()), ("Lien ed2k", "mon film.avi"));
+        assert_eq!(x, "1024 octets, hash 31D6CFE0D16AE931B73C59D7E0C089C0");
+        assert!(decode_url("https://exemple.fr/").is_none());
+    }
 }

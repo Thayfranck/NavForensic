@@ -29,6 +29,8 @@ pub struct Entry {
     pub is_dir: bool,
     pub(crate) first: u32,
     pub size: u64,
+    /// Dernière modification (ms Unix) ; FAT ne stocke pas de fuseau : heure de l'appareil lue comme UTC.
+    pub modified: Option<i64>,
     /// exFAT « NoFatChain » : clusters contigus, la FAT n'est pas consultée.
     contig: bool,
 }
@@ -222,6 +224,13 @@ impl<T: Read + Seek> FatFs<T> {
     }
 }
 
+/// Date + heure DOS (FAT, exFAT) → ms Unix, décalage UTC en minutes.
+fn dos_ms(date: u64, time: u64, offset_min: i64) -> Option<i64> {
+    let d = chrono::NaiveDate::from_ymd_opt(1980 + (date >> 9) as i32, ((date >> 5) & 0xF) as u32, (date & 0x1F) as u32)?;
+    let t = d.and_hms_opt((time >> 11) as u32, ((time >> 5) & 0x3F) as u32, ((time & 0x1F) * 2) as u32)?;
+    Some(t.and_utc().timestamp_millis() - offset_min * 60_000)
+}
+
 fn utf16(units: &[u16]) -> String {
     let end = units.iter().position(|&u| u == 0 || u == 0xFFFF).unwrap_or(units.len());
     String::from_utf16_lossy(&units[..end])
@@ -277,6 +286,7 @@ fn parse_fat(raw: &[u8], fat32: bool) -> Vec<Entry> {
             is_dir: attr & 0x10 != 0,
             first: (hi | le16(e, 26)) as u32,
             size: le32(e, 28),
+            modified: dos_ms(le16(e, 24), le16(e, 22), 0),
             contig: false,
         });
     }
@@ -314,6 +324,8 @@ fn parse_exfat(raw: &[u8]) -> Vec<Entry> {
             is_dir: le16(e, 4) & 0x10 != 0,
             first: le32(s, 20) as u32,
             size: le32(s, 24) | (le32(s, 28) << 32),
+            // Horodatage de modification (offset 12) ; octet 23 : décalage UTC par quarts d'heure si bit 7.
+            modified: dos_ms(le32(e, 12) >> 16, le32(e, 12) & 0xFFFF, if e[23] & 0x80 != 0 { ((((e[23] & 0x7F) << 1) as i8) >> 1) as i64 * 15 } else { 0 }),
             contig: s[1] & 0x02 != 0,
         });
         i += 1 + secondary;
@@ -439,5 +451,17 @@ mod tests {
         let data = fs.read(&root[0], u64::MAX).unwrap();
         assert_eq!(data.len(), 700);
         assert!(data.iter().all(|&c| c == b'Z'));
+    }
+}
+
+#[cfg(test)]
+mod date_tests {
+    #[test]
+    fn dos_dates() {
+        // 2024-03-15 13:45:30 : date (44<<9 | 3<<5 | 15), heure (13<<11 | 45<<5 | 15)
+        let (d, t) = ((44 << 9) | (3 << 5) | 15, (13 << 11) | (45 << 5) | 15);
+        assert_eq!(super::dos_ms(d, t, 0), Some(1_710_510_330_000));
+        assert_eq!(super::dos_ms(d, t, 60), Some(1_710_510_330_000 - 3_600_000)); // UTC+1
+        assert_eq!(super::dos_ms(0, 0, 0), None); // champ vide
     }
 }

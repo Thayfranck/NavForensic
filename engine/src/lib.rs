@@ -39,6 +39,8 @@ pub mod indexeddb;
 pub mod social;
 pub mod uploads;
 pub mod p2p;
+pub mod winact;
+pub mod vss;
 pub mod registry;
 pub mod case;
 pub mod views;
@@ -133,8 +135,9 @@ pub fn browser_version_install(path: &str) -> (Option<String>, Option<i64>) {
             }
         }
     }
-    // Installation ≈ création du dossier de profil
-    if installed.is_none() {
+    // Installation ≈ création du dossier de profil, sauf pour une copie extraite d'une
+    // image (dossier temporaire créé à l'extraction : ce serait la date du jour).
+    if installed.is_none() && !profile.starts_with(std::env::temp_dir()) {
         if let Ok(meta) = std::fs::metadata(profile) {
             if let Ok(ct) = meta.created() {
                 if let Ok(d) = ct.duration_since(std::time::UNIX_EPOCH) {
@@ -150,6 +153,8 @@ pub fn browser_version_install(path: &str) -> (Option<String>, Option<i64>) {
 pub fn source_version_install(arts: &[Artifact], a: &Artifact) -> (Option<String>, Option<i64>) {
     if p2p::is_p2p(&a.browser) {
         p2p::version_install(arts, &a.browser)
+    } else if winact::is_winact(&a.browser) {
+        (None, None)
     } else {
         browser_version_install(&a.path)
     }
@@ -209,7 +214,7 @@ fn plist_kind(path: &Path) -> Option<&'static str> {
 }
 
 pub fn detect(path: &Path) -> Option<&'static str> {
-    if let Some(k) = p2p::detect(path) {
+    if let Some(k) = p2p::detect(path).or_else(|| winact::detect(path)) {
         return Some(k);
     }
     // Reconnaissance par nom : WebCacheV*.dat (base ESE IE/Edge Legacy), souvent
@@ -467,6 +472,12 @@ pub fn load_artifact(path_str: &str, evidence: Option<String>) -> Result<Artifac
         }
         return p2p::load(kind, path_str, evidence, sha256_file(path)?);
     }
+    if kind.starts_with("win_") {
+        let evidence = evidence.unwrap_or_else(|| path.file_name().and_then(|n| n.to_str()).unwrap_or("?").to_string());
+        // Dossiers chargés en bloc (Recent, Prefetch…) : empreinte par fichier dans les lignes.
+        let sha = if path.is_dir() { String::new() } else { sha256_file(path)? };
+        return winact::load(kind, path_str, evidence, sha);
+    }
     let (browser, kindlbl) = labels(kind);
     let mut browser = refine_browser(browser, path_str);
     if browser == "Firefox" {
@@ -566,6 +577,9 @@ fn carve_target(kind: &str) -> bool {
 
 pub fn scan_folder(folder: &str) -> Vec<String> {
     let mut found = Vec::new();
+    if winact::detect(Path::new(folder)).is_some() {
+        found.push(folder.to_string());
+    }
     let mut stack = vec![std::path::PathBuf::from(folder)];
     while let Some(d) = stack.pop() {
         if let Ok(entries) = std::fs::read_dir(&d) {
@@ -574,7 +588,17 @@ pub fn scan_folder(folder: &str) -> Vec<String> {
                     return found;
                 }
                 let p = entry.path();
-                if p.is_dir() {
+                // Jonctions et liens ignorés : sur une image montée, « Application Data »
+                // pointerait vers le disque du poste d'analyse (file_type() ne les suit pas).
+                let Ok(ft) = entry.file_type() else { continue };
+                if ft.is_symlink() {
+                    continue;
+                }
+                if ft.is_dir() {
+                    // Recent, Prefetch, Jump Lists : le dossier entier est une source.
+                    if winact::detect(&p).is_some() {
+                        found.push(p.to_string_lossy().to_string());
+                    }
                     stack.push(p);
                 } else if detect(&p).is_some() {
                     found.push(p.to_string_lossy().to_string());

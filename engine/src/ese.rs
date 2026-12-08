@@ -48,7 +48,7 @@ fn split_ie_user(url: Option<String>) -> (Option<String>, Option<String>) {
     (None, Some(u))
 }
 
-fn col<'a>(cols: &'a [(String, EseValue)], name: &str) -> Option<&'a EseValue> {
+pub(crate) fn col<'a>(cols: &'a [(String, EseValue)], name: &str) -> Option<&'a EseValue> {
     cols.iter().find(|(n, _)| n == name).map(|(_, v)| v)
 }
 
@@ -75,7 +75,7 @@ fn filetime_ms(v: &EseValue) -> Option<i64> {
     from_filetime(ticks)
 }
 
-fn count_val(v: &EseValue) -> Option<i64> {
+pub(crate) fn count_val(v: &EseValue) -> Option<i64> {
     match v {
         EseValue::U8(n) => Some(i64::from(*n)),
         EseValue::U16(n) => Some(i64::from(*n)),
@@ -88,7 +88,7 @@ fn count_val(v: &EseValue) -> Option<i64> {
     }
 }
 
-fn decode(data: &[u8], cols: &[ColumnDef], extended: bool) -> Option<Vec<(String, EseValue)>> {
+pub(crate) fn decode(data: &[u8], cols: &[ColumnDef], extended: bool) -> Option<Vec<(String, EseValue)>> {
     if extended {
         decode_ese_record(data, cols, true).ok()
     } else {

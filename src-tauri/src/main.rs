@@ -191,6 +191,8 @@ struct BrowserGroup {
     subs: Vec<SubGroup>,
     /// Logiciel P2P (bloc « P2P » du volet) : version et date d'installation.
     p2p: bool,
+    /// Traces système Windows (bloc « Activité Windows » du volet).
+    system: bool,
     version: Option<String>,
     installed: Option<i64>,
 }
@@ -539,6 +541,7 @@ async fn open_case(app: tauri::AppHandle, path: String) -> Result<OpenedCase, St
         let file = nf::case::read_case(Path::new(&path))?;
         nf::cancel::reset();
         lock(&state.arts).clear();
+        purge_extractions();
         lock_kw(&state.kw_results).clear();
         lock_terms(&state.kw_terms).clear();
         lock_kw(&state.ioc_results).clear();
@@ -618,6 +621,7 @@ fn clear(state: tauri::State<AppState>) -> Result<(), String> {
         lock_terms(kwterms).clear();
         lock_kw(iocres).clear();
         lock_kw(fxres).clear();
+        purge_extractions();
     })
 }
 
@@ -731,8 +735,9 @@ fn browser_groups(state: tauri::State<AppState>) -> Result<Vec<BrowserGroup>, St
         }
         let mut groups: Vec<BrowserGroup> = Vec::new();
         for b in &browsers {
-            if nf::p2p::is_p2p(b) {
-                // P2P : un sous-onglet par artefact (catégorie), Installation d'abord.
+            let system = nf::winact::is_winact(b);
+            if nf::p2p::is_p2p(b) || system {
+                // P2P / activité Windows : un sous-onglet par artefact (catégorie), Installation d'abord.
                 let mut subs: Vec<SubGroup> = Vec::new();
                 for (ai, art) in a.iter().enumerate().filter(|(_, x)| &x.browser == b) {
                     for (ci, cat) in art.categories.iter().enumerate() {
@@ -751,8 +756,8 @@ fn browser_groups(state: tauri::State<AppState>) -> Result<Vec<BrowserGroup>, St
                     }
                 }
                 subs.sort_by_key(|s| s.name != nf::p2p::CAT_INSTALL);
-                let (version, installed) = nf::p2p::version_install(&a, b);
-                groups.push(BrowserGroup { browser: b.clone(), subs, p2p: true, version, installed });
+                let (version, installed) = if system { (None, None) } else { nf::p2p::version_install(&a, b) };
+                groups.push(BrowserGroup { browser: b.clone(), subs, p2p: !system, system, version, installed });
                 continue;
             }
             let mut buckets: Vec<(String, Vec<SubItem>)> = nf::SUBCATEGORY_ORDER
@@ -800,6 +805,7 @@ fn browser_groups(state: tauri::State<AppState>) -> Result<Vec<BrowserGroup>, St
                 browser: b.clone(),
                 subs,
                 p2p: false,
+                system: false,
                 version: None,
                 installed: None,
             });
@@ -1619,7 +1625,9 @@ async fn autodetect(app: tauri::AppHandle) -> Result<LoadSummary, String> {
         let tmp = std::env::temp_dir().join(format!("navforensics_p2p_{}", std::process::id()));
         let drive = std::env::var("SystemDrive").unwrap_or_else(|_| "C:".into()) + "\\";
         let mut found = Vec::new();
-        nf::p2p::collect(&mut nf::deepscan::LocalDir(drive.into()), &tmp, &mut found);
+        nf::p2p::collect(&mut nf::deepscan::LocalDir(drive.clone().into()), &tmp, &mut found);
+        // Activité Windows : ActivitiesCache.db est souvent verrouillée en live, ignorée alors.
+        nf::winact::collect(&mut nf::deepscan::LocalDir(drive.into()), &tmp, &mut found);
         paths.extend(found.iter().map(|p| p.to_string_lossy().into_owned()));
         let reg = nf::p2p::live_registry();
         let n_reg = reg.len();
@@ -2039,8 +2047,21 @@ fn init_panic_log() {
     }));
 }
 
+/// Supprime les fichiers extraits des images (`%TEMP%\navforensics_*`) : bases, cookies et
+/// identifiants du scellé ne doivent pas rester sur le poste. Appelé quand plus aucune
+/// source ne les référence (démarrage, « Tout effacer », ouverture d'un cas).
+fn purge_extractions() {
+    let Ok(rd) = std::fs::read_dir(std::env::temp_dir()) else { return };
+    for e in rd.flatten() {
+        if e.file_name().to_string_lossy().starts_with("navforensics_") && e.file_type().is_ok_and(|t| t.is_dir()) {
+            let _ = std::fs::remove_dir_all(e.path());
+        }
+    }
+}
+
 fn main() {
     init_panic_log();
+    purge_extractions();
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())

@@ -1,6 +1,6 @@
-# NavForensics 2.27.0 (Tauri + React)
+# NavForensics 2.28.1 (Tauri + React)
 
-NavForensics est une application de bureau forensique écrite en Rust (Tauri 2) + React/TypeScript. Elle lit **en lecture seule** les bases de données des navigateurs extraites via X-Ways ou d'une image E01 (Chromium, Firefox, Safari, Internet Explorer / Edge Legacy, sur bureau comme sur mobile) ainsi que les artefacts des **logiciels P2P** (eMule, Shareaza, clients BitTorrent…), en tire des vues d'analyse (chronologie interactive, domaines, identité, géolocalisations, téléchargements, VPN, crypto-actifs, mots de passe Firefox, etc.), **récupère les enregistrements supprimés** par carving SQLite, et génère un rapport horodaté — **HTML ou PDF** — avec empreinte **SHA-256** pour chaque export.
+NavForensics est une application de bureau forensique écrite en Rust (Tauri 2) + React/TypeScript. Elle lit **en lecture seule** les bases de données des navigateurs extraites via X-Ways ou d'une image E01 (Chromium, Firefox, Safari, Internet Explorer / Edge Legacy, sur bureau comme sur mobile) ainsi que les artefacts des **logiciels P2P** (eMule, Shareaza, clients BitTorrent…) et l'**activité Windows** (Prefetch, Amcache, raccourcis LNK, Jump Lists, Timeline), y compris dans les **clichés instantanés (VSS)**, en tire des vues d'analyse (chronologie interactive, domaines, identité, géolocalisations, téléchargements, VPN, crypto-actifs, mots de passe Firefox, etc.), **récupère les enregistrements supprimés** par carving SQLite, et génère un rapport horodaté — **HTML ou PDF** — avec empreinte **SHA-256** pour chaque export.
 
 Historique détaillé des versions : voir [CHANGELOG.md](CHANGELOG.md).
 
@@ -20,6 +20,8 @@ navforensics-tauri/
 │   │   ├── ad1.rs           images logiques AD1 (FTK Imager), crate `ad1-core`
 │   │   ├── p2p.rs           logiciels P2P : eMule/aMule (.met), Shareaza (CArchive), BitTorrent (bencode)
 │   │   ├── registry.rs      registre Windows : ruches hors ligne (regf) et registre de la machine
+│   │   ├── winact.rs        activité Windows : Timeline, LNK, Jump Lists, Prefetch, Amcache, SRUM
+│   │   ├── vss.rs           clichés instantanés de volume (VSS) : reconstitution bloc par bloc
 │   │   ├── carve.rs         carving SQLite : récupération des enregistrements supprimés
 │   │   ├── crypto.rs        crypto-actifs (adresses, plateformes, phrases mnémoniques)
 │   │   ├── firefox_login.rs déchiffrement des identifiants Firefox (NSS : key4.db, logins.json)
@@ -52,7 +54,11 @@ Le cœur Rust est indépendant de Tauri : `cargo test -p navforensics-engine` va
 
 - Lecture seule sur copie, avec les sidecars `-wal` / `-shm`.
 - SHA-256 de chaque source **et de chaque fichier exporté** (CSV, XLSX, base SQLite, rapport HTML, rapport PDF).
-- Horodatages convertis par navigateur ; valeurs brutes conservées (détail).
+- Horodatages convertis par navigateur ; valeurs brutes conservées (détail). Une date antérieure à 1990 est traitée comme absente (champ vide ou nul : « 1601 », « 1970 »).
+- Les fichiers extraits d'une image gardent leur date de modification d'origine (NTFS, FAT/exFAT, ext4, AD1) ; une copie extraite ne reçoit pas de date d'installation déduite de son dossier temporaire.
+- Les extractions temporaires (`%TEMP%
+avforensics_*`) sont supprimées au démarrage, à « Tout effacer » et à l'ouverture d'un cas.
+- Le parcours d'un dossier ne suit ni les jonctions ni les liens symboliques : sur une image montée, il ne sort pas du scellé vers le disque du poste.
 - **Déchiffrement limité aux identifiants Firefox** : seul le module « Mots de passe Firefox » déchiffre des secrets. Il ne s'applique qu'à la demande, sur une copie, avec le mot de passe maître fourni par l'opérateur (vide si le profil n'en a pas). Les autres secrets (cookies chiffrés, mots de passe Chromium) ne sont pas déchiffrés.
 
 ## Installation rapide (scripts)
@@ -145,6 +151,8 @@ Plusieurs images peuvent être chargées en une fois. **Fichier › Ajouter une 
 
 **Fichier de cas (`.nfcase`)** : Fichier › Enregistrer le cas conserve les sources, les informations du dossier, les marquages et les empreintes SHA-256 ; Ouvrir un cas recharge tout et signale les sources introuvables ou dont l'empreinte a changé.
 
+**Clichés instantanés (VSS)** : chaque cliché d'un volume NTFS est relu comme un volume à part (le cliché, puis les zones de différences des clichés plus récents, puis le volume actuel) ; navigateurs, P2P et activité Windows y sont extraits et leurs sources portent `VSS1_date` dans le chemin — historiques et bases tels qu'ils étaient avant un effacement. Lecteur validé sur données de synthèse, à confirmer sur image réelle avec clichés.
+
 Limites : une image E01 est lue pour ses volumes NTFS (Windows), ext4 (Android, données applicatives) et FAT12/16/32/exFAT (clés USB, cartes SD : tout dossier contenant un profil de navigateur est extrait, y compris les navigateurs portables). Les volumes **APFS** (iOS, macOS) et **F2FS** (Android récent) sont détectés mais ne sont pas lus : pour ces artefacts, extraire le système de fichiers (Cellebrite FFS, GrayKey, checkm8…) puis l'ouvrir avec « Dossier ». Le panneau d'aide liste les chemins à extraire.
 
 ### Logiciels P2P
@@ -160,6 +168,17 @@ Bloc **« P2P »** dans la colonne de gauche, sous les navigateurs, affiché dè
 - **Ce poste** : l'auto-détection cherche aussi les fichiers P2P (Users, Program Files) et lit le registre de la machine.
 - Limites : journaux de transactions des ruches non rejoués ; `UsrClass.dat` non lu sur une image ; fichiers chiffrés d'Ares non pris en charge ; dates du journal qBittorrent en heure locale du poste.
 
+### Activité Windows
+
+Bloc **« Activité Windows »** dans la colonne de gauche (images E01 / VHD / AD1, dossiers, « Ce poste ») ; `Recent`, `Prefetch` et les dossiers de Jump Lists forment chacun **une seule source**.
+
+- **Prefetch** (`Windows\Prefetch\*.pf`, versions XP à 11, compressés « MAM » décompressés par l'API Windows) : programme, nombre d'exécutions, dernière exécution et les 7 précédentes, documents de l'utilisateur chargés au lancement.
+- **Amcache.hve** : exécutables vus par le système (chemin, SHA-1, éditeur, produit, version, date de compilation), même supprimés depuis, et applications installées (formats Windows 10+ et 7/8).
+- **Raccourcis LNK** (`Recent\*.lnk`) : cible et ses dates, arguments, volume (type, numéro de série, nom), machine NetBIOS et adresse MAC d'origine, SHA-256 de chaque raccourci.
+- **Jump Lists** (`AutomaticDestinations` conteneur OLE + DestList Windows 7 à 11, `CustomDestinations`) : éléments récents par application, dernier accès, nombre d'accès, épinglage, machine.
+- **Windows Timeline** (`ActivitiesCache.db`) : applications, fichiers et pages ouverts, durée au premier plan, presse-papiers synchronisé ; utile sur Windows 10 (Windows 11 n'y garde que des activités système).
+- Limites : **SRUM** (`SRUDB.dat`) est repéré mais pas encore lu (base ESE à pages de 4 Kio) ; en live, Prefetch, Amcache et SRUM sont verrouillés ou réservés aux administrateurs et sont ignorés.
+
 ### Chemins de profils (aide intégrée)
 
 Le panneau d'aide donne le référentiel des chemins de profils :
@@ -169,6 +188,7 @@ Le panneau d'aide donne le référentiel des chemins de profils :
 ### Vues de synthèse
 
 - **Chronologie interactive** : frise de sélection sous les courbes multi-séries (type d'évènement), zoom à la molette ou au double-clic, sélection à la souris, déplacement au clic droit, infobulles au survol (date, nombre, détail par série), passage aux barres verticales sous 3 jours de fenêtre, axe de dates qui s'adapte au zoom. La frise est disponible sur toutes les vues datées (historiques, visites, termes recherchés, téléchargements…) et filtre le tableau.
+- **URL décodées** : liens magnet et ed2k ouverts dans le navigateur, vidéos YouTube avec la position de lecture, Google Maps (itinéraires étape par étape, lieux, recherches, coordonnées).
 - Regroupement par domaine, statistiques, histogramme horaire, termes recherchés, cookies Google Analytics, services en ligne, liens signalés.
 - **Pattern of life** : heatmap jour × heure (24 h), selon le fuseau de la barre d'outils (UTC / locale).
 
@@ -248,6 +268,8 @@ Bibliothèque de requêtes (table `bibliotheque`) couvrant aussi les ajouts réc
 
 ### Tableaux
 
+- En-têtes et ligne de filtres figés : ils restent visibles pendant le défilement, pour trier, filtrer ou redimensionner sans remonter en haut du tableau.
+- Bord de colonne visible : un trait au bord droit de chaque en-tête (surligné au survol) marque la poignée à glisser pour élargir ou rétrécir la colonne ; les bords se prolongent dans les lignes.
 - Colonnes déplaçables par glisser-déposer de l'en-tête ; l'ordre est mémorisé par type de vue.
 - Filtre texte par colonne (ligne sous les en-têtes), cumulable avec les autres filtres.
 - Double-clic sur la poignée à droite d'un en-tête : la colonne s'ajuste à la largeur de son texte le plus long.

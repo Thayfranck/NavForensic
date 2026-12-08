@@ -99,6 +99,25 @@ fn open_ntfs(img: &Image, base: u64, len: u64) -> R<NtfsFs<OffsetReaderAny>> {
     NtfsFs::open(reader).map_err(|e| e.to_string())
 }
 
+/// Clichés instantanés (VSS) d'un volume NTFS, du plus ancien au plus récent :
+/// (nom de dossier, libellé, système de fichiers du volume à la date du cliché).
+fn ntfs_snapshots(img: &Image, base: u64, len: u64) -> Vec<(String, String, NtfsFs<OffsetReaderAny>)> {
+    let Ok(mut r) = open_window(img, base, len) else { return vec![] };
+    let snaps = crate::vss::list(&mut r);
+    let mut out = Vec::new();
+    for (i, s) in snaps.iter().enumerate() {
+        let when = s.created.and_then(chrono::DateTime::from_timestamp_millis);
+        let dir = format!("VSS{}_{}", i + 1, when.map_or("date-inconnue".into(), |d| d.format("%Y-%m-%d_%Hh%M").to_string()));
+        let label = format!("cliché VSS {} du {}", i + 1, when.map_or("?".into(), |d| d.format("%d/%m/%Y %H:%M UTC").to_string()));
+        let Ok(w) = open_window(img, base, len) else { continue };
+        let Some(snap) = crate::vss::SnapshotReader::open(w, i) else { continue };
+        if let Ok(fs) = NtfsFs::open(OffsetReaderAny::Vss(Box::new(snap))) {
+            out.push((dir, label, fs));
+        }
+    }
+    out
+}
+
 /// Adaptateur : `ext4-view` lit par offset absolu dans la partition.
 struct ExtReader(OffsetReaderAny);
 
@@ -125,6 +144,8 @@ enum OffsetReaderAny {
     Ewf(Box<OffsetReader<EwfReader>>),
     Raw(OffsetReader<std::fs::File>),
     Vhd(OffsetReader<VDisk>),
+    /// Volume NTFS tel qu'il était à un cliché instantané (VSS).
+    Vss(Box<crate::vss::SnapshotReader<OffsetReaderAny>>),
 }
 
 impl Read for OffsetReaderAny {
@@ -133,6 +154,7 @@ impl Read for OffsetReaderAny {
             OffsetReaderAny::Ewf(r) => r.read(buf),
             OffsetReaderAny::Raw(r) => r.read(buf),
             OffsetReaderAny::Vhd(r) => r.read(buf),
+            OffsetReaderAny::Vss(r) => r.read(buf),
         }
     }
 }
@@ -142,6 +164,7 @@ impl Seek for OffsetReaderAny {
             OffsetReaderAny::Ewf(r) => r.seek(pos),
             OffsetReaderAny::Raw(r) => r.seek(pos),
             OffsetReaderAny::Vhd(r) => r.seek(pos),
+            OffsetReaderAny::Vss(r) => r.seek(pos),
         }
     }
 }
@@ -200,7 +223,8 @@ fn gpt_where(img: &Image, want: fn(&Image, u64) -> bool) -> Vec<(u64, u64)> {
     }
     let entry_lba = le64(&hdr, 72);
     let num = le32(&hdr, 80).min(256) as usize;
-    let esize = le32(&hdr, 84).max(128) as usize;
+    // Spec : 128 × 2^n ; plafonnée pour qu'un en-tête corrompu ne demande pas des Go de mémoire.
+    let esize = le32(&hdr, 84).clamp(128, 4096) as usize;
     let mut buf = vec![0u8; num * esize];
     if img.read_at(entry_lba * SECTOR, &mut buf).is_err() {
         return out;
@@ -283,6 +307,10 @@ fn list_dir_sized(fs: &NtfsFs<OffsetReaderAny>, path: &str, keep: fn(&str, &str)
         std::collections::BTreeMap::new();
     for e in entries {
         if let Some(fnm) = e.file_name {
+            // Nom court 8.3 seul (« JIMMYW~1 ») : doublon du nom Win32 du même fichier.
+            if fnm.is_dos_namespace() {
+                continue;
+            }
             let name = fnm.name;
             if name == "." || !keep(path, &name) {
                 continue;
@@ -337,7 +365,14 @@ fn ntfs_read(fs: &NtfsFs<OffsetReaderAny>, path: &str, stream: Option<&str>, cap
     fs.read_data_by_record(ntfs_resolve(fs, path)?, stream, cap as u64).ok()
 }
 
-/// Copie un fichier NTFS vers `dest` s'il existe. Renvoie true si copié.
+/// Date de modification ($FILE_NAME de l'index du dossier parent) d'un chemin NTFS.
+fn ntfs_mtime(fs: &NtfsFs<OffsetReaderAny>, path: &str) -> Option<i64> {
+    let (dir, name) = path.rsplit_once(['/', '\\']).unwrap_or(("", path));
+    list_dir_sized(fs, dir, keep_ntfs_name).into_iter().find(|e| e.0.eq_ignore_ascii_case(name))?.3
+}
+
+/// Copie un fichier NTFS vers `dest` s'il existe, avec sa date de modification d'origine.
+/// Renvoie true si copié.
 fn grab(fs: &NtfsFs<OffsetReaderAny>, path: &str, dest: &Path) -> bool {
     let data = match ntfs_read(fs, path, None, MAX_FILE) {
         Some(d) if !d.is_empty() => d,
@@ -346,7 +381,11 @@ fn grab(fs: &NtfsFs<OffsetReaderAny>, path: &str, dest: &Path) -> bool {
     if let Some(parent) = dest.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
-    std::fs::write(dest, data).is_ok()
+    let ok = std::fs::write(dest, data).is_ok();
+    if ok {
+        crate::p2p::set_mtime(dest, ntfs_mtime(fs, path));
+    }
+    ok
 }
 
 /// Fichiers SQLite d'un profil (avec leurs sidecars -wal/-shm).
@@ -677,7 +716,11 @@ fn extract_fat<T: Read + Seek>(
         match fs.read(e, MAX_FILE as u64) {
             Ok(d) if !d.is_empty() => {
                 let _ = std::fs::create_dir_all(dest.parent().unwrap());
-                std::fs::write(dest, d).is_ok()
+                let ok = std::fs::write(&dest, d).is_ok();
+                if ok {
+                    crate::p2p::set_mtime(&dest, e.modified);
+                }
+                ok
             }
             _ => false,
         }
@@ -758,10 +801,10 @@ fn extract_fat<T: Read + Seek>(
 
 /// Copie un fichier ext4 vers `dest` s'il existe et tient dans le plafond.
 fn grab_ext4(ext: &Ext4, path: &str, dest: &Path) -> bool {
-    match ext.metadata(path) {
-        Ok(m) if m.len() > 0 && m.len() as usize <= MAX_FILE => {}
+    let mtime = match ext.metadata(path) {
+        Ok(m) if m.len() > 0 && m.len() as usize <= MAX_FILE => m.modified().seconds().saturating_mul(1000),
         _ => return false,
-    }
+    };
     let data = match ext.read(path) {
         Ok(d) if !d.is_empty() => d,
         _ => return false,
@@ -769,7 +812,11 @@ fn grab_ext4(ext: &Ext4, path: &str, dest: &Path) -> bool {
     if let Some(parent) = dest.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
-    std::fs::write(dest, data).is_ok()
+    let ok = std::fs::write(dest, data).is_ok();
+    if ok {
+        crate::p2p::set_mtime(dest, Some(mtime));
+    }
+    ok
 }
 
 /// Fichier ext4 et ses sidecars -wal/-shm.
@@ -934,7 +981,7 @@ impl VolumeFs for FatVol {
         let mut out = Vec::new();
         for e in entries {
             let child = if rel.is_empty() { e.name.clone() } else { format!("{rel}/{}", e.name) };
-            out.push(FsEntry { name: e.name.clone(), is_dir: e.is_dir, size: e.size, modified: None });
+            out.push(FsEntry { name: e.name.clone(), is_dir: e.is_dir, size: e.size, modified: e.modified });
             self.known.insert(child, e);
         }
         out
@@ -960,6 +1007,9 @@ pub fn volumes(image_path: &str) -> R<Vec<(String, Box<dyn VolumeFs>)>> {
     for (i, (base, len)) in ntfs.iter().copied().enumerate() {
         if let Ok(fs) = open_ntfs(&img, base, wide(len)) {
             out.push((format!("NTFS {}/{}", i + 1, ntfs.len()), Box::new(NtfsVol(fs))));
+        }
+        for (_, label, fs) in ntfs_snapshots(&img, base, wide(len)) {
+            out.push((format!("NTFS {}/{} — {label}", i + 1, ntfs.len()), Box::new(NtfsVol(fs))));
         }
     }
     let ext = partitions_where(&img, is_ext4);
@@ -1014,6 +1064,13 @@ pub fn extract_browser_files_with(image_path: &str, out_dir: &Path, progress: &d
         if let Ok(fs) = open_ntfs(&img, base, len) {
             extract_volume(&fs, out_dir, &mut extracted, progress, &label);
         }
+        // Clichés instantanés : profils tels qu'ils étaient (historiques d'avant un effacement…).
+        for (dir, snap, fs) in ntfs_snapshots(&img, base, len) {
+            if crate::cancel::requested() {
+                break;
+            }
+            extract_volume(&fs, &out_dir.join(dir), &mut extracted, progress, &format!("{label} — {snap}"));
+        }
     }
     for (i, (base, len)) in ext.iter().copied().enumerate() {
         progress(&format!("Volume ext4 {}/{} (Android)…", i + 1, ext.len()));
@@ -1033,6 +1090,7 @@ pub fn extract_browser_files_with(image_path: &str, out_dir: &Path, progress: &d
     }
     if !(ntfs.is_empty() && ext.is_empty() && fat.is_empty()) {
         crate::p2p::collect_image(image_path, out_dir, &mut extracted, progress);
+        crate::winact::collect_image(image_path, out_dir, &mut extracted, progress);
     }
     if extracted.is_empty() && ntfs.is_empty() && fat.is_empty() {
         if !apfs.is_empty() {
@@ -1132,5 +1190,29 @@ mod tests {
         assert_eq!(safe_name(".."), None);
         assert_eq!(safe_name(". . "), None);
         assert_eq!(safe_name(""), None);
+    }
+
+    /// Contrôle manuel sur une vraie image : `NF_IMAGE=chemin cargo test vss_image -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn vss_image() {
+        use super::*;
+        let path = std::env::var("NF_IMAGE").expect("NF_IMAGE");
+        let img = Image::open(Path::new(&path)).unwrap();
+        for (base, len) in partitions_where(&img, is_ntfs) {
+            let len = if len == 0 { u64::MAX / 2 } else { len };
+            let snaps = ntfs_snapshots(&img, base, len);
+            println!("NTFS @ {base:#x} : {} cliché(s)", snaps.len());
+            for (dir, label, fs) in &snaps {
+                let users: Vec<String> = list_dir(fs, "Users").into_iter().map(|(n, _)| n).collect();
+                let hive = ntfs_read(fs, "Windows/System32/config/SOFTWARE", None, 64 << 20).map(|d| d.len());
+                println!("  {dir} | {label} | Users = {users:?} | SOFTWARE = {hive:?} octets");
+            }
+            if let Ok(fs) = open_ntfs(&img, base, len) {
+                let pf = list_dir(&fs, "Windows/Prefetch");
+                let users: Vec<String> = list_dir(&fs, "Users").into_iter().map(|(n, _)| n).collect();
+                println!("  volume actuel : {} entrées dans Prefetch, Users = {users:?}", pf.len());
+            }
+        }
     }
 }

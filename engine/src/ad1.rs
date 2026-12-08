@@ -154,7 +154,7 @@ pub fn extract(image_path: &str, out_dir: &Path, progress: &dyn Fn(&str)) -> R<V
         let p = &vol.paths[i];
         let ext = p.rsplit_once('.').map(|(_, x)| x.to_ascii_lowercase()).unwrap_or_default();
         // Logiciels P2P : artefacts, exécutable (version) et désinstalleur (date).
-        let p2p = !e.is_dir && e.size > 0 && crate::p2p::wanted(p);
+        let p2p = !e.is_dir && e.size > 0 && (crate::p2p::wanted(p) || crate::winact::wanted(p));
         if !p2p && (e.is_dir || e.size == 0 || crate::deepscan::EXCLUDED_EXT.contains(&ext.as_str())) {
             continue;
         }

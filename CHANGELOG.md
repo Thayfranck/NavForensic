@@ -4,6 +4,55 @@ Toutes les modifications notables de NavForensics sont consignées ici.
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) ;
 le versionnement suit [SemVer](https://semver.org/lang/fr/) à partir de 2.x.
 
+## [2.28.1]
+
+### Ajouté
+- **Tableaux** : en-têtes et ligne de filtres figés pendant le défilement ; bord de colonne visible
+  (trait au bord droit de chaque en-tête, surligné au survol, prolongé dans les lignes) pour
+  élargir ou rétrécir une colonne sans chercher la poignée.
+
+### Corrigé
+- **Statistiques** : la période d'activité ne prend plus les dates d'expiration (cookies jusqu'en
+  2395) ni les dates impossibles ; « Première activité » n'affiche plus 1970-01-01.
+- **Dates nulles** : une valeur antérieure à 1990 (champ vide, 0 FILETIME = 1601, quelques secondes
+  Unix = 1970) est traitée comme absente dans tous les lecteurs, P2P et activité Windows compris.
+- **Images E01** : les fichiers extraits (NTFS, FAT/exFAT, ext4) gardent leur date de modification
+  d'origine ; la date d'installation d'un navigateur n'est plus celle du dossier temporaire
+  d'extraction (c'était la date du chargement).
+- **Rapport HTML** : le nom de lieu affiché dans la bulle de la carte est échappé ; un lieu forgé
+  dans une URL du scellé ne peut plus exécuter de script à l'ouverture du rapport.
+- **Analyse d'un dossier** : jonctions et liens symboliques ne sont plus suivis ; sur une image
+  montée, le parcours ne sort plus du scellé vers le disque du poste d'analyse.
+- **Fichiers temporaires** : les extractions `%TEMP%\navforensics_*` sont supprimées au démarrage,
+  à « Tout effacer » et à l'ouverture d'un cas.
+- **Images corrompues** : taille d'entrée GPT et taille décompressée des Prefetch plafonnées ; un
+  en-tête abîmé ne fait plus fermer l'application faute de mémoire.
+
+## [2.28.0]
+
+### Ajouté
+- **Clichés instantanés (VSS)** des volumes NTFS (E01, brute, VHD) : chaque cliché est relu comme
+  un volume à part — navigateurs, P2P et activité Windows tels qu'ils étaient à la date du cliché
+  (sources marquées `VSS1_date`). Lecteur pur Rust (`vss.rs`) : blocs copiés, superpositions
+  partielles, blocs redirigés.
+- **Activité Windows** (bloc dédié dans la colonne de gauche) : Prefetch (y compris compressés,
+  Windows 8.1 à 11), Amcache.hve (exécutables avec SHA-1, applications installées), raccourcis LNK
+  du dossier Recent (cible, volume, machine, adresse MAC, SHA-256), Jump Lists (DestList Windows 7
+  à 11, CustomDestinations), Windows Timeline (ActivitiesCache.db, presse-papiers). Recent,
+  Prefetch et Jump Lists sont chargés en bloc (une source par dossier).
+- **URL décodées** (Vue d'ensemble) : liens magnet / ed2k ouverts dans le navigateur, vidéos
+  YouTube avec position de lecture, Google Maps (itinéraires, lieux, recherches, coordonnées).
+- Écusson sur l'écran d'accueil.
+- Tests : parseurs eMule / .torrent, activité Windows, clichés VSS.
+
+### Corrigé
+- Images NTFS : les noms courts 8.3 (« JIMMYW~1 ») étaient listés en plus des noms longs ;
+  profils utilisateurs et sources n'étaient plus lus deux fois.
+
+### Connu
+- SRUM (SRUDB.dat) repéré mais pas encore lu : base ESE à pages de 4 Kio non décodée par le
+  lecteur ESE actuel ; la source l'indique.
+
 ## [2.27.0]
 
 ### Ajouté

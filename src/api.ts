@@ -64,6 +64,8 @@ export interface BrowserGroup {
   subs: SubGroup[];
   /** Logiciel P2P (bloc « P2P » du volet), avec version et date d'installation. */
   p2p: boolean;
+  /** Traces système Windows (bloc « Activité Windows » du volet). */
+  system: boolean;
   version: string | null;
   installed: number | null;
 }

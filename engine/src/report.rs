@@ -443,7 +443,8 @@ fn render_map(pts: &[Row]) -> String {
             "P([{},{}],'{}');",
             lat,
             lon,
-            js_esc(&label.chars().take(120).collect::<String>())
+            // bindPopup affiche du HTML : échapper aussi pour HTML (lieu tiré d'une URL du scellé).
+            js_esc(&esc(&label.chars().take(120).collect::<String>()))
         ));
     }
     format!(
@@ -995,4 +996,20 @@ pub fn build_html_report(
     o.push_str("<a class='totop' href='#top' title='Haut de page'>&#8593;</a>");
     o.push_str("</body></html>");
     std::fs::write(path, o).map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn map_popup_label_is_html_escaped() {
+        let mut p = Row::new();
+        p.set("Latitude", Cell::text("48.8"));
+        p.set("Longitude", Cell::text("2.3"));
+        p.set("Lieu", Cell::text("<img src=x onerror=alert(1)>"));
+        let html = render_map(&[p]);
+        assert!(!html.contains("<img"));
+        assert!(html.contains("&lt;img"));
+    }
 }

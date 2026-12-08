@@ -99,6 +99,16 @@ export const HELP_LOCATIONS: { b: string; win: string; other: string }[] = [
     win: "qBittorrent : %APPDATA%\\qBittorrent (qBittorrent.ini), %LOCALAPPDATA%\\qBittorrent (BT_backup\\*.fastresume / *.torrent, logs) · µTorrent / BitTorrent : %APPDATA%\\uTorrent ou \\BitTorrent (resume.dat, settings.dat, dht.dat)",
     other: "Linux : ~/.local/share/qBittorrent, ~/.config/transmission/resume · FrostWire / LimeWire : frostwire.props, limewire.props",
   },
+  {
+    b: "Activité Windows — utilisateur",
+    win: "%APPDATA%\\Microsoft\\Windows\\Recent (*.lnk, dossiers AutomaticDestinations et CustomDestinations) ; %LOCALAPPDATA%\\ConnectedDevicesPlatform\\<compte>\\ActivitiesCache.db (Timeline, Windows 10)",
+    other: "—",
+  },
+  {
+    b: "Activité Windows — système",
+    win: "C:\\Windows\\Prefetch (*.pf) ; C:\\Windows\\AppCompat\\Programs\\Amcache.hve ; C:\\Windows\\System32\\sru\\SRUDB.dat ; clichés VSS : volume NTFS (catalogue à 0x1E00, zone System Volume Information)",
+    other: "—",
+  },
 ];
 
 // --- Référentiel mobile. iOS 14→27 : conteneurs d'app (GUID aléatoire) sous
@@ -174,6 +184,7 @@ export const HELP_FILES =
   "Firefox (bureau & Fenix Android) : places.sqlite, cookies.sqlite, formhistory.sqlite, logins.json, favicons.sqlite, sessionstore.jsonlz4. " +
   "Safari (macOS & iOS) : History.db, Bookmarks.plist/db, Downloads.plist. IE/Edge Legacy : WebCacheV01.dat. " +
   "P2P : eMule / aMule (known.met, *.part.met, StoredSearches.met, AC_SearchStrings.dat, shareddir.dat, sharedfiles.dat, downloads.txt, server.met, clients.met, emfriends.met, preferences.ini/.dat, statistics.ini, *.emulecollection), Shareaza (Library1/2.dat, Searches.dat, Profile.xml, *.sd), BitTorrent (*.torrent, *.fastresume, Transmission *.resume, resume.dat, settings.dat, dht.dat, qBittorrent.ini, qbittorrent.log), FrostWire / LimeWire (*.props), exécutables et désinstalleurs (version, date d'installation), ruches NTUSER.DAT, SOFTWARE et SYSTEM (traces P2P du registre). " +
+  "Activité Windows : dossiers Recent (*.lnk), AutomaticDestinations / CustomDestinations (Jump Lists) et Prefetch (*.pf, compressés ou non) chargés en bloc, ActivitiesCache.db (Timeline), Amcache.hve, SRUDB.dat (repéré, pas encore lu). " +
   "L'auto-détection repose sur le CONTENU (signatures + tables SQLite) : elle reconnaît ces bases quel que soit le chemin, y compris depuis une extraction de système de fichiers mobile montée en dossier.";
 
 // guide d'utilisation affiché en tête du panneau d'aide
@@ -259,9 +270,10 @@ export const HELP_GUIDE: { t: string; items: string[] }[] = [
       "La barre de titre de la fenêtre indique le cas et le nom des images chargées.",
       "Un chargement long peut être interrompu par « Annuler » dans la fenêtre de progression : rien de ce chargement n'est conservé.",
       "Auto-détection : profils des navigateurs installés sur ce poste (fermez-les d'abord).",
-      "Dossier : scan récursif d'un dossier de profils extraits (X-Ways, Cellebrite…).",
+      "Dossier : scan récursif d'un dossier de profils extraits (X-Ways, Cellebrite…). Les jonctions et liens symboliques ne sont pas suivis : sur une image montée, « Application Data » ou « All Users » ne mènent pas au disque du poste d'analyse.",
       "Fichiers : une ou plusieurs bases précises.",
-      "Image(s) E01, brutes, VHD / VHDX ou AD1 (FTK Imager, image logique : segments .ad2… dans le même dossier ; AD1 chiffré non lu) : une ou plusieurs images à la fois (disques de différenciation et instantanés .avhdx : laisser les disques parents dans le même dossier) ; lecture des volumes NTFS (Windows), ext4 (Android) et FAT/exFAT (clés USB, cartes SD). APFS (iOS, macOS) et F2FS (Android récent) ne sont pas lus. Une fenêtre indique la progression.",
+      "Image(s) E01, brutes, VHD / VHDX ou AD1 (FTK Imager, image logique : segments .ad2… dans le même dossier ; AD1 chiffré non lu) : une ou plusieurs images à la fois (disques de différenciation et instantanés .avhdx : laisser les disques parents dans le même dossier) ; lecture des volumes NTFS (Windows), ext4 (Android) et FAT/exFAT (clés USB, cartes SD). APFS (iOS, macOS) et F2FS (Android récent) ne sont pas lus. Une fenêtre indique la progression. Les fichiers extraits gardent leur date de modification d'origine (FAT : heure de l'appareil, sans fuseau) ; ils sont supprimés du dossier temporaire au démarrage, à « Tout effacer » et à l'ouverture d'un cas.",
+      "Clichés instantanés (VSS) des volumes NTFS d'une image E01, brute ou VHD : chaque cliché est relu comme un volume à part (navigateurs, P2P, activité Windows). Les sources issues d'un cliché portent « VSS1_date » dans leur chemin : on y retrouve des historiques, bases et ruches tels qu'ils étaient avant une suppression ou un nettoyage.",
       "Ajouter une source (scellé) : nom du scellé, type (images, dossiers, fichiers, cache), plusieurs éléments. Option « Analyse approfondie » : parcourt tout le volume (hors Windows / Program Files) pour retrouver un Tor Browser déplacé ou renommé et les liens .onion (en clair, obfusqués, inversés, base64) dans les documents (docx, xlsx, odt, pdf, txt…). Résultats dans le navigateur « Analyse approfondie ».",
       "Cas (.nfcase) : Fichier › Enregistrer le cas conserve les sources, les informations du dossier, les marquages et les empreintes SHA-256 ; Ouvrir un cas recharge tout et signale les sources introuvables ou dont l'empreinte a changé.",
     ],
@@ -281,6 +293,7 @@ export const HELP_GUIDE: { t: string; items: string[] }[] = [
     t: "2 bis. Traces qui survivent à l'effacement (Résultats)",
     items: [
       "URLs saisies au clavier : visites dont l'adresse a été tapée (transition « Saisie URL », Chromium et Firefox). Sous-partie « Saisies barre d'adresse » : début de saisie et page choisie (Network Action Predictor, moz_inputhistory).",
+      "URL décodées : liens magnet (info-hash, nom) et ed2k (nom, taille, hash) ouverts dans le navigateur, vidéos YouTube avec la position de lecture (t=), Google Maps (itinéraires étape par étape, lieux, recherches, coordonnées @lat,long).",
       "Effacements détectés : identifiants manquants dans les tables de visites et de téléchargements (et compteur sqlite_sequence) ; les dates des lignes voisines bornent la période effacée. Un trou en début de table peut venir de l'expiration automatique (90 jours sous Chromium) : à recouper.",
       "Engagement par site et lecture de médias (Preferences Chromium), autorisations par site (permissions.sqlite) et sites HTTPS mémorisés (SiteSecurityServiceState) : conservés le plus souvent après « Effacer l'historique ».",
       "Origine des téléchargements : flux NTFS Zone.Identifier (zone, URL du fichier, page d'origine) des fichiers de Users (hors AppData) d'une image E01, ou de Téléchargements / Bureau / Documents en auto-détection.",
@@ -289,6 +302,19 @@ export const HELP_GUIDE: { t: string; items: string[] }[] = [
       "Envois de fichiers (uploads) : ce que l'utilisateur a pu envoyer sur Internet. Fort : dossier ouvert dans le sélecteur de fichiers d'un envoi, par site et daté (Firefox content-prefs.sqlite, Chromium Preferences). Moyen : pages d'envoi ou d'édition de son contenu (YouTube Studio, TikTok Studio, WeTransfer, VirusTotal, GitHub upload, rédaction Gmail / Outlook). Indice : liens de partage (WeTransfer, MEGA, Drive, Dropbox… créés ou reçus), espaces de fichiers personnels, pages « upload ». Le contenu envoyé lui-même n'est pas conservé par le navigateur.",
       "Réseaux sociaux / messageries : une sous-ligne par application (WhatsApp, Snapchat, Discord, Facebook / Messenger, Instagram, Telegram, X, TikTok, LinkedIn, Reddit) regroupe le compte connecté (cookie c_user, ds_user_id, twid… : identifiant utilisateur), les identifiants enregistrés, les contacts (numéros wa.me, comptes …@c.us, e-mails relevés dans IndexedDB), les profils consultés (avec le nom tiré du titre de la page), les conversations, groupes, serveurs et invitations, les fichiers reçus ou téléchargés et les pages visitées ; occurrences, première et dernière date, navigateurs.",
       "Firefox et dérivés : LibreWolf, Waterfox, Floorp, Zen et Mullvad Browser sont reconnus (chemin) ; Safari iOS : onglets ouverts de BrowserState.db, avec la navigation privée.",
+    ],
+  },
+  {
+    t: "2 quinquies. Activité Windows (bloc « Activité Windows » du volet de gauche)",
+    items: [
+      "Détection automatique dans les images E01 / VHD / AD1, les dossiers et « Ce poste ». Recent, Prefetch et les dossiers de Jump Lists forment chacun une seule source.",
+      "Windows Timeline (ActivitiesCache.db, Windows 10 1803+) : applications, fichiers et pages ouverts, durée au premier plan, textes copiés dans le presse-papiers synchronisé ; la table ActivityOperation garde des activités déjà retirées de la table principale.",
+      "Fichiers ouverts (Recent\\*.lnk) : chemin de la cible, ses dates, le volume (type, numéro de série, nom), la machine NetBIOS et l'adresse MAC d'origine, l'empreinte SHA-256 de chaque raccourci.",
+      "Jump Lists (AutomaticDestinations, CustomDestinations) : éléments récents par application, avec dernier accès, nombre d'accès et épinglage (DestList).",
+      "Prefetch (Windows\\Prefetch\\*.pf, compressés ou non) : programme, nombre d'exécutions, dernière exécution et les 7 précédentes, documents de l'utilisateur chargés au lancement. Lecture des Prefetch compressés (Windows 8.1+) par l'API Windows.",
+      "Amcache.hve : exécutables vus par le système (chemin, SHA-1, éditeur, version) même supprimés depuis, et applications installées. SRUM (SRUDB.dat) : la base est repérée et signalée, mais son format (ESE à pages de 4 Kio) n'est pas encore lu ; ses octets réseau par application ne sont donc pas affichés.",
+      "Windows Timeline : seules les activités système subsistent sous Windows 11 (Timeline utilisateur retirée par Microsoft) ; la Timeline est exploitable sur Windows 10.",
+      "En live, Prefetch, Amcache et SRUM sont verrouillés ou réservés aux administrateurs : ils sont ignorés sans erreur ; les lire depuis une image.",
     ],
   },
   {
@@ -379,6 +405,8 @@ export const HELP_GUIDE: { t: string; items: string[] }[] = [
       "Filtrer par colonne : tapez dans la case « filtrer… » sous l'en-tête. Les filtres se cumulent et sont remis à zéro au changement de vue.",
       "Le filtre texte et la plage de dates, eux, restent appliqués d'une vue à l'autre : un bandeau « Filtres actifs » les rappelle au-dessus du tableau, avec un bouton « Tout effacer ». La plage de dates suit le fuseau choisi (UTC ou heure locale).",
       "Un clic sur l'en-tête trie toujours la colonne ; le déplacement n'ouvre pas le tri.",
+      "Les en-têtes et la ligne de filtres restent affichés en haut pendant le défilement : inutile de remonter le tableau pour trier, filtrer ou redimensionner.",
+      "Élargir ou rétrécir une colonne : le trait clair au bord droit de chaque en-tête est la poignée ; il se surligne au survol, glissez-le. Les bords de colonnes sont prolongés dans les lignes.",
     ],
   },
 ];
@@ -426,7 +454,8 @@ export function HelpModal({ version, onClose }: { version: string; onClose: () =
         <div className="k">Principe forensique</div>
         <div className="v">
           Lecture seule sur une copie (fichiers -wal/-shm inclus), empreinte SHA-256,
-          horodatages convertis depuis chaque référentiel navigateur. Déchiffrement des
+          horodatages convertis depuis chaque référentiel navigateur (une date antérieure
+          à 1990 est un champ vide ou nul et n'est pas affichée). Déchiffrement des
           identifiants Firefox disponible (key4.db + logins.json, sur copie).
         </div>
       </div>

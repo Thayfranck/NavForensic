@@ -1422,6 +1422,7 @@ export function App() {
         go("domains", "🌐 Regroupement par domaine", { kind: "domains" }),
         go("topdomains", "🏆 Top des domaines", { kind: "topdomains" }, resCounts.topdomains ?? 0, "Domaines classés par nombre de visites, cumulées sur tous les navigateurs"),
         go("search_terms", "🔎 Termes recherchés", { kind: "search_terms" }),
+        merged("urls", "🧩 URL décodées", "Liens magnet / ed2k, vidéos YouTube (position de lecture) et Google Maps (itinéraires, lieux, recherches) lus dans les URL"),
         go("stats", "📊 Statistiques", { kind: "stats" }),
         go("histogram", "📈 Histogramme d'activité", { kind: "histogram" }),
         go("heatmap", "🔥 Pattern of life", { kind: "heatmap" }, resCounts.heatmap ?? 0, "Répartition de l'activité par jour et heure"),
@@ -1863,8 +1864,8 @@ export function App() {
           {groups.length > 0 && (
             <NavTree groups={navGroups} collapsed={collapsed} toggle={toggleCollapsed} query={navQuery} showEmpty={showEmpty} />
           )}
-          {groups.some((g) => !g.p2p) && <div className="navhdr navsub">Navigateurs</div>}
-          {groups.filter((g) => !g.p2p).map((g) => renderGroup(g))}
+          {groups.some((g) => !g.p2p && !g.system) && <div className="navhdr navsub">Navigateurs</div>}
+          {groups.filter((g) => !g.p2p && !g.system).map((g) => renderGroup(g))}
           {groups.some((g) => g.p2p) && (
             <>
               <div className="navhdr navsub" title="Logiciels de partage pair-à-pair détectés : eMule, Shareaza, clients BitTorrent…">P2P</div>
@@ -1874,6 +1875,12 @@ export function App() {
                 title="Tous les éléments P2P sur une seule vue exportable (logiciel, version, installation, artefact, élément, date)"
               >🔗 Synthèse P2P <span className="count">({resCounts.p2p ?? 0})</span></div>
               {groups.filter((g) => g.p2p).map((g) => renderGroup(g))}
+            </>
+          )}
+          {groups.some((g) => g.system) && (
+            <>
+              <div className="navhdr navsub" title="Traces système de l'utilisateur, hors navigateurs : Windows Timeline…">Activité Windows</div>
+              {groups.filter((g) => g.system).map((g) => renderGroup(g))}
             </>
           )}
           {groups.length === 0 && (
@@ -2045,7 +2052,6 @@ export function App() {
                               dragRef.current = { from: idx, startX: e.clientX, active: false, to: idx };
                           }}
                           onClick={() => toggleSort(c)}
-                          style={{ position: "relative" }}
                           title="Glisser pour déplacer la colonne"
                         >
                           {colLabel(c)}
@@ -2060,7 +2066,7 @@ export function App() {
                               position: "absolute",
                               top: 0,
                               right: 0,
-                              width: 7,
+                              width: 9,
                               height: "100%",
                               cursor: "col-resize",
                               userSelect: "none",

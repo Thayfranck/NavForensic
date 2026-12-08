@@ -277,13 +277,12 @@ fn ipv4(b: &[u8]) -> String {
 
 /// Secondes Unix → ms (0 = absent).
 fn secs(v: u64) -> Cell {
-    if v == 0 || v > 32_503_680_000 { Cell::Null } else { Cell::Time(v as i64 * 1000) }
+    crate::time::from_unix_s(i64::try_from(v).unwrap_or(i64::MAX)).map_or(Cell::Null, Cell::Time)
 }
 
 /// FILETIME Windows → ms Unix (0 = absent).
 fn filetime(v: u64) -> Cell {
-    let ms = (v / 10_000) as i64 - 11_644_473_600_000;
-    if v == 0 || ms <= 0 { Cell::Null } else { Cell::Time(ms) }
+    crate::time::from_filetime(i64::try_from(v).unwrap_or(0)).map_or(Cell::Null, Cell::Time)
 }
 
 fn row(cols: &[&str], vals: Vec<Cell>) -> Row {

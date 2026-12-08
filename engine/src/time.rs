@@ -3,10 +3,12 @@
 
 const WEBKIT_TO_UNIX_US: i64 = 11_644_473_600_000_000; // us entre 1601 et 1970
 const CF_OFFSET_S: i64 = 978_307_200; // s entre 1970 et 2001
-const MIN_MS: i64 = -11_644_473_600_000; // ~ 1601-01-01
+// Avant 1990, aucun artefact navigateur / P2P / Windows exploité ici n'existe : une telle
+// valeur est un champ vide ou nul (0 FILETIME = 1601, quelques secondes Unix = 1970).
+const MIN_MS: i64 = 631_152_000_000; // 1990-01-01
 const MAX_MS: i64 = 253_402_300_799_000; // ~ 9999-12-31
 
-fn guard(ms: i64) -> Option<i64> {
+pub(crate) fn guard(ms: i64) -> Option<i64> {
     if (MIN_MS..=MAX_MS).contains(&ms) {
         Some(ms)
     } else {
@@ -93,5 +95,15 @@ mod tests {
         let t3 = ms(2026, 1, 5, 0, 0, 0);
         let ticks = (t3 + WEBKIT_TO_UNIX_US / 1000) * 10_000;
         assert_eq!(from_filetime(ticks), Some(t3));
+    }
+
+    #[test]
+    fn near_zero_values_are_absent() {
+        assert_eq!(from_unix_s(520), None); // 1970-01-01 00:08:40
+        assert_eq!(from_unix_ms(520_000), None);
+        assert_eq!(from_prtime(520_000_000), None);
+        assert_eq!(from_webkit(1), None); // 1601
+        assert_eq!(from_filetime(1), None);
+        assert_eq!(from_unix_s(13_469_364_821), Some(13_469_364_821_000)); // expiration 2396 conservée
     }
 }

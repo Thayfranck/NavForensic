@@ -1,6 +1,6 @@
 [package]
 name = "navforensics-engine"
-version = "2.27.0"
+version = "2.28.1"
 edition = "2021"
 description = "Coeur d'analyse forensique des bases de navigateurs (NavForensics)"
 
@@ -17,6 +17,8 @@ plist = "1"
 lz4_flex = "0.11"
 flate2 = "1"
 ese-core = "0.2"
+# Jump Lists (conteneur OLE) ; déjà dans Cargo.lock via Tauri
+cfb = "0.14"
 ewf = "0.4"
 ad1-core = "0.2"
 ntfs-core = "0.10"
