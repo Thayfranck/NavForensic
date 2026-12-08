@@ -4,6 +4,17 @@ Toutes les modifications notables de NavForensics sont consignées ici.
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) ;
 le versionnement suit [SemVer](https://semver.org/lang/fr/) à partir de 2.x.
 
+## [2.30.8]
+
+### Corrigé
+- **Vignettes des médias consultés absentes (Chrome / Edge sous Windows)** : ces navigateurs
+  utilisent le cache « blockfile », où les fichiers `f_xxxxxx` ne contiennent que les octets de
+  l'image ; l'URL n'est que dans l'index `data_1`. Les vignettes passaient par l'URL trouvée dans
+  le fichier lui-même : aucune correspondance. Elles passent désormais par l'index du cache
+  (y compris les petites images rangées dans `data_N`) ; l'ancienne méthode reste en repli pour
+  le Simple Cache et Firefox. Sur un cache Chrome réel : 222 vignettes sur 272 images indexées
+  (les 50 restantes sont des SVG et des icônes, sans signature binaire).
+
 ## [2.30.7]
 
 ### Amélioré

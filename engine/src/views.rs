@@ -1989,6 +1989,33 @@ mod media_view_tests {
         assert!(simple_cache_key(b"pas un en-tete simple cache du tout").is_none());
     }
 
+    /// Cache blockfile (Chrome/Edge Windows) : l'URL n'est que dans l'index `data_1`,
+    /// le fichier `f_xxxxxx` ne contient que les octets de l'image.
+    #[test]
+    fn vignette_cache_blockfile() {
+        let url = "https://cdn.a.fr/photo.png";
+        let png = [0x89u8, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 1, 2, 3, 4];
+        let mut d1 = vec![0u8; 8192];
+        d1[..4].copy_from_slice(&0xC104_CAC3u32.to_le_bytes());
+        let mut e = vec![0u8; 256];
+        e[24..32].copy_from_slice(&((1_793_611_353i64 + 11_644_473_600) * 1_000_000).to_le_bytes());
+        let key = format!("1/0/_dk_https://a.fr https://a.fr {url}");
+        e[32..36].copy_from_slice(&(key.len() as u32).to_le_bytes());
+        e[44..48].copy_from_slice(&(png.len() as u32).to_le_bytes());
+        e[60..64].copy_from_slice(&(0x8000_0000u32 | 0x2a).to_le_bytes()); // flux 1 : f_00002a
+        e[96..96 + key.len()].copy_from_slice(key.as_bytes());
+        d1.extend(e);
+        let t = tempfile::tempdir().unwrap();
+        let dir = t.path().join("Cache").join("Cache_Data");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("data_1"), d1).unwrap();
+        std::fs::write(dir.join("f_00002a"), png).unwrap();
+        let wanted = std::collections::HashSet::from([url.to_string()]);
+        let th = super::carve_cache_thumbs(t.path(), &wanted, 1 << 20);
+        assert_eq!(th.len(), 1);
+        assert_eq!((th[0].url.as_str(), th[0].mime.as_str()), (url, "image/png"));
+    }
+
     #[test]
     fn trouve_signature_apres_entete() {
         // En-tête Simple Cache (octets + URL) puis les octets PNG.
@@ -2047,6 +2074,19 @@ pub fn carve_cache_thumbs(folder: &Path, wanted: &std::collections::HashSet<Stri
     let mut total = 0usize;
     if wanted.is_empty() {
         return out;
+    }
+    // Cache blockfile (Chrome/Edge Windows) : l'URL est dans l'index, pas dans le fichier.
+    for (url, body) in crate::cache::blockfile_bodies(folder, wanted, max_bytes) {
+        if total >= MEDIA_TOTAL_CAP {
+            return out;
+        }
+        let Some((mime, off)) = find_media(&body) else { continue };
+        if !seen.insert(url.clone()) {
+            continue;
+        }
+        let b64 = b64_encode(&body[off..]);
+        total += b64.len();
+        out.push(ThumbItem { url, mime: mime.to_string(), data: b64 });
     }
     let Ok(files) = walk(folder) else { return out };
     for p in files {

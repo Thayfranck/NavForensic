@@ -112,8 +112,17 @@ impl BlockFiles {
     }
 }
 
-fn blockfile(dir: &Path) -> Vec<Row> {
-    let mut bf = BlockFiles { dir: dir.to_path_buf(), files: Default::default() };
+/// Entrée de l'index blockfile (`data_1`) : clé, date de création, tailles et
+/// adresses des flux (0 = en-têtes HTTP, 1 = contenu).
+struct BlockEntry {
+    key: String,
+    created: Option<i64>,
+    size: [usize; 2],
+    addr: [u32; 2],
+}
+
+/// Entrées de l'index blockfile de `bf.dir` (vide si ce n'en est pas un).
+fn block_entries(bf: &mut BlockFiles) -> Vec<BlockEntry> {
     let Some(d1) = bf.file(1).cloned() else { return vec![] };
     if u32le(&d1, 0) != Some(BLOCK_MAGIC) {
         return vec![];
@@ -141,14 +150,59 @@ fn blockfile(dir: &Path) -> Vec<Row> {
         }
         let size = |k: usize| u32le(e, 40 + 4 * k).unwrap_or(0) as usize;
         let addr = |k: usize| u32le(e, 56 + 4 * k).unwrap_or(0);
-        let info = bf.read(addr(0), size(0)).map(|(h, _)| parse_headers(&h)).unwrap_or(Info { date: None, status: String::new(), ctype: String::new(), server: String::new() });
-        let file = if addr(1) & 0x8000_0000 != 0 {
-            let ft = (addr(1) >> 28) & 7;
-            if ft == 0 { format!("f_{:06x}", addr(1) & 0x0fff_ffff) } else { format!("data_{}", (addr(1) >> 16) & 0xff) }
+        out.push(BlockEntry { key, created, size: [size(0), size(1)], addr: [addr(0), addr(1)] });
+    }
+    out
+}
+
+fn blockfile(dir: &Path) -> Vec<Row> {
+    let mut bf = BlockFiles { dir: dir.to_path_buf(), files: Default::default() };
+    let mut out = Vec::new();
+    for e in block_entries(&mut bf) {
+        let info = bf.read(e.addr[0], e.size[0]).map(|(h, _)| parse_headers(&h)).unwrap_or(Info { date: None, status: String::new(), ctype: String::new(), server: String::new() });
+        let a = e.addr[1];
+        let file = if a & 0x8000_0000 != 0 {
+            if (a >> 28) & 7 == 0 { format!("f_{:06x}", a & 0x0fff_ffff) } else { format!("data_{}", (a >> 16) & 0xff) }
         } else {
             String::new()
         };
-        out.push(row(key_url(&key), info, created, Some(size(1) as i64), file));
+        out.push(row(key_url(&e.key), info, e.created, Some(e.size[1] as i64), file));
+    }
+    out
+}
+
+/// Contenu (flux 1) des entrées blockfile de `folder` et de ses sous-dossiers dont
+/// l'URL figure dans `wanted` ; (URL, octets, au plus `max_bytes`). Sert aux vignettes :
+/// sous Windows, le fichier `f_xxxxxx` ne porte pas l'URL, seul l'index la donne.
+pub fn blockfile_bodies(folder: &Path, wanted: &std::collections::HashSet<String>, max_bytes: usize) -> Vec<(String, Vec<u8>)> {
+    let mut out = Vec::new();
+    for d in cache_dirs(folder) {
+        let mut bf = BlockFiles { dir: d, files: Default::default() };
+        for e in block_entries(&mut bf) {
+            let url = key_url(&e.key);
+            if !wanted.contains(&url) {
+                continue;
+            }
+            if let Some((mut body, _)) = bf.read(e.addr[1], e.size[1].min(max_bytes)) {
+                body.truncate(max_bytes);
+                out.push((url, body));
+            }
+        }
+    }
+    out
+}
+
+/// `folder` et ses sous-dossiers (profondeur 6), où chercher des caches.
+fn cache_dirs(folder: &Path) -> Vec<std::path::PathBuf> {
+    let mut out = Vec::new();
+    let mut stack = vec![(folder.to_path_buf(), 0)];
+    while let Some((d, depth)) = stack.pop() {
+        for e in std::fs::read_dir(&d).into_iter().flatten().flatten() {
+            if depth < 6 && e.file_type().is_ok_and(|t| t.is_dir()) {
+                stack.push((e.path(), depth + 1));
+            }
+        }
+        out.push(d);
     }
     out
 }
@@ -193,15 +247,9 @@ fn simple(dir: &Path) -> Vec<Row> {
 /// Éléments du cache trouvés dans `folder` et ses sous-dossiers (`Cache_Data`…).
 pub fn cache_index(folder: &Path) -> Option<Category> {
     let mut rows = Vec::new();
-    let mut stack = vec![(folder.to_path_buf(), 0)];
-    while let Some((d, depth)) = stack.pop() {
+    for d in cache_dirs(folder) {
         rows.extend(blockfile(&d));
         rows.extend(simple(&d));
-        for e in std::fs::read_dir(&d).into_iter().flatten().flatten() {
-            if depth < 6 && e.file_type().is_ok_and(|t| t.is_dir()) {
-                stack.push((e.path(), depth + 1));
-            }
-        }
     }
     rows.sort_by_key(|r| std::cmp::Reverse(r.get("Date").and_then(|c| c.time_ms())));
     (!rows.is_empty()).then(|| Category::new(CACHE_CATEGORY, CACHE_COLUMNS, rows))
