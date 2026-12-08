@@ -220,6 +220,25 @@ fn plist_kind(path: &Path) -> Option<&'static str> {
 }
 
 pub fn detect(path: &Path) -> Option<&'static str> {
+    detect_open(path).map(|(k, _)| k)
+}
+
+/// Comme `detect`, mais rend aussi la copie SQLite ouverte pour la détection :
+/// le chargement la réutilise au lieu de recopier la base.
+fn detect_open(path: &Path) -> Option<(&'static str, Option<db::ReadOnlyDb>)> {
+    match detect_head(path)? {
+        SQLITE_HEAD => {
+            let dbh = db::ReadOnlyDb::open(path).ok()?;
+            Some((sqlite_kind(&dbh)?, Some(dbh)))
+        }
+        k => Some((k, None)),
+    }
+}
+
+/// Marqueur interne : en-tête SQLite, type à préciser par les tables.
+const SQLITE_HEAD: &str = "\0sqlite";
+
+fn detect_head(path: &Path) -> Option<&'static str> {
     if let Some(k) = p2p::detect(path).or_else(|| winact::detect(path)) {
         return Some(k);
     }
@@ -297,10 +316,10 @@ pub fn detect(path: &Path) -> Option<&'static str> {
     // n'essaie d'ouvrir en SQLite (ce qui copie le fichier) que si l'en-tete
     // est bien celle d'une base SQLite : evite de copier caches/images lors d'un
     // scan de dossier.
-    if !head.starts_with(b"SQLite format 3\0") {
-        return None;
-    }
-    let dbh = db::ReadOnlyDb::open(path).ok()?;
+    head.starts_with(b"SQLite format 3\0").then_some(SQLITE_HEAD)
+}
+
+fn sqlite_kind(dbh: &db::ReadOnlyDb) -> Option<&'static str> {
     let t = dbh.table_names();
     let has = |n: &str| t.contains(n);
     if mibrowser::history_table(&dbh).is_some() {
@@ -495,17 +514,25 @@ fn labels(kind: &str) -> (&'static str, String) {
 /// logiciel P2P (aucun si elle n'en mentionne pas).
 pub fn load_artifacts(path_str: &str, evidence: Option<String>) -> Result<Vec<Artifact>, String> {
     let path = Path::new(path_str);
-    if detect(path) == Some("p2p_reg") {
+    let (kind, dbh) = detect_open(path)
+        .ok_or_else(|| format!("Type de base non reconnu : {}", path.display()))?;
+    if kind == "p2p_reg" {
         let evidence = evidence.unwrap_or_else(|| path.file_name().and_then(|n| n.to_str()).unwrap_or("?").to_string());
         return p2p::load_registry(path_str, evidence, sha256_file(path)?);
     }
-    load_artifact(path_str, evidence).map(|a| vec![a])
+    load_detected(path_str, kind, dbh, evidence).map(|a| vec![a])
 }
 
 pub fn load_artifact(path_str: &str, evidence: Option<String>) -> Result<Artifact, String> {
     let path = Path::new(path_str);
-    let kind = detect(path)
+    let (kind, dbh) = detect_open(path)
         .ok_or_else(|| format!("Type de base non reconnu : {}", path.display()))?;
+    load_detected(path_str, kind, dbh, evidence)
+}
+
+/// `dbh` : copie SQLite déjà ouverte par `detect_open` (None hors SQLite).
+fn load_detected(path_str: &str, kind: &'static str, dbh: Option<db::ReadOnlyDb>, evidence: Option<String>) -> Result<Artifact, String> {
+    let path = Path::new(path_str);
     if kind.starts_with("p2p_") {
         let evidence = evidence.unwrap_or_else(|| path.file_name().and_then(|n| n.to_str()).unwrap_or("?").to_string());
         if kind == "p2p_reg" {
@@ -557,7 +584,10 @@ pub fn load_artifact(path_str: &str, evidence: Option<String>) -> Result<Artifac
         "safari_cookies" => profile_extra::safari_binarycookies(path)?,
         "safari_closedtabs" => profile_extra::safari_closed_tabs(path)?,
         _ => {
-            let dbh = db::ReadOnlyDb::open(path)?;
+            let dbh = match dbh {
+                Some(d) => d,
+                None => db::ReadOnlyDb::open(path)?,
+            };
             let mut cats = match kind {
                 "chromium_history" => {
                     let mut c = parsers::chromium_history(&dbh)?;

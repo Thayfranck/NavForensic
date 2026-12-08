@@ -4,6 +4,14 @@ Toutes les modifications notables de NavForensics sont consignées ici.
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) ;
 le versionnement suit [SemVer](https://semver.org/lang/fr/) à partir de 2.x.
 
+## [2.30.7]
+
+### Amélioré
+- **Chargement des bases SQLite plus rapide** : chaque base était copiée trois fois (deux
+  détections du type, puis la lecture), la lecture seule passant par une copie temporaire.
+  La copie ouverte pour la détection est désormais réutilisée pour la lecture : une seule copie
+  par base (sensible sur les gros historiques, les images E01 et les dossiers à nombreux profils).
+
 ## [2.30.6]
 
 ### Modifié
