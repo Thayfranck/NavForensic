@@ -36,6 +36,7 @@ pub mod gaps;
 pub mod traces;
 pub mod zone;
 pub mod cache;
+pub mod sqlcipher;
 pub mod indexeddb;
 pub mod social;
 pub mod uploads;

@@ -33,6 +33,13 @@ impl ReadOnlyDb {
         Ok(ReadOnlyDb { conn, _tmp: tmp })
     }
 
+    /// Base en clair déjà écrite dans `dir` (déchiffrement SQLCipher) : ouverte en
+    /// lecture seule ; le dossier temporaire vit aussi longtemps que la connexion.
+    pub fn from_plain_temp(dir: TempDir, file: std::path::PathBuf) -> Result<ReadOnlyDb, String> {
+        let conn = Connection::open_with_flags(&file, OpenFlags::SQLITE_OPEN_READ_ONLY).map_err(|e| e.to_string())?;
+        Ok(ReadOnlyDb { conn, _tmp: dir })
+    }
+
     pub fn table_names(&self) -> HashSet<String> {
         let mut set = HashSet::new();
         if let Ok(mut stmt) = self
