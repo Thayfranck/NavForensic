@@ -4,6 +4,15 @@ Toutes les modifications notables de NavForensics sont consignées ici.
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) ;
 le versionnement suit [SemVer](https://semver.org/lang/fr/) à partir de 2.x.
 
+## [2.30.6]
+
+### Modifié
+- **Interface plus sobre** : palette ardoise et un seul bleu pour la sélection ; boutons de la
+  barre d'outils plats (plus de pilules) ; en-tête de tableau clair et quadrillage visible en
+  thème clair ; chiffres alignés (chasse fixe) ; sélection du volet en teinte avec filet
+  d'accent ; groupes du volet sans majuscules ; menus et dialogues avec ombre ; accueil aéré ;
+  icônes des champs date lisibles en thème sombre. Hauteur des lignes inchangée (24 px).
+
 ## [2.30.5]
 
 ### Corrigé
