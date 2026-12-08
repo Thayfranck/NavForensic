@@ -109,6 +109,13 @@ pub fn is_plain_sqlite(path: &Path) -> bool {
 /// Déchiffre `path` (et son `-wal` s'il existe) avec le premier profil dont le HMAC
 /// de la page 1 est valide, puis ouvre la copie en clair en lecture seule.
 pub fn decrypt_to_temp(path: &Path, key: &Key, profiles: &[Profile]) -> Result<ReadOnlyDb, String> {
+    decrypt_with_report(path, key, profiles).map(|(db, _)| db)
+}
+
+/// Comme `decrypt_to_temp`, avec le compte rendu de ce qui n'a pas pu être lu
+/// (pages illisibles, journal WAL appliqué, ignoré ou interrompu), à porter dans
+/// les notes de l'artefact : rien n'est écarté sans le dire.
+pub fn decrypt_with_report(path: &Path, key: &Key, profiles: &[Profile]) -> Result<(ReadOnlyDb, Vec<String>), String> {
     let mut src = std::fs::File::open(path).map_err(|e| e.to_string())?;
     let mut salt = [0u8; 16];
     src.read_exact(&mut salt).map_err(|_| "fichier trop court pour une base SQLCipher".to_string())?;
@@ -132,56 +139,86 @@ pub fn decrypt_to_temp(path: &Path, key: &Key, profiles: &[Profile]) -> Result<R
 }
 
 /// Écrit la copie en clair page par page (jamais tout en mémoire), rejoue le WAL, ouvre.
-fn write_clear(path: &Path, src: &mut std::fs::File, keys: &Keys, page1: Vec<u8>) -> Result<ReadOnlyDb, String> {
+fn write_clear(path: &Path, src: &mut std::fs::File, keys: &Keys, page1: Vec<u8>) -> Result<(ReadOnlyDb, Vec<String>), String> {
     let ps = keys.p.page_size;
     let tmp = tempfile::TempDir::new().map_err(|e| e.to_string())?;
     let dst = tmp.path().join("clair.sqlite");
     let mut out = std::io::BufWriter::new(std::fs::File::create(&dst).map_err(|e| e.to_string())?);
     out.write_all(&page1).map_err(|e| e.to_string())?;
     let mut buf = vec![0u8; ps];
-    let mut pgno = 2u32;
-    // Fin tronquée : la dernière page incomplète est ignorée.
-    while src.read_exact(&mut buf).is_ok() {
-        // Page corrompue (HMAC faux) : remplie de zéros plutôt qu'inventée.
-        let page = keys.page(pgno, &buf).unwrap_or_else(|| vec![0u8; ps]);
+    let (mut pgno, mut bad, mut notes) = (2u32, 0usize, Vec::new());
+    loop {
+        match src.read_exact(&mut buf) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => break, // fin (dernière page incomplète ignorée)
+            Err(e) => {
+                notes.push(format!("Lecture interrompue a la page {pgno} : {e} ; la suite de la base n'est pas lue."));
+                break;
+            }
+        }
+        // Page corrompue (HMAC faux) : remplie de zéros plutôt qu'inventée, et comptée.
+        let page = keys.page(pgno, &buf).unwrap_or_else(|| {
+            bad += 1;
+            vec![0u8; ps]
+        });
         out.write_all(&page).map_err(|e| e.to_string())?;
         pgno += 1;
     }
+    if bad > 0 {
+        notes.push(format!("{bad} page(s) illisible(s) (controle HMAC faux) : leur contenu manque, des lignes peuvent etre absentes."));
+    }
     let mut out = out.into_inner().map_err(|e| e.to_string())?;
-    replay_wal(path, keys, &mut out)?;
+    notes.extend(replay_wal(path, keys, &mut out)?);
     // Copie autonome : mode de journal classique (octets 18-19), sinon SQLite exige le -wal.
     out.seek(SeekFrom::Start(18)).and_then(|_| out.write_all(&[1, 1])).map_err(|e| e.to_string())?;
     drop(out);
-    ReadOnlyDb::from_plain_temp(tmp, dst)
+    Ok((ReadOnlyDb::from_plain_temp(tmp, dst)?, notes))
 }
 
 /// Rejoue sur la copie les trames validées du journal `-wal` (jusqu'à la dernière
 /// trame de validation dont le sel correspond à l'en-tête du journal).
-fn replay_wal(path: &Path, keys: &Keys, out: &mut std::fs::File) -> Result<(), String> {
+/// Retourne les notes du compte rendu (trames appliquées, journal ignoré ou interrompu).
+fn replay_wal(path: &Path, keys: &Keys, out: &mut std::fs::File) -> Result<Vec<String>, String> {
     let mut wal_path = path.as_os_str().to_owned();
     wal_path.push("-wal");
-    let Ok(mut wal) = std::fs::File::open(&wal_path) else { return Ok(()) };
+    let Ok(mut wal) = std::fs::File::open(&wal_path) else { return Ok(vec![]) };
     let ps = keys.p.page_size;
     let mut head = [0u8; 32];
-    if wal.read_exact(&mut head).is_err() || u32::from_be_bytes(head[8..12].try_into().unwrap()) as usize != ps {
-        return Ok(());
+    if wal.read_exact(&mut head).is_err() {
+        return Ok(vec!["Journal WAL present mais vide ou tronque : ignore.".into()]);
+    }
+    let wal_ps = u32::from_be_bytes(head[8..12].try_into().unwrap()) as usize;
+    if wal_ps != ps {
+        return Ok(vec![format!("Journal WAL ignore : taille de page {wal_ps} differente de celle de la base ({ps}).")]);
     }
     let salts = &head[16..24];
-    let (mut pending, mut frame) = (Vec::new(), vec![0u8; 24 + ps]);
+    let (mut pending, mut frame, mut applied, mut n) = (Vec::new(), vec![0u8; 24 + ps], 0usize, 0usize);
+    let mut notes = Vec::new();
     while wal.read_exact(&mut frame).is_ok() {
+        n += 1;
+        // Sel différent : trames d'un cycle de journal antérieur, déjà fusionnées.
         if &frame[8..16] != salts {
             break;
         }
         let pgno = u32::from_be_bytes(frame[0..4].try_into().unwrap());
-        let Some(page) = keys.page(pgno, &frame[24..]) else { break };
+        let Some(page) = keys.page(pgno, &frame[24..]).filter(|_| pgno > 0) else {
+            notes.push(format!("Journal WAL : trame {n} illisible (controle HMAC faux), les trames suivantes ne sont pas appliquees."));
+            break;
+        };
         pending.push((pgno, page));
         // Trame de validation : taille de la base après la transaction non nulle.
+        // shortcut: la copie n'est pas tronquée à cette taille (l'en-tête porte la bonne), à revoir si une base rétrécit.
         if frame[4..8] != [0, 0, 0, 0] {
-            for (n, p) in pending.drain(..) {
-                out.seek(SeekFrom::Start((n as u64 - 1) * ps as u64)).map_err(|e| e.to_string())?;
+            for (pg, p) in pending.drain(..) {
+                out.seek(SeekFrom::Start((pg as u64 - 1) * ps as u64)).map_err(|e| e.to_string())?;
                 out.write_all(&p).map_err(|e| e.to_string())?;
+                applied += 1;
             }
         }
     }
-    Ok(())
+    if !pending.is_empty() {
+        notes.push(format!("Journal WAL : {} trame(s) d'une transaction non validee ignoree(s).", pending.len()));
+    }
+    notes.insert(0, format!("Journal WAL (-wal) : {applied} trame(s) appliquee(s) a la copie dechiffree."));
+    Ok(notes)
 }

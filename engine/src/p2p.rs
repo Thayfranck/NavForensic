@@ -2105,6 +2105,7 @@ fn walk(vol: &mut dyn VolumeFs, rel: &str, out: &Path, extracted: &mut Vec<PathB
 }
 
 fn copy(vol: &mut dyn VolumeFs, rel: &str, modified: Option<i64>, out: &Path, extracted: &mut Vec<PathBuf>) {
+    // shortcut: fichier lu en entier en mémoire et ignoré sans note au-delà de MAX_FILE (2 Go) ; à lever par une copie par morceaux si une base de messagerie dépasse cette taille.
     let Some(data) = vol.read(rel, crate::e01::MAX_FILE as u64) else { return };
     let dest = rel.split('/').filter_map(crate::e01::safe_name).fold(out.to_path_buf(), |p, s| p.join(s));
     if dest.parent().is_some_and(|d| std::fs::create_dir_all(d).is_ok()) && std::fs::write(&dest, data).is_ok() {

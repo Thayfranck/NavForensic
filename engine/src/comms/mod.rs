@@ -47,7 +47,7 @@ pub fn detect(path: &Path) -> Option<&'static str> {
     let mut head = [0u8; 16];
     let n = std::fs::File::open(path).and_then(|mut f| std::io::Read::read(&mut f, &mut head)).ok()?;
     let ok = match kind {
-        "comm_session_config" => head[..n].iter().find(|b| !b.is_ascii_whitespace()) == Some(&b'{'),
+        "comm_session_config" => session::is_config(path),
         "comm_session_exe" => head[..n].starts_with(b"MZ"),
         _ => n == 16,
     };

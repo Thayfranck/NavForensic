@@ -2,7 +2,7 @@
 //! (tests/data/sqlcipher/make_fixtures.py, SQLCipher 4.12).
 
 use navforensics_engine::db::ReadOnlyDb;
-use navforensics_engine::sqlcipher::{decrypt_to_temp, is_plain_sqlite, Key, V3, V4};
+use navforensics_engine::sqlcipher::{decrypt_to_temp, decrypt_with_report, is_plain_sqlite, Key, V3, V4};
 use std::path::PathBuf;
 
 fn data(name: &str) -> PathBuf {
@@ -66,4 +66,30 @@ fn v4_wal_non_fusionne() {
     let n: i64 = db.conn.query_row("SELECT count(*) FROM t", [], |r| r.get(0)).unwrap();
     let d: String = db.conn.query_row("SELECT nom FROM t WHERE id = 4", [], |r| r.get(0)).unwrap();
     assert_eq!((n, d.as_str()), (4, "delta"));
+}
+
+/// Revue finale : rien n'est écarté sans le dire.
+#[test]
+fn page_illisible_signalee() {
+    let t = tempfile::tempdir().unwrap();
+    let p = t.path().join("abime.db");
+    let mut d = std::fs::read(data("v4_raw.db")).unwrap();
+    d[4096 * 2 + 100] ^= 0xff; // page 3
+    std::fs::write(&p, d).unwrap();
+    let (_, notes) = decrypt_with_report(&p, &Key::Raw(raw_key()), &[V4]).unwrap();
+    assert!(notes.iter().any(|n| n.contains("1 page(s) illisible(s)")), "{notes:?}");
+}
+
+#[test]
+fn journal_wal_signale() {
+    let (_, notes) = decrypt_with_report(&data("v4_wal.db"), &Key::Raw(raw_key()), &[V4]).unwrap();
+    assert!(notes.iter().any(|n| n.contains("1 trame(s) appliquee(s)")), "{notes:?}");
+    let t = tempfile::tempdir().unwrap();
+    let p = t.path().join("w.db");
+    std::fs::copy(data("v4_wal.db"), &p).unwrap();
+    let mut w = std::fs::read(data("v4_wal.db-wal")).unwrap();
+    w[24 + 200] ^= 0xff; // contenu de la première trame
+    std::fs::write(t.path().join("w.db-wal"), w).unwrap();
+    let (_, notes) = decrypt_with_report(&p, &Key::Raw(raw_key()), &[V4]).unwrap();
+    assert!(notes.iter().any(|n| n.contains("trame 1 illisible")), "{notes:?}");
 }

@@ -143,3 +143,31 @@ fn synthese_session() {
     assert_eq!(r.get("Derniere activite").and_then(|c| c.time_ms()), Some(1_765_200_000_000));
     assert_eq!(comms::COMMS_COLUMNS.len(), 9);
 }
+
+/// Revue finale : un config.json d'une autre application rangée dans un dossier « Session »
+/// ne doit pas faire conclure à l'usage de la messagerie.
+#[test]
+fn config_d_une_autre_application() {
+    let t = tempfile::tempdir().unwrap();
+    let d = t.path().join("Session");
+    std::fs::create_dir_all(&d).unwrap();
+    std::fs::write(d.join("config.json"), br#"{"theme":"dark","lang":"fr"}"#).unwrap();
+    assert_eq!(comms::detect(&d.join("config.json")), None);
+    std::fs::write(d.join("config.json"), br#"{"dbHasPassword":true}"#).unwrap();
+    assert_eq!(comms::detect(&d.join("config.json")), Some("comm_session_config"));
+}
+
+#[test]
+fn base_abimee_signalee_dans_l_artefact() {
+    let t = tempfile::tempdir().unwrap();
+    let s = t.path().join("Session");
+    std::fs::create_dir_all(s.join("sql")).unwrap();
+    std::fs::copy(profile("ok").join("config.json"), s.join("config.json")).unwrap();
+    let mut d = std::fs::read(profile("ok").join("sql/db.sqlite")).unwrap();
+    for pg in 1..d.len() / 4096 {
+        d[pg * 4096 + 50] ^= 0xff; // toutes les pages sauf la première
+    }
+    std::fs::write(s.join("sql/db.sqlite"), d).unwrap();
+    let a = comms::load("comm_session_db", s.join("sql/db.sqlite").to_str().unwrap(), "SC".into(), "x".into()).unwrap();
+    assert!(a.notes.iter().any(|n| n.contains("illisible")), "{:?}", a.notes);
+}

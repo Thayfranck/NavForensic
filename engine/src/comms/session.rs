@@ -7,7 +7,7 @@
 
 use super::{CAT_ACCOUNTS, CAT_CONVERSATIONS, CAT_MESSAGES, SESSION};
 use crate::model::{Category, Cell, Row};
-use crate::sqlcipher::{decrypt_to_temp, is_plain_sqlite, Key, V4};
+use crate::sqlcipher::{decrypt_with_report, is_plain_sqlite, Key, V4};
 use rusqlite::types::Value;
 use std::collections::HashMap;
 use std::path::Path;
@@ -21,6 +21,21 @@ pub(super) fn kind_of(lp: &str) -> Option<&'static str> {
         p if p.ends_with("/session/session.exe") => "comm_session_exe",
         _ => return None,
     })
+}
+
+/// `config.json` de Session : clé de la base (64 hex) ou marqueur de mot de passe ;
+/// un autre `config.json` rangé dans un dossier « Session » n'est pas retenu.
+pub(super) fn is_config(path: &Path) -> bool {
+    let Some(cfg) = std::fs::metadata(path)
+        .ok()
+        .filter(|m| m.len() <= 1 << 20)
+        .and_then(|_| std::fs::read(path).ok())
+        .and_then(|d| serde_json::from_slice::<serde_json::Value>(&d).ok())
+    else {
+        return false;
+    };
+    let key = cfg["key"].as_str().is_some_and(|k| k.len() == 64 && k.bytes().all(|b| b.is_ascii_hexdigit()));
+    key || cfg["dbHasPassword"].is_boolean()
 }
 
 /// Fichiers lus avec un artefact sans en être un : journal WAL, désinstalleur (date).
@@ -63,15 +78,18 @@ fn config(cfg: &serde_json::Value) -> Category {
 /// Base des messages : déchiffrée avec la clé de `../config.json`.
 fn database(path: &Path) -> (Vec<Category>, Vec<String>) {
     let db = if is_plain_sqlite(path) {
-        crate::db::ReadOnlyDb::open(path)
+        crate::db::ReadOnlyDb::open(path).map(|d| (d, vec![]))
     } else {
         match key_of(path) {
-            Ok(k) => decrypt_to_temp(path, &Key::Raw(k), &[V4]),
+            Ok(k) => decrypt_with_report(path, &Key::Raw(k), &[V4]),
             Err(note) => return (vec![], vec![note]),
         }
     };
     match db {
-        Ok(db) => (read(&db), vec![]),
+        Ok((db, mut notes)) => {
+            let cats = read(&db, &mut notes);
+            (cats, notes)
+        }
         Err(e) => (vec![], vec![format!("Base Session non dechiffree : {e}")]),
     }
 }
@@ -93,14 +111,39 @@ fn key_of(db_path: &Path) -> Result<[u8; 32], String> {
     })
 }
 
-/// Lignes d'une table, colonne → valeur (table absente : aucune ligne).
-fn table(db: &crate::db::ReadOnlyDb, name: &str) -> Vec<HashMap<String, Value>> {
-    let Ok(mut st) = db.conn.prepare(&format!("SELECT * FROM \"{name}\"")) else { return vec![] };
-    let cols: Vec<String> = st.column_names().into_iter().map(String::from).collect();
-    let Ok(rows) = st.query_map([], |r| (0..cols.len()).map(|i| r.get::<_, Value>(i)).collect::<Result<Vec<_>, _>>()) else {
+/// Lignes d'une table, colonne → valeur. Table absente : aucune ligne, sans note
+/// (le schéma varie selon les versions) ; erreur de lecture : note, jamais tue.
+fn table(db: &crate::db::ReadOnlyDb, name: &str, notes: &mut Vec<String>) -> Vec<HashMap<String, Value>> {
+    if !db.table_names().contains(name) {
         return vec![];
+    }
+    let mut fail = |e: rusqlite::Error| notes.push(format!("Table {name} : lecture incomplete ({e})."));
+    let mut st = match db.conn.prepare(&format!("SELECT * FROM \"{name}\"")) {
+        Ok(st) => st,
+        Err(e) => {
+            fail(e);
+            return vec![];
+        }
     };
-    rows.flatten().map(|vals| cols.iter().cloned().zip(vals).collect()).collect()
+    let cols: Vec<String> = st.column_names().into_iter().map(String::from).collect();
+    let rows = match st.query_map([], |r| (0..cols.len()).map(|i| r.get::<_, Value>(i)).collect::<Result<Vec<_>, _>>()) {
+        Ok(rows) => rows,
+        Err(e) => {
+            fail(e);
+            return vec![];
+        }
+    };
+    let mut out = Vec::new();
+    for r in rows {
+        match r {
+            Ok(vals) => out.push(cols.iter().cloned().zip(vals).collect()),
+            Err(e) => {
+                fail(e);
+                break;
+            }
+        }
+    }
+    out
 }
 
 /// Champ d'une ligne : colonne, sinon clé du même nom dans la colonne `json`.
@@ -133,15 +176,15 @@ fn time(r: &HashMap<String, Value>, k: &str) -> Cell {
     }
 }
 
-fn read(db: &crate::db::ReadOnlyDb) -> Vec<Category> {
-    let items = table(db, "items");
+fn read(db: &crate::db::ReadOnlyDb, notes: &mut Vec<String>) -> Vec<Category> {
+    let items = table(db, "items", notes);
     let own = items.iter().find(|r| matches!(r.get("id"), Some(Value::Text(id)) if id == "number_id"));
     // « 05<64 hex>.1 » : identifiant public suivi du numéro d'appareil.
     let own_id = own.and_then(|r| match field(r, "value") {
         Some(Value::Text(v)) => Some(v.split('.').next().unwrap_or(&v).to_string()),
         _ => None,
     });
-    let convs = table(db, "conversations");
+    let convs = table(db, "conversations", notes);
     let name_of = |id: &str| {
         convs
             .iter()
@@ -194,7 +237,7 @@ fn read(db: &crate::db::ReadOnlyDb) -> Vec<Category> {
         })
         .collect();
 
-    let messages: Vec<Row> = table(db, "messages")
+    let messages: Vec<Row> = table(db, "messages", notes)
         .iter()
         .map(|m| {
             let mut x = Row::new();
