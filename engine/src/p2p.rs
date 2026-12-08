@@ -341,13 +341,17 @@ fn mtime_ms(p: &Path) -> Option<i64> {
     Some(t.duration_since(std::time::UNIX_EPOCH).ok()?.as_millis() as i64)
 }
 
-fn exe_install(path: &Path, data: &[u8], soft: &str) -> Vec<Category> {
+pub(crate) fn exe_install(path: &Path, data: &[u8], soft: &str) -> Vec<Category> {
     let dir = path.parent().unwrap_or(Path::new("."));
     let exe = path.file_name().and_then(|n| n.to_str()).unwrap_or("?");
     // Désinstalleur écrit à l'installation : sa date de modification la date.
     let uninst = std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path()).chain(
         std::fs::read_dir(dir.join("Uninstall")).into_iter().flatten().flatten().map(|e| e.path()),
-    ).find(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| UNINSTALLERS.contains(&n.to_lowercase().as_str())));
+    ).find(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| {
+        let n = n.to_lowercase();
+        // « Uninstall <Nom>.exe » : désinstalleur des applications Electron (electron-builder).
+        UNINSTALLERS.contains(&n.as_str()) || (n.starts_with("uninstall ") && n.ends_with(".exe"))
+    }));
     let (date, src) = match uninst.as_ref().and_then(|u| mtime_ms(u).map(|t| (u, t))) {
         Some((u, t)) => (Cell::Time(t), format!("{exe} (ressource de version) ; {} (date de modification = installation)", u.file_name().unwrap().to_string_lossy())),
         None => (Cell::Null, format!("{exe} (ressource de version) ; aucun desinstalleur pour dater l'installation")),
