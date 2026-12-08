@@ -127,3 +127,19 @@ fn base_tronquee_isolee() {
     assert!(arts[0].categories.is_empty());
     assert!(!arts[0].notes.is_empty());
 }
+
+#[test]
+fn synthese_session() {
+    let a = load_db("ok");
+    let cfg = profile("ok").join("config.json");
+    let c = comms::load("comm_session_config", cfg.to_str().unwrap(), "SC-1".into(), "x".into()).unwrap();
+    let rows = comms::build_comms(&[a, c]);
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    let r = &rows[0];
+    assert_eq!(text(r, "Logiciel"), SESSION);
+    assert_eq!(text(r, "Compte"), format!("05{}", "aa".repeat(32)));
+    assert_eq!((text(r, "Conversations"), text(r, "Messages")), ("2".into(), "3".into()));
+    assert_eq!(r.get("Premiere activite").and_then(|c| c.time_ms()), Some(1_765_100_000_000));
+    assert_eq!(r.get("Derniere activite").and_then(|c| c.time_ms()), Some(1_765_200_000_000));
+    assert_eq!(comms::COMMS_COLUMNS.len(), 9);
+}

@@ -191,6 +191,8 @@ struct BrowserGroup {
     subs: Vec<SubGroup>,
     /// Logiciel P2P (bloc « P2P » du volet) : version et date d'installation.
     p2p: bool,
+    /// Logiciel de communication (bloc « Communications » du volet).
+    comm: bool,
     /// Traces système Windows (bloc « Activité Windows » du volet).
     system: bool,
     version: Option<String>,
@@ -736,7 +738,8 @@ fn browser_groups(state: tauri::State<AppState>) -> Result<Vec<BrowserGroup>, St
         let mut groups: Vec<BrowserGroup> = Vec::new();
         for b in &browsers {
             let system = nf::winact::is_winact(b);
-            if nf::p2p::is_p2p(b) || system {
+            let comm = nf::comms::is_comm(b);
+            if nf::p2p::is_p2p(b) || comm || system {
                 // P2P / activité Windows : un sous-onglet par artefact (catégorie), Installation d'abord.
                 let mut subs: Vec<SubGroup> = Vec::new();
                 for (ai, art) in a.iter().enumerate().filter(|(_, x)| &x.browser == b) {
@@ -757,7 +760,7 @@ fn browser_groups(state: tauri::State<AppState>) -> Result<Vec<BrowserGroup>, St
                 }
                 subs.sort_by_key(|s| s.name != nf::p2p::CAT_INSTALL);
                 let (version, installed) = if system { (None, None) } else { nf::p2p::version_install(&a, b) };
-                groups.push(BrowserGroup { browser: b.clone(), subs, p2p: !system, system, version, installed });
+                groups.push(BrowserGroup { browser: b.clone(), subs, p2p: !system && !comm, comm, system, version, installed });
                 continue;
             }
             let mut buckets: Vec<(String, Vec<SubItem>)> = nf::SUBCATEGORY_ORDER
@@ -805,6 +808,7 @@ fn browser_groups(state: tauri::State<AppState>) -> Result<Vec<BrowserGroup>, St
                 browser: b.clone(),
                 subs,
                 p2p: false,
+                comm: false,
                 system: false,
                 version: None,
                 installed: None,
@@ -1105,6 +1109,7 @@ fn results_counts(
         m.insert("opentabs_live".to_string(), nf::build_still_open_tabs(&a).len());
         m.insert("uploads".to_string(), nf::uploads::build_uploads(&a).len());
         m.insert("p2p".to_string(), nf::p2p::build_p2p(&a).len());
+        m.insert("comms".to_string(), nf::comms::build_comms(&a).len());
         for (k, _, _, _) in nf::social::SOCIAL_APPS {
             m.insert(format!("social_{k}"), nf::social::build_social_app(&a, k).len());
         }
@@ -1413,6 +1418,13 @@ fn uploads_view(state: tauri::State<AppState>) -> Result<ViewData, String> {
 fn p2p_view(state: tauri::State<AppState>) -> Result<ViewData, String> {
     let arts = &state.arts;
     run(move || ViewData { columns: cols_vec(nf::p2p::P2P_COLUMNS), rows: nf::p2p::build_p2p(&lock(arts)) })
+}
+
+/// Logiciels de communication : une ligne par compte (activité, volumes).
+#[tauri::command]
+fn comms_view(state: tauri::State<AppState>) -> Result<ViewData, String> {
+    let arts = &state.arts;
+    run(move || ViewData { columns: cols_vec(nf::comms::COMMS_COLUMNS), rows: nf::comms::build_comms(&lock(arts)) })
 }
 
 /// Réseau social / messagerie : éléments d'une application (`nf::social::SOCIAL_APPS`).
@@ -1927,6 +1939,7 @@ fn export_view(
             "opentabs_live" => (cols_vec(nf::OPEN_TABS_COLUMNS), nf::build_still_open_tabs(&a), "Onglets encore ouverts"),
             "uploads" => (cols_vec(nf::uploads::UPLOADS_COLUMNS), nf::uploads::build_uploads(&a), "Envois de fichiers"),
             "p2p" => (cols_vec(nf::p2p::P2P_COLUMNS), nf::p2p::build_p2p(&a), "Logiciels P2P"),
+            "comms" => (cols_vec(nf::comms::COMMS_COLUMNS), nf::comms::build_comms(&a), "Logiciels de communication"),
             "social" => {
                 let key = term.clone().unwrap_or_default();
                 let name = nf::social::SOCIAL_APPS.iter().find(|a| a.0 == key).map_or("Reseau social", |a| a.1);
@@ -2168,6 +2181,7 @@ fn main() {
             social_view,
             uploads_view,
             p2p_view,
+            comms_view,
             export_results_xlsx,
             export_view_choices,
             quit,

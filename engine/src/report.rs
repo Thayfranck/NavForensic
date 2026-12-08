@@ -138,6 +138,7 @@ pub fn view_choices() -> Vec<(String, String)> {
         ("opentabs_live".to_string(), "Onglets encore ouverts".to_string()),
         ("uploads".to_string(), "Envois de fichiers (uploads)".to_string()),
         ("p2p".to_string(), "Logiciels P2P (synthese)".to_string()),
+        ("comms".to_string(), "Logiciels de communication (synthese)".to_string()),
     ];
     v.extend(crate::MERGED_VIEWS.iter().map(|(k, t, _)| (format!("merged:{k}"), t.to_string())));
     v.extend(crate::social::SOCIAL_APPS.iter().map(|a| (format!("social:{}", a.0), format!("Reseaux sociaux - {}", a.1))));
@@ -156,6 +157,8 @@ pub fn view_sections(arts: &[Artifact], keys: &[String], cap: Option<usize>) -> 
             (crate::uploads::UPLOADS_COLUMNS.iter().map(|s| s.to_string()).collect(), crate::uploads::build_uploads(arts))
         } else if key == "p2p" {
             (crate::p2p::P2P_COLUMNS.iter().map(|s| s.to_string()).collect(), crate::p2p::build_p2p(arts))
+        } else if key == "comms" {
+            (crate::comms::COMMS_COLUMNS.iter().map(|s| s.to_string()).collect(), crate::comms::build_comms(arts))
         } else if key == "opentabs_live" {
             (crate::OPEN_TABS_COLUMNS.iter().map(|s| s.to_string()).collect(), crate::build_still_open_tabs(arts))
         } else if let Some(k) = key.strip_prefix("merged:") {
@@ -926,23 +929,26 @@ pub fn build_html_report(
             }
             for (bi, b) in browsers.iter().copied().enumerate() {
                 let bid = format!("b{}", bi);
-                let p2p = crate::p2p::is_p2p(b);
+                // Logiciels P2P et de communication : toutes leurs catégories sous un seul titre.
+                let comm = crate::comms::is_comm(b);
+                let p2p = crate::p2p::is_p2p(b) || comm;
+                let kind = if comm { "Logiciel de communication" } else { "Logiciel P2P" };
                 let (v, i) = crate::p2p::version_install(arts, b);
                 let head = if p2p && (v.is_some() || i.is_some()) {
                     format!(
-                        "Logiciel P2P : {b} — version {} — installe le {}",
+                        "{kind} : {b} — version {} — installe le {}",
                         v.unwrap_or_else(|| "?".into()),
                         i.map_or("?".to_string(), |ms| fmt_time(ms, tz))
                     )
                 } else if p2p {
-                    format!("Logiciel P2P : {b}")
+                    format!("{kind} : {b}")
                 } else {
                     format!("Navigateur : {}", b)
                 };
                 toc.push((1, bid.clone(), head.clone()));
                 c.push_str(&format!("<div class='browser' id='{}'>{}</div>", bid, esc(&head)));
                 let mut subidx = 0;
-                let subs: &[&str] = if p2p { &["Artefacts P2P"] } else { SUBCATEGORY_ORDER };
+                let subs: &[&str] = if comm { &["Artefacts"] } else if p2p { &["Artefacts P2P"] } else { SUBCATEGORY_ORDER };
                 for sub in subs {
                     let mut shown = false;
                     for a in arts {
