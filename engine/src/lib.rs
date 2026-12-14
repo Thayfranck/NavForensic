@@ -48,6 +48,7 @@ pub mod registry;
 pub mod case;
 pub mod views;
 pub mod profile_extra;
+pub mod mobile;
 
 pub use model::{Artifact, Category, Cell, Row};
 pub use report::{CaseInfo, ReportOptions};
@@ -334,6 +335,8 @@ fn sqlite_kind(dbh: &db::ReadOnlyDb) -> Option<&'static str> {
         Some("chromium_collections")
     } else if profile_extra::is_webassist(&dbh) {
         Some("chromium_webassist")
+    } else if profile_extra::is_webbookmarks(&dbh) {
+        Some("safari_webbookmarks")
     } else if profile_extra::is_cloudtabs(&dbh) {
         Some("safari_cloudtabs")
     } else if has("tabs") && dbh.columns("tabs").contains("last_viewed_time") {
@@ -490,6 +493,7 @@ fn labels(kind: &str) -> (&'static str, String) {
         "firefox_cache2" => "cache2",
         "safari_cookies" => "Cookies.binarycookies",
         "safari_cloudtabs" => "CloudTabs.db",
+        "safari_webbookmarks" => "Bookmarks.db",
         "safari_closedtabs" => "RecentlyClosedTabs.plist",
         "firefox_permissions" => "permissions.sqlite",
         "firefox_contentprefs" => "content-prefs.sqlite",
@@ -561,7 +565,7 @@ fn load_detected(path_str: &str, kind: &'static str, dbh: Option<db::ReadOnlyDb>
     let (browser, mut kindlbl) = labels(kind);
     // Mots de passe du compte Google (Chrome 2023+) : même schéma que Login Data.
     // Cookies des extensions : même schéma que Cookies.
-    for (k, f) in [("chromium_logins", "Login Data For Account"), ("chromium_cookies", "Extension Cookies")] {
+    for (k, f) in [("chromium_logins", "Login Data For Account"), ("chromium_cookies", "Extension Cookies"), ("safari_webbookmarks", "SafariTabs.db")] {
         if kind == k && path.file_name().is_some_and(|n| n.eq_ignore_ascii_case(f)) {
             kindlbl = f.into();
         }
@@ -635,6 +639,7 @@ fn load_detected(path_str: &str, kind: &'static str, dbh: Option<db::ReadOnlyDb>
                 "chromium_webassist" => profile_extra::edge_webassist(&dbh)?,
                 "chromium_collections" => profile_extra::edge_collections(&dbh)?,
                 "safari_cloudtabs" => profile_extra::safari_cloudtabs(&dbh)?,
+                "safari_webbookmarks" => profile_extra::safari_webbookmarks(&dbh, path)?,
                 _ => vec![],
             };
             if kind == "firefox_places" {

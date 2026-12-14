@@ -409,14 +409,14 @@ fn grab(fs: &Ntfs, path: &str, dest: &Path) -> bool {
 }
 
 /// Fichiers SQLite d'un profil (avec leurs sidecars -wal/-shm).
-const CHROMIUM_FILES: &[&str] = &[
+pub(crate) const CHROMIUM_FILES: &[&str] = &[
     "History", "Cookies", "Web Data", "Login Data", "Login Data For Account", "Bookmarks", "Favicons", "Top Sites", "Visited Links",
     "Shortcuts", "Preferences", "Secure Preferences", "Network Action Predictor",
     "DIPS", "Media History", "WebAssistDatabase", "Extension Cookies", "Collections/collectionsSQLite", "TransportSecurity", "Network Persistent State",
 ];
 /// Fichiers rangés sous `Network/` dans les Chromium récents (copie : `Cookies-Network`, sinon même nom,
 /// qui remplace l'ancienne copie de la racine du profil : la version récente prime).
-const NETWORK_FILES: &[(&str, &str)] = &[
+pub(crate) const NETWORK_FILES: &[(&str, &str)] = &[
     ("Cookies", "Cookies-Network"),
     ("TransportSecurity", "TransportSecurity"),
     ("Network Persistent State", "Network Persistent State"),
@@ -510,7 +510,7 @@ fn grab_indexeddb(fs: &Ntfs, idb: &str, dest: &Path, extracted: &mut Vec<PathBuf
 
 /// Dossiers LevelDB d'un profil Chromium : appareils synchronisés (Sync Data)
 /// et stockage de l'extension Media Router (appareils Cast).
-const PROFILE_DIRS: &[&str] = &[
+pub(crate) const PROFILE_DIRS: &[&str] = &[
     "Sync Data/LevelDB",
     "Platform Notifications",
     "Local Storage/leveldb",
@@ -518,7 +518,7 @@ const PROFILE_DIRS: &[&str] = &[
     "Local Extension Settings/enhhojjnijigcajfphajepfemndkmdlo",
 ];
 /// Équivalents SQLite des anciens Chrome.
-const PROFILE_LEGACY: &[&str] = &[
+pub(crate) const PROFILE_LEGACY: &[&str] = &[
     "Sync Data/SyncData.sqlite3",
     "Local Storage/chrome-extension_pkedcjkdefgpdelpbcmbmeomcjbeemfm_0.localstorage",
     "Local Storage/chrome-extension_enhhojjnijigcajfphajepfemndkmdlo_0.localstorage",
@@ -884,7 +884,7 @@ fn grab_ext4_with_sidecars(ext: &Ext4, src: &str, dest: &Path) -> bool {
 
 /// Paquets Android : (paquet, sous-dossier du profil sous le dossier de données).
 /// Les chemins Opera et Samsung sont à vérifier sur image réelle.
-const ANDROID_CHROMIUM: &[(&str, &str)] = &[
+pub(crate) const ANDROID_CHROMIUM: &[(&str, &str)] = &[
     ("com.android.chrome", "app_chrome/Default"),
     ("com.microsoft.emmx", "app_chrome/Default"),
     ("com.sec.android.app.sbrowser", "app_sbrowser/Default"),

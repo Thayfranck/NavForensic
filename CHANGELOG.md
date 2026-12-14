@@ -7,6 +7,20 @@ le versionnement suit [SemVer](https://semver.org/lang/fr/) à partir de 2.x.
 ## [2.32.0]
 
 ### Ajouté
+- **Extractions téléphone : Cellebrite UFED (.zip Full File System, .ufdr) et GrayKey (.zip)**,
+  nouveau type de source. L'archive est lue sans être décompressée : son index suffit
+  (zip64 de plusieurs centaines de milliers d'entrées compris). Pour un .ufdr, les chemins
+  d'origine sont retrouvés dans `report.xml` (plusieurs minutes sur un gros rapport).
+  - Android : Chrome, Edge, Samsung Internet, Opera, Firefox, Tor Browser et Mi Browser, pour
+    chaque utilisateur (dont le Dossier sécurisé Samsung, `user95/` dans le chemin).
+  - iPhone : Safari (historique, onglets, favoris) ainsi que Chrome et Edge iOS dans leur
+    conteneur d'application.
+  - L'analyse approfondie (Tor dissimulé, liens .onion) fonctionne aussi sur l'archive.
+- **Safari iOS 17+ : `SafariTabs.db` (onglets ouverts par groupe d'onglets, date de dernière
+  consultation) et `Bookmarks.db` (favoris)**, au schéma WebBookmarks, y compris les entrées
+  marquées supprimées.
+- **Firefox Android récent (« Fenix »)** : historique, visites et marque-pages lus dans le
+  nouveau schéma (compteurs local et distant, dates en millisecondes).
 - **Téléchargements Firefox et Tor Browser** (annotations `moz_annos` de places.sqlite) : fichier
   de destination, URL source, début, fin, taille, état, et « fichier supprimé depuis ». Ils
   rejoignent la vue Téléchargements commune.

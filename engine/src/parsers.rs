@@ -682,12 +682,20 @@ fn firefox_page_metadata(db: &ReadOnlyDb) -> Option<Category> {
 
 pub fn firefox_places(db: &ReadOnlyDb) -> R<Vec<Category>> {
     let mut cats = Vec::new();
+    // Firefox Android récent (« Fenix », application-services) : compteurs local/distant et
+    // dates en millisecondes, ramenées ici aux microseconds (PRTime) du bureau.
+    let fenix = db.columns("moz_places").contains("visit_count_local");
+    let (vc, lv, us) = if fenix {
+        ("visit_count_local+visit_count_remote", "max(ifnull(last_visit_date_local,0),ifnull(last_visit_date_remote,0))*1000", "*1000")
+    } else {
+        ("visit_count", "last_visit_date", "")
+    };
     let mut stmt = db
         .conn
-        .prepare(
-            "SELECT url,title,visit_count,last_visit_date FROM moz_places \
-             WHERE url IS NOT NULL ORDER BY last_visit_date DESC",
-        )
+        .prepare(&format!(
+            "SELECT url,title,{vc},{lv} AS lv FROM moz_places \
+             WHERE url IS NOT NULL ORDER BY lv DESC"
+        ))
         .map_err(|e| e.to_string())?;
     let rows = stmt
         .query_map([], |r| {
@@ -713,11 +721,11 @@ pub fn firefox_places(db: &ReadOnlyDb) -> R<Vec<Category>> {
 
     let mut stmt = db
         .conn
-        .prepare(
-            "SELECT hv.visit_date, p.url, p.title, hv.visit_type, hv.from_visit, hv.id \
+        .prepare(&format!(
+            "SELECT hv.visit_date{us}, p.url, p.title, hv.visit_type, hv.from_visit, hv.id \
              FROM moz_historyvisits hv LEFT JOIN moz_places p ON p.id=hv.place_id \
-             ORDER BY hv.visit_date DESC",
-        )
+             ORDER BY hv.visit_date DESC"
+        ))
         .map_err(|e| e.to_string())?;
     let rows = stmt
         .query_map([], |r| {
@@ -754,10 +762,10 @@ pub fn firefox_places(db: &ReadOnlyDb) -> R<Vec<Category>> {
     if db.table_names().contains("moz_bookmarks") {
         let mut stmt = db
             .conn
-            .prepare(
-                "SELECT b.title, p.url, b.dateAdded, b.lastModified FROM moz_bookmarks b \
-                 LEFT JOIN moz_places p ON p.id=b.fk WHERE b.type=1 ORDER BY b.dateAdded DESC",
-            )
+            .prepare(&format!(
+                "SELECT b.title, p.url, b.dateAdded{us}, b.lastModified{us} FROM moz_bookmarks b \
+                 LEFT JOIN moz_places p ON p.id=b.fk WHERE b.type=1 ORDER BY b.dateAdded DESC"
+            ))
             .map_err(|e| e.to_string())?;
         let rows = stmt
             .query_map([], |r| {

@@ -438,7 +438,26 @@ fn load_source(arts: &Mutex<Vec<Artifact>>, spec: &SourceSpec, emit: &(dyn Fn(&s
         let ts = now_ms();
         let tmp = std::env::temp_dir().join(format!("navforensics_src_{ts}_{i}"));
         let _ = std::fs::create_dir_all(&tmp);
+        let mut mob: Option<Box<dyn nf::deepscan::VolumeFs>> = None;
         let files: Vec<String> = match spec.kind.as_str() {
+            "mobile" => {
+                emit(&format!("Extraction téléphone {}/{n} : {name}", i + 1), 0, 0);
+                let prog = |m: &str| emit(&format!("Extraction téléphone {}/{n} : {m}", i + 1), 0, 0);
+                match nf::mobile::open_zip(p, &prog) {
+                    Ok(mut fs) => {
+                        let f = nf::mobile::extract_mobile(fs.as_mut(), &tmp, &prog);
+                        if f.is_empty() {
+                            sum.errors.push(format!("{name} : aucun profil de navigateur trouvé"));
+                        }
+                        mob = Some(fs);
+                        f.into_iter().map(|f| f.to_string_lossy().to_string()).collect()
+                    }
+                    Err(e) => {
+                        sum.errors.push(format!("{name} : {e}"));
+                        vec![]
+                    }
+                }
+            }
             "e01" => {
                 emit(&format!("Image {}/{n} : {name}", i + 1), 0, 0);
                 match nf::e01::extract_browser_files_with(p, &tmp, &|m| emit(&format!("Image {}/{n} : {m}", i + 1), 0, 0)) {
@@ -468,10 +487,12 @@ fn load_source(arts: &Mutex<Vec<Artifact>>, spec: &SourceSpec, emit: &(dyn Fn(&s
         let files: Vec<String> = files.into_iter().filter(|f| !f.ends_with("-wal") && !f.ends_with("-shm")).collect();
         let before = lock(arts).len();
         merge(&mut sum, load_into_with(&mut lock(arts), files, Some(sc), &on));
-        if spec.deep && (spec.kind == "e01" || spec.kind == "dossier") {
+        if spec.deep && (spec.kind == "e01" || spec.kind == "dossier" || mob.is_some()) {
             let prog = |m: &str| emit(&format!("Analyse approfondie — {m}"), 0, 0);
             let deep_out = tmp.join("deep");
-            let scan = if spec.kind == "e01" {
+            let scan = if let Some(fs) = mob.as_mut() {
+                Ok(nf::deepscan::deep_scan_fs(fs.as_mut(), &deep_out, &prog))
+            } else if spec.kind == "e01" {
                 nf::deepscan::deep_scan_image(p, &deep_out, &prog)
             } else {
                 Ok(nf::deepscan::deep_scan_fs(&mut nf::deepscan::LocalDir(p.into()), &deep_out, &prog))

@@ -91,7 +91,7 @@ export interface TagEntry {
 
 export interface SourceSpec {
   scelle: string;
-  kind: "fichiers" | "dossier" | "e01" | "cache" | "auto";
+  kind: "fichiers" | "dossier" | "e01" | "mobile" | "cache" | "auto";
   paths: string[];
   deep: boolean;
   added_ms: number;

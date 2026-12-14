@@ -248,3 +248,46 @@ fn edge_collections_et_cookies_extensions() {
     drop(c);
     assert_eq!(nf::load_artifact(k.to_str().unwrap(), None).unwrap().kind, "Extension Cookies");
 }
+
+/// Schéma WebBookmarks d'iOS : `SafariTabs.db` (onglets, iOS 17+) et `Bookmarks.db` (favoris).
+fn webbookmarks(path: &std::path::Path) -> Connection {
+    let c = Connection::open(path).unwrap();
+    c.execute_batch(
+        "CREATE TABLE bookmarks(id INTEGER PRIMARY KEY, special_id INTEGER, parent INTEGER, type INTEGER, title TEXT, url TEXT, \
+         num_children INTEGER, editable INTEGER, deletable INTEGER, hidden INTEGER, hidden_ancestor_count INTEGER, order_index INTEGER, \
+         external_uuid TEXT, read INTEGER, last_modified REAL, server_id TEXT, sync_key TEXT, sync_data BLOB, added INTEGER, deleted INTEGER, \
+         extra_attributes BLOB, local_attributes BLOB, fetched_icon INTEGER, icon BLOB, dav_generation INTEGER);",
+    )
+    .unwrap();
+    c
+}
+
+#[test]
+fn safari_ios_onglets_et_favoris() {
+    let dir = tempfile::tempdir().unwrap();
+    let p = dir.path().join("SafariTabs.db");
+    let c = webbookmarks(&p);
+    let mut d = plist::Dictionary::new();
+    // 2023-11-14T22:13:20Z
+    d.insert("DateLastViewed".into(), plist::Value::Date(std::time::SystemTime::UNIX_EPOCH.checked_add(std::time::Duration::from_secs(1_700_000_000)).unwrap().into()));
+    let mut extra = Vec::new();
+    plist::Value::Dictionary(d).to_writer_binary(&mut extra).unwrap();
+    c.execute("INSERT INTO bookmarks(id,parent,type,title,url,deleted) VALUES(1,0,1,'Groupe A','',0)", []).unwrap();
+    c.execute("INSERT INTO bookmarks(id,parent,type,title,url,deleted,extra_attributes) VALUES(2,1,0,'Page','https://exemple.fr/',0,?1)", [extra]).unwrap();
+    drop(c);
+    let a = nf::load_artifact(p.to_str().unwrap(), None).unwrap();
+    assert_eq!(a.browser, "Safari");
+    assert_eq!(a.kind, "SafariTabs.db");
+    assert_eq!(get(&a, "Onglets Safari", 0, "Groupe / dossier"), "Groupe A");
+    assert_eq!(get(&a, "Onglets Safari", 0, "URL"), "https://exemple.fr/");
+    assert_eq!(time(&a, "Onglets Safari", 0, "Derniere consultation"), Some(1_700_000_000_000));
+    assert_eq!(a.categories[0].rows.len(), 1, "le groupe lui-même n'est pas une ligne");
+
+    let p = dir.path().join("Bookmarks.db");
+    let c = webbookmarks(&p);
+    c.execute("INSERT INTO bookmarks(id,parent,type,title,url,deleted) VALUES(3,0,0,'Fav','https://fav.fr/',1)", []).unwrap();
+    drop(c);
+    let a = nf::load_artifact(p.to_str().unwrap(), None).unwrap();
+    assert_eq!(get(&a, "Marque-pages", 0, "URL"), "https://fav.fr/");
+    assert_eq!(get(&a, "Marque-pages", 0, "Supprime"), "Oui");
+}

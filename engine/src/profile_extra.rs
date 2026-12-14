@@ -886,3 +886,61 @@ mod tests {
         assert_eq!(r.get("Creation").and_then(|c| c.time_ms()), Some((700_000_000 + 978_307_200) * 1000));
     }
 }
+
+/// Schéma WebBookmarks d'iOS : `Bookmarks.db` (favoris, liste de lecture) et, depuis iOS 17,
+/// `SafariTabs.db` (onglets ouverts, rangés sous leur groupe d'onglets).
+pub fn is_webbookmarks(db: &ReadOnlyDb) -> bool {
+    let c = db.columns("bookmarks");
+    c.contains("special_id") && c.contains("external_uuid") && c.contains("url")
+}
+
+pub fn safari_webbookmarks(db: &ReadOnlyDb, path: &Path) -> R<Vec<Category>> {
+    let tabs = path.file_name().is_some_and(|n| n.to_string_lossy().eq_ignore_ascii_case("SafariTabs.db"));
+    let mut st = db
+        .conn
+        .prepare(
+            "SELECT p.title, b.title, b.url, b.deleted, b.extra_attributes, b.local_attributes \
+             FROM bookmarks b LEFT JOIN bookmarks p ON p.id=b.parent \
+             WHERE b.url IS NOT NULL AND b.url<>'' ORDER BY b.parent, b.order_index",
+        )
+        .map_err(|e| e.to_string())?;
+    // Dates dans les attributs plist de la ligne : DateLastViewed (onglet) ou LastVisitTime.
+    let viewed = |blobs: [Option<Vec<u8>>; 2]| {
+        blobs.into_iter().flatten().find_map(|b| {
+            let v = plist::Value::from_reader(std::io::Cursor::new(b)).ok()?;
+            let d = v.as_dictionary()?;
+            ["DateLastViewed", "LastVisitTime"].iter().find_map(|k| match d.get(*k)? {
+                plist::Value::Date(t) => {
+                    let st: std::time::SystemTime = (*t).into();
+                    from_unix_ms(st.duration_since(std::time::UNIX_EPOCH).ok()?.as_millis() as i64)
+                }
+                plist::Value::Real(f) => from_safari(*f),
+                _ => None,
+            })
+        })
+    };
+    let rows = st
+        .query_map([], |r| {
+            Ok((
+                r.get::<_, Option<String>>(0)?,
+                r.get::<_, Option<String>>(1)?,
+                r.get::<_, Option<String>>(2)?,
+                r.get::<_, Option<i64>>(3)?,
+                r.get::<_, Option<Vec<u8>>>(4)?,
+                r.get::<_, Option<Vec<u8>>>(5)?,
+            ))
+        })
+        .map_err(|e| e.to_string())?;
+    let mut out = Vec::new();
+    for (folder, title, url, deleted, extra, local) in rows.flatten() {
+        let mut row = Row::new();
+        row.set("Groupe / dossier", Cell::opt_text(folder));
+        row.set("Titre", Cell::opt_text(title));
+        row.set("URL", Cell::opt_text(url));
+        row.set("Derniere consultation", Cell::opt_time(viewed([extra, local])));
+        row.set("Supprime", Cell::text(if deleted.unwrap_or(0) != 0 { "Oui" } else { "Non" }));
+        out.push(row);
+    }
+    let name = if tabs { "Onglets Safari" } else { "Marque-pages" };
+    Ok(vec![Category::new(name, &["Groupe / dossier", "Titre", "URL", "Derniere consultation", "Supprime"], out)])
+}

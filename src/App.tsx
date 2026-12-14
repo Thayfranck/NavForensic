@@ -555,14 +555,19 @@ export function App() {
         ? await open({ directory: true, multiple: true, title: "Dossier(s) de la source" })
         : await open({
             multiple: true,
-            title: spec.kind === "e01" ? "Image(s) du scellé (E01, brute, VHD / VHDX, AD1)" : "Fichiers du scellé",
+            title: spec.kind === "e01" ? "Image(s) du scellé (E01, brute, VHD / VHDX, AD1)" : spec.kind === "mobile" ? "Extraction(s) téléphone (UFED .zip, UFDR, GrayKey .zip)" : "Fichiers du scellé",
             filters:
               spec.kind === "e01"
                 ? [
                     { name: "Images (E01, brutes, VHD / VHDX, AD1)", extensions: IMAGE_EXTS },
                     { name: "Tous les fichiers", extensions: ["*"] },
                   ]
-                : undefined,
+                : spec.kind === "mobile"
+                  ? [
+                      { name: "Extractions téléphone (.zip, .ufdr)", extensions: ["zip", "ufdr"] },
+                      { name: "Tous les fichiers", extensions: ["*"] },
+                    ]
+                  : undefined,
           });
     if (!picked) return;
     const paths = Array.isArray(picked) ? picked : [picked];
@@ -2409,6 +2414,7 @@ export function App() {
               <label>Type</label>
               <select value={srcForm.kind} onChange={(e) => setSrcForm({ ...srcForm, kind: e.target.value as SourceSpec["kind"], paths: [] })}>
                 <option value="e01">Image(s) : E01, brute, VHD / VHDX, AD1</option>
+                <option value="mobile">Extraction(s) téléphone : Cellebrite UFED (.zip, .ufdr), GrayKey (.zip)</option>
                 <option value="dossier">Dossier(s)</option>
                 <option value="fichiers">Fichiers</option>
                 <option value="cache">Dossier(s) de cache</option>
@@ -2420,7 +2426,7 @@ export function App() {
               <span className="lbl">{srcForm.paths.length ? `${srcForm.paths.length} sélectionné(s)` : "aucun"}</span>
             </div>
             {srcForm.paths.length > 0 && <div className="v" style={{ maxHeight: 120, overflow: "auto", fontSize: 12, whiteSpace: "pre" }}>{srcForm.paths.join("\n")}</div>}
-            {(srcForm.kind === "e01" || srcForm.kind === "dossier") && (
+            {(srcForm.kind === "e01" || srcForm.kind === "dossier" || srcForm.kind === "mobile") && (
               <label className="lbl">
                 <input type="checkbox" checked={srcForm.deep} onChange={(e) => setSrcForm({ ...srcForm, deep: e.target.checked })} />{" "}
                 Analyse approfondie : Tor dissimulé et liens .onion dans tous les documents (plus long)
