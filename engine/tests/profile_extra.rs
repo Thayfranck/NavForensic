@@ -214,3 +214,37 @@ fn windows_notifications() {
     assert_eq!(get(&a, c, 0, "Navigateur"), "Microsoft Edge");
     assert_eq!(time(&a, c, 0, "Date"), Some(1_700_000_000_000));
 }
+
+#[test]
+fn edge_collections_et_cookies_extensions() {
+    let d = tempfile::tempdir().unwrap();
+    let p = d.path().join("collectionsSQLite");
+    let c = Connection::open(&p).unwrap();
+    c.execute_batch(
+        "CREATE TABLE collections(id TEXT PRIMARY KEY, date_created INTEGER, date_modified INTEGER, title TEXT, position INTEGER);\
+         CREATE TABLE items(id TEXT PRIMARY KEY, date_created INTEGER, date_modified INTEGER, title TEXT, source BLOB, type TEXT, text_content TEXT);\
+         CREATE TABLE collections_items_relationship(item_id TEXT, parent_id TEXT, position INTEGER);",
+    )
+    .unwrap();
+    c.execute("INSERT INTO collections VALUES('c1',?1,?1,'Achats',0)", [T]).unwrap();
+    c.execute(
+        "INSERT INTO items VALUES('i1',?1,?1,'Boutique',CAST(?2 AS BLOB),'website',NULL)",
+        rusqlite::params![T, r#"{"websiteName":"x","url":"http://boutique.local/p"}"#],
+    )
+    .unwrap();
+    c.execute("INSERT INTO collections_items_relationship VALUES('i1','c1',0)", []).unwrap();
+    drop(c);
+    let a = nf::load_artifact(p.to_str().unwrap(), None).unwrap();
+    assert_eq!(a.kind, "Collections (Edge)");
+    assert_eq!(get(&a, "Collections Edge", 0, "Collection"), "Achats");
+    assert_eq!(get(&a, "Collections Edge", 0, "URL"), "http://boutique.local/p");
+    assert_eq!(get(&a, "Collections Edge", 0, "Titre"), "Boutique");
+    assert_eq!(time(&a, "Collections Edge", 0, "Ajoute"), Some(T));
+
+    let k = d.path().join("Extension Cookies");
+    let c = Connection::open(&k).unwrap();
+    c.execute_batch("CREATE TABLE cookies(creation_utc INTEGER, host_key TEXT, name TEXT, value TEXT, path TEXT, expires_utc INTEGER, last_access_utc INTEGER, is_secure INTEGER, is_httponly INTEGER, encrypted_value BLOB);\
+                     INSERT INTO cookies VALUES(13300000000000000,'chrome-extension://abc','k','v','/',0,0,1,1,x'');").unwrap();
+    drop(c);
+    assert_eq!(nf::load_artifact(k.to_str().unwrap(), None).unwrap().kind, "Extension Cookies");
+}

@@ -1553,7 +1553,7 @@ fn exists_push(out: &mut Vec<String>, p: std::path::PathBuf) {
 
 fn chromium_profile_files(out: &mut Vec<String>, profile: &Path) {
     for f in [
-        "History", "Cookies", "Web Data", "Login Data", "Login Data For Account", "Bookmarks", "Shortcuts",
+        "History", "Cookies", "Web Data", "Login Data", "Login Data For Account", "Bookmarks", "Shortcuts", "Extension Cookies", "Collections/collectionsSQLite",
         "Top Sites", "Favicons", "Preferences", "Network Action Predictor",
     ] {
         exists_push(out, profile.join(f));

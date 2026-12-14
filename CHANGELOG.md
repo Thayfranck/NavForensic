@@ -20,6 +20,9 @@ le versionnement suit [SemVer](https://semver.org/lang/fr/) à partir de 2.x.
 - **Visites Chromium › « Premier plan (s) »** : temps où la page était réellement affichée
   (`context_annotations`), à côté de la durée d'ouverture déjà présente (onglet en arrière-plan
   compris).
+- **Collections Edge** (`Collections/collectionsSQLite`) : pages mises de côté par l'utilisateur,
+  avec le nom de la collection, l'URL et les dates d'ajout et de modification.
+- **`Extension Cookies`** (cookies propres aux extensions Chromium) : extraits et étiquetés.
 
 ## [2.31.3]
 

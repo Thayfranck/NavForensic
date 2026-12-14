@@ -412,7 +412,7 @@ fn grab(fs: &Ntfs, path: &str, dest: &Path) -> bool {
 const CHROMIUM_FILES: &[&str] = &[
     "History", "Cookies", "Web Data", "Login Data", "Login Data For Account", "Bookmarks", "Favicons", "Top Sites", "Visited Links",
     "Shortcuts", "Preferences", "Secure Preferences", "Network Action Predictor",
-    "DIPS", "Media History", "WebAssistDatabase", "TransportSecurity", "Network Persistent State",
+    "DIPS", "Media History", "WebAssistDatabase", "Extension Cookies", "Collections/collectionsSQLite", "TransportSecurity", "Network Persistent State",
 ];
 /// Fichiers rangés sous `Network/` dans les Chromium récents (copie : `Cookies-Network`, sinon même nom,
 /// qui remplace l'ancienne copie de la racine du profil : la version récente prime).

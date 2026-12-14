@@ -153,6 +153,54 @@ pub fn edge_webassist(db: &ReadOnlyDb) -> R<Vec<Category>> {
     Ok(cat("Historique Edge (WebAssistDatabase)", &cols, query(db, "navigation_history n", &cols, "ORDER BY 1 DESC")).into_iter().collect())
 }
 
+// --- Collections (Edge) ----------------------------------------------------------------
+
+pub fn is_edge_collections(db: &ReadOnlyDb) -> bool {
+    let t = db.table_names();
+    t.contains("collections") && t.contains("items") && t.contains("collections_items_relationship")
+}
+
+/// Collections Edge (`Collections/collectionsSQLite`) : pages mises de côté par l'utilisateur,
+/// rangées dans des collections nommées ; l'URL est dans le JSON `source` de l'élément.
+pub fn edge_collections(db: &ReadOnlyDb) -> R<Vec<Category>> {
+    let ic = db.columns("items");
+    let col = |n: &str| if ic.contains(n) { format!("i.\"{n}\"") } else { "NULL".into() };
+    let sql = format!(
+        "SELECT c.title, {}, {}, {}, {}, {} FROM items i \
+         LEFT JOIN collections_items_relationship r ON r.item_id=i.id \
+         LEFT JOIN collections c ON c.id=r.parent_id ORDER BY 4 DESC",
+        col("title"), col("source"), col("date_created"), col("date_modified"), col("type")
+    );
+    let mut st = db.conn.prepare(&sql).map_err(|e| e.to_string())?;
+    let rows = st
+        .query_map([], |r| {
+            let text = |i: usize| -> rusqlite::Result<Option<String>> {
+                Ok(match r.get::<_, rusqlite::types::Value>(i)? {
+                    rusqlite::types::Value::Text(s) => Some(s),
+                    rusqlite::types::Value::Blob(b) => Some(String::from_utf8_lossy(&b).into_owned()),
+                    _ => None,
+                })
+            };
+            Ok((text(0)?, text(1)?, text(2)?, r.get::<_, Option<f64>>(3)?, r.get::<_, Option<f64>>(4)?, text(5)?))
+        })
+        .map_err(|e| e.to_string())?;
+    let mut out = Vec::new();
+    for (coll, title, source, created, modified, kind) in rows.flatten() {
+        let url = source
+            .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+            .and_then(|j| j["url"].as_str().map(str::to_string));
+        let mut row = Row::new();
+        row.set("Collection", Cell::opt_text(coll));
+        row.set("Titre", Cell::opt_text(title));
+        row.set("URL", Cell::opt_text(url));
+        row.set("Ajoute", Cell::opt_time(created.and_then(|v| guess_time(v as i64))));
+        row.set("Modifie", Cell::opt_time(modified.and_then(|v| guess_time(v as i64))));
+        row.set("Type", Cell::opt_text(kind));
+        out.push(row);
+    }
+    Ok(vec![Category::new("Collections Edge", &["Collection", "Titre", "URL", "Ajoute", "Modifie", "Type"], out)])
+}
+
 // --- TransportSecurity / Network Persistent State (Chromium) ---------------------------------
 
 /// Empreinte Chromium d'un hôte : SHA-256 du nom au format DNS (étiquettes préfixées par

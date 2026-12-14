@@ -330,6 +330,8 @@ fn sqlite_kind(dbh: &db::ReadOnlyDb) -> Option<&'static str> {
         Some("chromium_dips")
     } else if profile_extra::is_media_history(&dbh) {
         Some("chromium_mediahistory")
+    } else if profile_extra::is_edge_collections(&dbh) {
+        Some("chromium_collections")
     } else if profile_extra::is_webassist(&dbh) {
         Some("chromium_webassist")
     } else if profile_extra::is_cloudtabs(&dbh) {
@@ -480,6 +482,7 @@ fn labels(kind: &str) -> (&'static str, String) {
         "chromium_dips" => "DIPS",
         "chromium_mediahistory" => "Media History",
         "chromium_webassist" => "WebAssistDatabase",
+        "chromium_collections" => "Collections (Edge)",
         "chromium_transportsecurity" => "TransportSecurity",
         "chromium_netstate" => "Network Persistent State",
         "chromium_visitedlinks" => "Visited Links",
@@ -557,8 +560,11 @@ fn load_detected(path_str: &str, kind: &'static str, dbh: Option<db::ReadOnlyDb>
     }
     let (browser, mut kindlbl) = labels(kind);
     // Mots de passe du compte Google (Chrome 2023+) : même schéma que Login Data.
-    if kind == "chromium_logins" && path.file_name().is_some_and(|n| n.eq_ignore_ascii_case("Login Data For Account")) {
-        kindlbl = "Login Data For Account".into();
+    // Cookies des extensions : même schéma que Cookies.
+    for (k, f) in [("chromium_logins", "Login Data For Account"), ("chromium_cookies", "Extension Cookies")] {
+        if kind == k && path.file_name().is_some_and(|n| n.eq_ignore_ascii_case(f)) {
+            kindlbl = f.into();
+        }
     }
     let mut browser = refine_browser(browser, path_str);
     if browser == "Firefox" {
@@ -627,6 +633,7 @@ fn load_detected(path_str: &str, kind: &'static str, dbh: Option<db::ReadOnlyDb>
                 "chromium_dips" => profile_extra::chromium_dips(&dbh)?,
                 "chromium_mediahistory" => profile_extra::chromium_media_history(&dbh)?,
                 "chromium_webassist" => profile_extra::edge_webassist(&dbh)?,
+                "chromium_collections" => profile_extra::edge_collections(&dbh)?,
                 "safari_cloudtabs" => profile_extra::safari_cloudtabs(&dbh)?,
                 _ => vec![],
             };
