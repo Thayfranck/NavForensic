@@ -67,3 +67,28 @@ fn analyse_complete_dossier() {
     // La vue Dark web reprend ces adresses.
     assert!(nf::build_darkweb(&[art]).iter().any(|r| r.get("Adresse").map(|c| c.as_search()) == Some(format!("{a}.onion"))));
 }
+
+#[test]
+fn couverture_compte_chaque_motif() {
+    let src = tempfile::tempdir().unwrap();
+    let out = tempfile::tempdir().unwrap();
+    write(src.path(), "Users/u/Documents/a.txt", b"texte");
+    write(src.path(), "Users/u/Pictures/b.jpg", b"jpeg");
+    write(src.path(), "Windows/c.txt", b"systeme");
+    let big = src.path().join("Users/u/Documents/gros.txt");
+    std::fs::File::create(&big).unwrap().set_len(nf::deepscan::DEEP_MAX_BYTES + 1).unwrap();
+
+    let scan = deep_scan_fs(&mut LocalDir(src.path().to_path_buf()), out.path(), &|_| {});
+    assert_eq!(scan.files_seen, 4);
+    assert_eq!(scan.read_full, 1);
+    assert_eq!(scan.ext_skipped, 1);
+    assert_eq!(scan.system_zone, 1);
+    assert_eq!(scan.large, vec![("Users/u/Documents/gros.txt".to_string(), nf::deepscan::DEEP_MAX_BYTES + 1)]);
+    assert_eq!(scan.interrupted, None);
+
+    let art = deep_scan_artifact(&scan, "S1", "src");
+    let cov = art.categories.iter().find(|c| c.name == "Couverture de l'analyse").expect("couverture");
+    assert_eq!(cov.rows.len(), 5);
+    let big_cat = art.categories.iter().find(|c| c.name == "Fichiers non examinés (taille)").expect("taille");
+    assert_eq!(big_cat.rows.len(), 1);
+}

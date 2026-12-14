@@ -626,37 +626,40 @@ fn extract_volume(
             let ff = format!("{ra}/{root}");
             for (profile, pdir) in list_dir(fs, &ff) {
                 let Some(prof_out) = safe_name(&profile).filter(|_| pdir) else { continue };
-                for f in FIREFOX_FILES {
-                    let src = format!("{ff}/{profile}/{f}");
-                    let dest = out.join(&user_out).join(product).join(&prof_out).join(f);
-                    if grab_with_sidecars(fs, &src, &dest) {
-                        extracted.push(dest);
-                    }
-                }
-                // Cache disque : AppData/Local/<racine>/<profil>/cache2 (index + entries).
-                let c2 = format!("{la}/{root}/{profile}/cache2");
-                let c2_out = out.join(&user_out).join(product).join(&prof_out).join("cache2");
-                // shortcut: 20 000 entrées au plus par profil, chacune copiée entière (MAX_FILE) ; à revoir si des caches plus gros comptent.
-                let entries: Vec<String> = list_dir(fs, &format!("{c2}/entries")).into_iter().filter(|(_, d)| !d).map(|(n, _)| n).take(20_000).collect();
-                if !entries.is_empty() && grab(fs, &format!("{c2}/index"), &c2_out.join("index")) {
-                    for n in entries.iter().filter_map(|n| safe_name(n)) {
-                        grab(fs, &format!("{c2}/entries/{n}"), &c2_out.join("entries").join(&n));
-                    }
-                    extracted.push(c2_out.join("index"));
-                }
-                grab_session_dir(fs, &format!("{ff}/{profile}/sessionstore-backups"), &out.join(&user_out).join(product).join(&prof_out).join("sessionstore-backups"), extracted);
-                // IndexedDB : storage/default/<origine>/idb/*.sqlite
-                let st = format!("{ff}/{profile}/storage/default");
-                for (origin, odir) in list_dir(fs, &st) {
-                    let Some(o) = safe_name(&origin).filter(|_| odir) else { continue };
-                    for (f, fdir) in list_dir(fs, &format!("{st}/{origin}/idb")) {
-                        let Some(n) = safe_name(&f).filter(|n| !fdir && n.ends_with(".sqlite")) else { continue };
-                        let dest = out.join(&user_out).join(product).join(&prof_out).join("storage").join(&o).join(n);
-                        if grab_with_sidecars(fs, &format!("{st}/{origin}/idb/{f}"), &dest) {
-                            extracted.push(dest);
-                        }
-                    }
-                }
+                let dest = out.join(&user_out).join(product).join(&prof_out);
+                grab_firefox_profile(fs, &format!("{ff}/{profile}"), &format!("{la}/{root}/{profile}/cache2"), &dest, extracted);
+            }
+        }
+    }
+}
+
+/// Profil Firefox (ou Tor Browser) : fichiers connus, cache disque `cache2`,
+/// `sessionstore-backups` et IndexedDB (storage/default/<origine>/idb).
+fn grab_firefox_profile(fs: &NtfsFs<OffsetReaderAny>, prof: &str, c2: &str, dest: &Path, extracted: &mut Vec<PathBuf>) {
+    for f in FIREFOX_FILES {
+        let d = dest.join(f);
+        if grab_with_sidecars(fs, &format!("{prof}/{f}"), &d) {
+            extracted.push(d);
+        }
+    }
+    let c2_out = dest.join("cache2");
+    // shortcut: 20 000 entrées au plus par profil, chacune copiée entière (MAX_FILE) ; à revoir si des caches plus gros comptent.
+    let entries: Vec<String> = list_dir(fs, &format!("{c2}/entries")).into_iter().filter(|(_, d)| !d).map(|(n, _)| n).take(20_000).collect();
+    if !entries.is_empty() && grab(fs, &format!("{c2}/index"), &c2_out.join("index")) {
+        for n in entries.iter().filter_map(|n| safe_name(n)) {
+            grab(fs, &format!("{c2}/entries/{n}"), &c2_out.join("entries").join(&n));
+        }
+        extracted.push(c2_out.join("index"));
+    }
+    grab_session_dir(fs, &format!("{prof}/sessionstore-backups"), &dest.join("sessionstore-backups"), extracted);
+    let st = format!("{prof}/storage/default");
+    for (origin, odir) in list_dir(fs, &st) {
+        let Some(o) = safe_name(&origin).filter(|_| odir) else { continue };
+        for (f, fdir) in list_dir(fs, &format!("{st}/{origin}/idb")) {
+            let Some(n) = safe_name(&f).filter(|n| !fdir && n.ends_with(".sqlite")) else { continue };
+            let d = dest.join("storage").join(&o).join(n);
+            if grab_with_sidecars(fs, &format!("{st}/{origin}/idb/{f}"), &d) {
+                extracted.push(d);
             }
         }
     }
@@ -700,12 +703,9 @@ fn extract_tor_ntfs(fs: &NtfsFs<OffsetReaderAny>, out: &Path, extracted: &mut Ve
             let Some(name_out) = safe_name(&name).filter(|_| is_dir && is_tor_dir(&name)) else { continue };
             let base = if parent.is_empty() { name.clone() } else { format!("{parent}/{name}") };
             let root = out.join(&who).join(&name_out);
-            for f in FIREFOX_FILES {
-                let dest = root.join(TOR_PROFILE).join(f);
-                if grab_with_sidecars(fs, &format!("{base}/{TOR_PROFILE}/{f}"), &dest) {
-                    extracted.push(dest);
-                }
-            }
+            // Tor Browser portable : cache2 dans le profil même (pas de AppData/Local).
+            let prof = format!("{base}/{TOR_PROFILE}");
+            grab_firefox_profile(fs, &prof, &format!("{prof}/cache2"), &root.join(TOR_PROFILE), extracted);
             for f in TOR_FILES {
                 let dest = root.join(TOR_DATA).join(f);
                 if grab(fs, &format!("{base}/{TOR_DATA}/{f}"), &dest) {

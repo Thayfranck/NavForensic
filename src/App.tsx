@@ -484,7 +484,10 @@ export function App() {
           { name: "Tous les fichiers", extensions: ["*"] },
         ],
       });
-      if (picked) await loadImagePaths(Array.isArray(picked) ? picked : [picked]);
+      if (!picked) return;
+      // Fenêtre « Ajouter une source » préremplie : elle porte la case « Analyse approfondie ».
+      const paths = Array.isArray(picked) ? picked : [picked];
+      setSrcForm({ scelle: paths[0]?.split(/[\\/]/).pop() ?? "", kind: "e01", paths, deep: false, added_ms: 0 });
     } catch (e) {
       await reportError(e);
     }
@@ -788,6 +791,14 @@ export function App() {
     const onMove = (e: MouseEvent) => {
       const d = dragRef.current;
       if (!d) return;
+      // Bouton relâché hors de la fenêtre (mouseup jamais reçu) : abandon, sinon le
+      // déplacement resterait armé et le geste suivant (même un redimensionnement) déplacerait des colonnes.
+      if ((e.buttons & 1) === 0) {
+        dragRef.current = null;
+        setDragInfo(null);
+        document.body.style.userSelect = "";
+        return;
+      }
       if (!d.active) {
         if (Math.abs(e.clientX - d.startX) <= 5) return;
         d.active = true;
@@ -924,7 +935,14 @@ export function App() {
   const onResizeMove = useCallback((e: MouseEvent) => {
     const r = resizing.current;
     if (!r) return;
-    const w = Math.max(50, r.startW + (e.clientX - r.startX));
+    // Bouton relâché hors de la fenêtre : fin du redimensionnement.
+    if ((e.buttons & 1) === 0) {
+      resizing.current = null;
+      document.body.style.cursor = "";
+      document.body.style.userSelect = "";
+      return;
+    }
+    const w =Math.max(50, r.startW + (e.clientX - r.startX));
     setColW((prev) => {
       const base = prev.slice();
       base[r.idx] = w;
@@ -942,6 +960,7 @@ export function App() {
     (e: React.MouseEvent, idx: number) => {
       e.preventDefault();
       e.stopPropagation();
+      dragRef.current = null; // un déplacement de colonne resté armé ne doit pas s'y ajouter
       resizing.current = { idx, startX: e.clientX, startW: widths[idx] ?? 120 };
       document.body.style.cursor = "col-resize";
       document.body.style.userSelect = "none";

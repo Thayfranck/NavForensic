@@ -4,6 +4,30 @@ Toutes les modifications notables de NavForensics sont consignées ici.
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) ;
 le versionnement suit [SemVer](https://semver.org/lang/fr/) à partir de 2.x.
 
+## [2.31.3]
+
+### Ajouté
+- **Analyse approfondie › Couverture de l'analyse** : nombre de fichiers lus en entier, ignorés
+  car plus gros que 32 Mio, en zone système (noms et configuration Tor seulement), à extension
+  exclue (nom seul), et parcours interrompu (annulation, garde-fou). Un second onglet,
+  « Fichiers non examinés (taille) », liste le chemin et la taille de chacun. Les deux figurent
+  dans le rapport, pour indiquer dans un PV ce qui n'a pas été examiné et pourquoi.
+
+### Corrigé
+- **Tor Browser dans une image E01** : seuls les fichiers à la racine du profil étaient copiés.
+  Le cache disque (`cache2`), les sauvegardes de session (`sessionstore-backups`) et les bases
+  IndexedDB (`storage/default/*/idb`) le sont maintenant, comme pour Firefox. Une image trouve
+  désormais autant de liens .onion que le dossier Tor extrait et ajouté à la main.
+
+## [2.31.2]
+
+### Modifié
+- **Fichier › Image(s)…** ouvre la fenêtre « Ajouter une source » préremplie (nom = première
+  image, type Image(s)) : la case « Analyse approfondie » (Tor dissimulé, liens .onion dans
+  les documents) y est proposée. Avant, ce raccourci chargeait sans jamais l'offrir, d'où des
+  liens .onion manquants par rapport à un chargement par « Ajouter une source ». Le
+  glisser-déposer d'une image charge toujours directement.
+
 ## [2.31.1]
 
 ### Corrigé

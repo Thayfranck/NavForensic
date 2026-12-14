@@ -85,12 +85,13 @@ pub type Visit<'a> = dyn FnMut(&mut dyn VolumeFs, &str, &FsEntry, bool) + 'a;
 
 /// Parcours en profondeur ; `visit` reçoit chaque fichier (y compris ceux dont
 /// l'extension est exclue, pour les signatures de nom), sauf fichiers d'échange.
-pub fn walk(fs: &mut dyn VolumeFs, visit: &mut Visit, progress: &dyn Fn(&str)) {
+/// Renvoie la raison d'un arrêt avant la fin (annulation, garde-fou), sinon None.
+pub fn walk(fs: &mut dyn VolumeFs, visit: &mut Visit, progress: &dyn Fn(&str)) -> Option<&'static str> {
     let mut stack = vec![(String::new(), 0usize, false)];
     let (mut n, mut entries): (u64, u64) = (0, 0);
     while let Some((dir, depth, excl_dir)) = stack.pop() {
         if crate::cancel::requested() {
-            break;
+            return Some("Annulation par l'utilisateur");
         }
         for e in fs.list(&dir) {
             if e.name == "." || e.name == ".." {
@@ -99,7 +100,7 @@ pub fn walk(fs: &mut dyn VolumeFs, visit: &mut Visit, progress: &dyn Fn(&str)) {
             entries += 1;
             if entries > MAX_ENTRIES {
                 progress(&format!("{MAX_ENTRIES} entrées atteintes — parcours interrompu (volume anormal ?)"));
-                return;
+                return Some("20 millions d'entrées atteintes (volume anormal ?)");
             }
             let rel = if dir.is_empty() { e.name.clone() } else { format!("{dir}/{}", e.name) };
             if !e.is_dir && EXCLUDED_FILES.contains(&e.name.to_lowercase().as_str()) {
@@ -119,6 +120,7 @@ pub fn walk(fs: &mut dyn VolumeFs, visit: &mut Visit, progress: &dyn Fn(&str)) {
             }
         }
     }
+    None
 }
 
 pub struct TorHit {
@@ -127,13 +129,22 @@ pub struct TorHit {
     pub hidden: bool,
 }
 
+#[derive(Default)]
 pub struct DeepScan {
     pub tor: Vec<TorHit>,
     /// (fichier[!sous-partie], adresse trouvée)
     pub onions: Vec<(String, OnionHit)>,
     pub extracted: Vec<PathBuf>,
     pub files_seen: u64,
-    pub skipped_large: u64,
+    /// Contenu lu en entier pour la recherche .onion.
+    pub read_full: u64,
+    /// Zone système : seuls les noms et la configuration Tor sont examinés.
+    pub system_zone: u64,
+    /// Extension exclue (exe, images, vidéos…) : nom seul examiné.
+    pub ext_skipped: u64,
+    /// Fichiers non lus car plus grands que DEEP_MAX_BYTES : (chemin, taille).
+    pub large: Vec<(String, u64)>,
+    pub interrupted: Option<&'static str>,
 }
 
 fn rx(cell: &'static OnceLock<Regex>, p: &str) -> &'static Regex {
@@ -175,7 +186,7 @@ fn extract_dir(fs: &mut dyn VolumeFs, dir: &str, out: &Path, extracted: &mut Vec
 fn scan(fs: &mut dyn VolumeFs, out: &Path, progress: &dyn Fn(&str), onions: bool) -> DeepScan {
     static TREE: OnceLock<Regex> = OnceLock::new();
     static EXE: OnceLock<Regex> = OnceLock::new();
-    let mut r = DeepScan { tor: vec![], onions: vec![], extracted: vec![], files_seen: 0, skipped_large: 0 };
+    let mut r = DeepScan::default();
     let mut seen_hit: HashSet<(String, &'static str)> = HashSet::new();
     let mut to_extract: Vec<String> = Vec::new();
     {
@@ -198,17 +209,26 @@ fn scan(fs: &mut dyn VolumeFs, out: &Path, progress: &dyn Fn(&str), onions: bool
             if rx(&EXE, r"(?i)^(?:tor|lyrebird|obfs4proxy|snowflake-client|conjure-client)(?:\.exe)?$").is_match(&e.name) {
                 hit("Executable Tor / transport", &mut r);
             }
-            let read_for_onion = onions && !excluded && !ext_excluded(&e.name);
+            let ext_skip = ext_excluded(&e.name);
+            if excluded {
+                r.system_zone += 1;
+            } else if ext_skip {
+                r.ext_skipped += 1;
+            }
+            let read_for_onion = onions && !excluded && !ext_skip;
             // En zone système, les fichiers sans extension volumineux ne peuvent pas être un state Tor.
             let tor_candidate = low == "prefs.js" || low.starts_with("torrc") || (no_ext && !(excluded && e.size > 1 << 20));
             if !(read_for_onion || tor_candidate) {
                 return;
             }
             if e.size > DEEP_MAX_BYTES {
-                r.skipped_large += 1;
+                r.large.push((rel.to_string(), e.size));
                 return;
             }
             let Some(data) = fs.read(rel, DEEP_MAX_BYTES) else { return };
+            if read_for_onion {
+                r.read_full += 1;
+            }
             if low == "prefs.js" && data.len() <= 4 << 20 && crate::is_tor_prefs(&String::from_utf8_lossy(&data)) {
                 hit("Profil Tor Browser (prefs.js)", &mut r);
             }
@@ -229,7 +249,8 @@ fn scan(fs: &mut dyn VolumeFs, out: &Path, progress: &dyn Fn(&str), onions: bool
                 }
             }
         };
-        walk(fs, &mut visit, progress);
+        let stop = walk(fs, &mut visit, progress);
+        r.interrupted = stop;
     }
     for dir in to_extract {
         extract_dir(fs, &dir, out, &mut r.extracted);
@@ -249,7 +270,7 @@ pub fn deep_scan_fs(fs: &mut dyn VolumeFs, out: &Path, progress: &dyn Fn(&str)) 
 
 /// Analyse de tous les volumes d'une image ; chemins préfixés par « NTFS 1/2: ».
 pub fn deep_scan_image(image_path: &str, out: &Path, progress: &dyn Fn(&str)) -> Result<DeepScan, String> {
-    let mut all = DeepScan { tor: vec![], onions: vec![], extracted: vec![], files_seen: 0, skipped_large: 0 };
+    let mut all = DeepScan::default();
     for (label, mut fs) in crate::e01::volumes(image_path)? {
         let sub = out.join(label.replace(['/', ' '], "_"));
         let r = deep_scan_fs(fs.as_mut(), &sub, &|m| progress(&format!("{label} — {m}")));
@@ -260,13 +281,38 @@ pub fn deep_scan_image(image_path: &str, out: &Path, progress: &dyn Fn(&str)) ->
         all.onions.extend(r.onions.into_iter().map(|(f, h)| (format!("{label}:{f}"), h)));
         all.extracted.extend(r.extracted);
         all.files_seen += r.files_seen;
-        all.skipped_large += r.skipped_large;
+        all.read_full += r.read_full;
+        all.system_zone += r.system_zone;
+        all.ext_skipped += r.ext_skipped;
+        all.large.extend(r.large.into_iter().map(|(f, n)| (format!("{label}:{f}"), n)));
+        all.interrupted = all.interrupted.or(r.interrupted);
     }
     Ok(all)
 }
 
 fn oui(b: bool) -> Cell {
     Cell::text(if b { "Oui" } else { "Non" })
+}
+
+/// Ce qui a été lu, et ce qui ne l'a pas été avec la raison (à citer dans un PV).
+fn coverage(scan: &DeepScan) -> Vec<Row> {
+    let lines: [(&str, u64, String); 5] = [
+        ("Lus en entier (recherche .onion)", scan.read_full, "—".into()),
+        ("Ignorés : plus de 32 Mio", scan.large.len() as u64, "Liste dans « Fichiers non examinés (taille) »".into()),
+        ("Zone système", scan.system_zone, "Windows, Program Files… : noms et configuration Tor seulement".into()),
+        ("Extension exclue", scan.ext_skipped, format!("Nom seul examiné ({})", EXCLUDED_EXT.join(", "))),
+        ("Parcours interrompu", scan.interrupted.is_some() as u64, scan.interrupted.unwrap_or("Non").into()),
+    ];
+    lines
+        .into_iter()
+        .map(|(m, n, d)| {
+            let mut r = Row::new();
+            r.set("Motif", Cell::text(m));
+            r.set("Fichiers", Cell::text(n.to_string()));
+            r.set("Detail", Cell::text(d));
+            r
+        })
+        .collect()
 }
 
 pub fn deep_scan_artifact(scan: &DeepScan, evidence: &str, source_path: &str) -> Artifact {
@@ -294,6 +340,16 @@ pub fn deep_scan_artifact(scan: &DeepScan, evidence: &str, source_path: &str) ->
             r
         })
         .collect();
+    let large = scan
+        .large
+        .iter()
+        .map(|(f, n)| {
+            let mut r = Row::new();
+            r.set("Chemin", Cell::text(f.clone()));
+            r.set("Taille (octets)", Cell::text(n.to_string()));
+            r
+        })
+        .collect();
     Artifact {
         evidence: evidence.to_string(),
         path: source_path.to_string(),
@@ -303,8 +359,10 @@ pub fn deep_scan_artifact(scan: &DeepScan, evidence: &str, source_path: &str) ->
         categories: vec![
             Category::new("Emplacements Tor", &["Chemin", "Signature", "Dissimule"], tor),
             Category::new("Liens .onion (documents)", &["Adresse", "Forme", "v3 valide", "Fichier", "Contexte"], onions),
+            Category::new("Couverture de l'analyse", &["Motif", "Fichiers", "Detail"], coverage(scan)),
+            Category::new("Fichiers non examinés (taille)", &["Chemin", "Taille (octets)"], large),
         ],
-        notes: vec![format!("{} fichiers parcourus, {} ignorés (> 32 Mio).", scan.files_seen, scan.skipped_large)],
+        notes: vec![format!("{} fichiers parcourus, {} ignorés (> 32 Mio).", scan.files_seen, scan.large.len())],
     }
 }
 
