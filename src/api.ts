@@ -225,6 +225,7 @@ export const api = {
   syncDevices: () => invoke<ViewData>("sync_devices"),
   castDevices: () => invoke<ViewData>("cast_devices"),
   topDomains: () => invoke<ViewData>("top_domains"),
+  browsingSessions: () => invoke<ViewData>("browsing_sessions"),
   darkweb: () => invoke<ViewData>("darkweb"),
   openTabs: () => invoke<ViewData>("open_tabs"),
   extensions: () => invoke<ViewData>("extensions"),

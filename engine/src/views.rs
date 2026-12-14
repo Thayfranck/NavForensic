@@ -808,6 +808,60 @@ pub const DARKWEB_COLUMNS: &[&str] = &[
 ];
 
 /// Navigateur affiché : Tor Browser est un Firefox, reconnu à son chemin.
+pub const SESSIONS_COLUMNS: &[&str] = &["Debut", "Fin", "Duree (min)", "Visites", "Navigateurs", "Domaines principaux"];
+/// Au-delà de cet écart sans visite, une nouvelle session de navigation commence.
+const SESSION_GAP_MS: i64 = 30 * 60_000;
+
+/// Sessions de navigation : visites datées de tous les navigateurs, regroupées en plages
+/// d'activité continue (coupure après 30 min sans visite), la plus récente d'abord.
+pub fn build_sessions(arts: &[Artifact]) -> Vec<Row> {
+    use std::collections::{BTreeSet, HashMap};
+    let mut ev: Vec<(i64, String, String)> = Vec::new(); // (date, navigateur, domaine)
+    for art in arts {
+        for cat in &art.categories {
+            let Some((etype, tcol, _)) = timeline_cfg(&cat.name) else { continue };
+            if etype != "Visite" {
+                continue;
+            }
+            for r in &cat.rows {
+                if let Some(ms) = r.get(tcol).and_then(|c| c.time_ms()) {
+                    ev.push((ms, browser_label(art), host_of(&r.get("URL").map(|c| c.as_search()).unwrap_or_default())));
+                }
+            }
+        }
+    }
+    ev.sort_by_key(|e| e.0);
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < ev.len() {
+        let mut j = i + 1;
+        while j < ev.len() && ev[j].0 - ev[j - 1].0 <= SESSION_GAP_MS {
+            j += 1;
+        }
+        let s = &ev[i..j];
+        let browsers: BTreeSet<&str> = s.iter().map(|e| e.1.as_str()).collect();
+        let mut hosts: HashMap<&str, usize> = HashMap::new();
+        for e in s.iter().filter(|e| !e.2.is_empty()) {
+            *hosts.entry(e.2.as_str()).or_default() += 1;
+        }
+        let mut top: Vec<(&str, usize)> = hosts.into_iter().collect();
+        top.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
+        let top: Vec<String> = top.iter().take(5).map(|(h, n)| format!("{h} ({n})")).collect();
+        let (start, end) = (s[0].0, s[s.len() - 1].0);
+        let mut r = Row::new();
+        r.set("Debut", Cell::Time(start));
+        r.set("Fin", Cell::Time(end));
+        r.set("Duree (min)", Cell::Int((end - start) / 60_000));
+        r.set("Visites", Cell::Int(s.len() as i64));
+        r.set("Navigateurs", Cell::text(browsers.into_iter().collect::<Vec<_>>().join(", ")));
+        r.set("Domaines principaux", Cell::text(top.join(", ")));
+        out.push(r);
+        i = j;
+    }
+    out.reverse();
+    out
+}
+
 pub(crate) fn browser_label(art: &Artifact) -> String {
     let p = art.path.to_lowercase().replace(['\\', '/', '_', ' '], "");
     if p.contains("torbrowser") {

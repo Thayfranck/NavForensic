@@ -1117,6 +1117,7 @@ fn results_counts(
         m.insert("syncdevices".to_string(), nf::build_sync_devices(&a).len());
         m.insert("cast".to_string(), nf::build_cast_devices(&a).len());
         m.insert("topdomains".to_string(), nf::build_top_domains(&a).len());
+        m.insert("sessions".to_string(), nf::build_sessions(&a).len());
         m.insert("darkweb".to_string(), nf::build_darkweb(&a).len());
         m.insert("opentabs".to_string(), nf::build_open_tabs(&a).len());
         m.insert("opentabs_live".to_string(), nf::build_still_open_tabs(&a).len());
@@ -1383,6 +1384,15 @@ fn cast_devices(state: tauri::State<AppState>) -> Result<ViewData, String> {
     run(move || {
         let a = lock(arts);
         ViewData { columns: cols_vec(nf::CAST_COLUMNS), rows: nf::build_cast_devices(&a) }
+    })
+}
+
+#[tauri::command]
+fn browsing_sessions(state: tauri::State<AppState>) -> Result<ViewData, String> {
+    let arts = &state.arts;
+    run(move || {
+        let a = lock(arts);
+        ViewData { columns: cols_vec(nf::SESSIONS_COLUMNS), rows: nf::build_sessions(&a) }
     })
 }
 
@@ -1950,6 +1960,7 @@ fn export_view(
             "syncdevices" => (cols_vec(nf::SYNC_DEVICE_COLUMNS), nf::build_sync_devices(&a), "Appareils synchronises"),
             "cast" => (cols_vec(nf::CAST_COLUMNS), nf::build_cast_devices(&a), "Appareils Cast"),
             "topdomains" => (cols_vec(nf::TOP_DOMAIN_COLUMNS), nf::build_top_domains(&a), "Top domaines"),
+            "sessions" => (cols_vec(nf::SESSIONS_COLUMNS), nf::build_sessions(&a), "Sessions de navigation"),
             "darkweb" => (cols_vec(nf::DARKWEB_COLUMNS), nf::build_darkweb(&a), "Dark web"),
             "opentabs" => (cols_vec(nf::OPEN_TABS_COLUMNS), nf::build_open_tabs(&a), "Derniers onglets ouverts"),
             "opentabs_live" => (cols_vec(nf::OPEN_TABS_COLUMNS), nf::build_still_open_tabs(&a), "Onglets encore ouverts"),
@@ -2185,6 +2196,7 @@ fn main() {
             sync_devices,
             cast_devices,
             top_domains,
+            browsing_sessions,
             darkweb,
             open_tabs,
             add_source,

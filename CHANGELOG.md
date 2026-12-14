@@ -23,6 +23,9 @@ le versionnement suit [SemVer](https://semver.org/lang/fr/) à partir de 2.x.
 - **Collections Edge** (`Collections/collectionsSQLite`) : pages mises de côté par l'utilisateur,
   avec le nom de la collection, l'URL et les dates d'ajout et de modification.
 - **`Extension Cookies`** (cookies propres aux extensions Chromium) : extraits et étiquetés.
+- **Vue « Sessions de navigation »** : visites de tous les navigateurs regroupées en plages
+  d'activité continue (nouvelle session après 30 min sans visite), avec début, fin, durée,
+  nombre de visites, navigateurs et cinq domaines principaux. Exportable comme les autres vues.
 
 ## [2.31.3]
 

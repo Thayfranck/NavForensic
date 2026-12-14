@@ -27,6 +27,7 @@ export type Selection =
   | { kind: "syncdevices" }
   | { kind: "cast" }
   | { kind: "topdomains" }
+  | { kind: "sessions" }
   | { kind: "darkweb" }
   | { kind: "opentabs" }
   | { kind: "extensions" }
