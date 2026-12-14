@@ -15,6 +15,9 @@ pub struct SourceSpec {
     pub paths: Vec<String>,
     pub deep: bool,
     pub added_ms: i64,
+    /// Recherche .onion dans pagefile.sys / swapfile.sys (images). Absent des anciens dossiers d'affaire.
+    #[serde(default)]
+    pub swap: bool,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -95,7 +98,7 @@ mod tests {
     fn aller_retour_fichier_de_cas() {
         let t = tempfile::tempdir().unwrap();
         let p = t.path().join("c.nfcase");
-        let src = SourceSpec { scelle: "S1".into(), kind: "e01".into(), paths: vec!["D:/a.E01".into()], deep: true, added_ms: 5 };
+        let src = SourceSpec { scelle: "S1".into(), kind: "e01".into(), paths: vec!["D:/a.E01".into()], deep: true, added_ms: 5, swap: true };
         let f = CaseFile {
             format: 1,
             app_version: "x".into(),

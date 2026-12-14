@@ -95,6 +95,8 @@ export interface SourceSpec {
   paths: string[];
   deep: boolean;
   added_ms: number;
+  /** Recherche .onion dans pagefile.sys / swapfile.sys (images). */
+  swap?: boolean;
 }
 
 export interface OpenedCase {

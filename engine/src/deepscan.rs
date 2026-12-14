@@ -27,6 +27,10 @@ pub trait VolumeFs {
     fn list(&mut self, rel: &str) -> Vec<FsEntry>;
     /// None si absent ou plus grand que `cap` (rien n'est lu dans ce cas).
     fn read(&mut self, rel: &str, cap: u64) -> Option<Vec<u8>>;
+    /// `len` octets au plus à partir de `off` (gros fichiers lus par blocs) ; None si non géré.
+    fn read_range(&mut self, _rel: &str, _off: u64, _len: usize) -> Option<Vec<u8>> {
+        None
+    }
 }
 
 /// Dossier local (sources « dossier » et tests).
@@ -49,6 +53,14 @@ impl VolumeFs for LocalDir {
             return None;
         }
         std::fs::read(p).ok()
+    }
+    fn read_range(&mut self, rel: &str, off: u64, len: usize) -> Option<Vec<u8>> {
+        use std::io::{Read, Seek, SeekFrom};
+        let mut f = std::fs::File::open(self.0.join(rel)).ok()?;
+        f.seek(SeekFrom::Start(off)).ok()?;
+        let mut buf = Vec::with_capacity(len);
+        f.take(len as u64).read_to_end(&mut buf).ok()?;
+        Some(buf)
     }
 }
 
@@ -327,6 +339,131 @@ pub fn deep_scan_image(image_path: &str, out: &Path, progress: &dyn Fn(&str)) ->
         all.interrupted = all.interrupted.or(r.interrupted);
     }
     Ok(all)
+}
+
+// --- Fichiers d'échange (pagefile.sys, swapfile.sys) --------------------------------------
+
+const SWAP_FILES: &[&str] = &["pagefile.sys", "swapfile.sys"];
+const SWAP_CHUNK: usize = 32 << 20;
+/// Recouvrement entre blocs : plus long qu'une adresse .onion encodée en UTF-16.
+const SWAP_OVERLAP: usize = 512;
+
+#[derive(Default)]
+pub struct SwapScan {
+    /// (fichier, taille) lus.
+    pub files: Vec<(String, u64)>,
+    /// (« fichier @ position », adresse), une ligne par adresse.
+    pub onions: Vec<(String, OnionHit)>,
+    /// Fichiers présents mais illisibles par blocs (système de fichiers non géré).
+    pub unreadable: Vec<String>,
+    pub interrupted: bool,
+}
+
+fn find_bytes(h: &[u8], n: &[u8]) -> Option<usize> {
+    (!n.is_empty()).then(|| h.windows(n.len()).position(|w| w == n)).flatten()
+}
+
+/// Adresses .onion dans les fichiers d'échange à la racine du volume, lus par blocs
+/// (texte UTF-8 et UTF-16), avec la position de la première occurrence de chaque adresse.
+pub fn swap_scan_with(fs: &mut dyn VolumeFs, chunk: usize, progress: &dyn Fn(&str)) -> SwapScan {
+    let mut r = SwapScan::default();
+    let mut seen: HashSet<String> = HashSet::new();
+    let root = fs.list("");
+    for e in root.iter().filter(|e| !e.is_dir && SWAP_FILES.contains(&e.name.to_lowercase().as_str())) {
+        let mut off = 0u64;
+        let mut read_any = false;
+        while off < e.size {
+            if crate::cancel::requested() {
+                r.interrupted = true;
+                break;
+            }
+            let Some(buf) = fs.read_range(&e.name, off, chunk + SWAP_OVERLAP) else { break };
+            if buf.is_empty() {
+                break;
+            }
+            read_any = true;
+            let u16: Vec<u16> = buf.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
+            for text in [String::from_utf8_lossy(&buf).into_owned(), String::from_utf16_lossy(&u16)] {
+                for h in find_onions(&text) {
+                    if !seen.insert(h.address.clone()) {
+                        continue;
+                    }
+                    let host = h.address.as_bytes();
+                    let wide: Vec<u8> = h.address.encode_utf16().flat_map(|c| c.to_le_bytes()).collect();
+                    let pos = find_bytes(&buf, host).or_else(|| find_bytes(&buf, &wide)).map_or(off, |p| off + p as u64);
+                    r.onions.push((format!("{} @ {pos:#x}", e.name), h));
+                }
+            }
+            off += chunk as u64;
+            if off % (1 << 30) < chunk as u64 {
+                progress(&format!("{} : {} Mio lus sur {}", e.name, off >> 20, e.size >> 20));
+            }
+        }
+        if read_any {
+            r.files.push((e.name.clone(), e.size));
+        } else {
+            r.unreadable.push(e.name.clone());
+        }
+    }
+    r
+}
+
+/// Fichiers d'échange de tous les volumes d'une image ; positions préfixées par le volume.
+pub fn swap_scan_image(image_path: &str, progress: &dyn Fn(&str)) -> Result<SwapScan, String> {
+    let mut all = SwapScan::default();
+    for (label, mut fs) in crate::e01::volumes(image_path)? {
+        let r = swap_scan_with(fs.as_mut(), SWAP_CHUNK, &|m| progress(&format!("{label} — {m}")));
+        all.files.extend(r.files.into_iter().map(|(f, n)| (format!("{label}:{f}"), n)));
+        all.onions.extend(r.onions.into_iter().map(|(f, h)| (format!("{label}:{f}"), h)));
+        all.unreadable.extend(r.unreadable.into_iter().map(|f| format!("{label}:{f}")));
+        all.interrupted |= r.interrupted;
+    }
+    Ok(all)
+}
+
+pub fn swap_artifact(s: &SwapScan, evidence: &str, source_path: &str) -> Artifact {
+    let onions = s
+        .onions
+        .iter()
+        .map(|(f, h)| {
+            let mut r = Row::new();
+            r.set("Adresse", Cell::text(h.address.clone()));
+            r.set("Forme", Cell::text(h.form));
+            r.set("v3 valide", Cell::text(match h.v3_valid { Some(true) => "Oui", Some(false) => "Non", None => "—" }));
+            r.set("Position", Cell::text(f.clone()));
+            r.set("Contexte", Cell::text(h.context.clone()));
+            r
+        })
+        .collect();
+    let mut cov: Vec<Row> = s
+        .files
+        .iter()
+        .map(|(f, n)| {
+            let mut r = Row::new();
+            r.set("Fichier", Cell::text(f.clone()));
+            r.set("Taille (octets)", Cell::text(n.to_string()));
+            r.set("Etat", Cell::text(if s.interrupted { "Lecture interrompue" } else { "Lu en entier" }));
+            r
+        })
+        .collect();
+    cov.extend(s.unreadable.iter().map(|f| {
+        let mut r = Row::new();
+        r.set("Fichier", Cell::text(f.clone()));
+        r.set("Etat", Cell::text("Non lu (systeme de fichiers non gere)"));
+        r
+    }));
+    Artifact {
+        evidence: evidence.to_string(),
+        path: source_path.to_string(),
+        sha256: "—".into(),
+        browser: "Fichier d'echange".into(),
+        kind: "pagefile.sys / swapfile.sys".into(),
+        categories: vec![
+            Category::new("Liens .onion (fichier d'echange)", &["Adresse", "Forme", "v3 valide", "Position", "Contexte"], onions),
+            Category::new("Couverture (fichier d'echange)", &["Fichier", "Taille (octets)", "Etat"], cov),
+        ],
+        notes: vec![],
+    }
 }
 
 fn oui(b: bool) -> Cell {

@@ -67,7 +67,7 @@ fn now_ms() -> i64 {
 /// Scellé vide : à la réouverture du cas, elle est rejouée par le même code, libellés inchangés.
 fn register(sources: &Mutex<Vec<SourceSpec>>, kind: &str, paths: Vec<String>, sum: Result<LoadSummary, String>) -> Result<LoadSummary, String> {
     if sum.as_ref().is_ok_and(|s| s.loaded > 0) {
-        lock_src(sources).push(SourceSpec { scelle: String::new(), kind: kind.into(), paths, deep: false, added_ms: now_ms() });
+        lock_src(sources).push(SourceSpec { scelle: String::new(), kind: kind.into(), paths, deep: false, added_ms: now_ms(), swap: false });
     }
     sum
 }
@@ -489,6 +489,16 @@ fn load_source(arts: &Mutex<Vec<Artifact>>, spec: &SourceSpec, emit: &(dyn Fn(&s
                     sum.loaded += 1;
                 }
                 Err(e) => sum.errors.push(format!("{name} (analyse approfondie) : {e}")),
+            }
+        }
+        if spec.swap && spec.kind == "e01" {
+            let prog = |m: &str| emit(&format!("Fichier d'échange — {m}"), 0, 0);
+            match nf::deepscan::swap_scan_image(p, &prog) {
+                Ok(s) => {
+                    lock(arts).push(nf::deepscan::swap_artifact(&s, &format!("{sc} / {name} (fichier d'échange)"), p));
+                    sum.loaded += 1;
+                }
+                Err(e) => sum.errors.push(format!("{name} (fichier d'échange) : {e}")),
             }
         }
     }

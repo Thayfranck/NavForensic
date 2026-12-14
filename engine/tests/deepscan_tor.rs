@@ -112,3 +112,24 @@ fn tor_dissimule_copie_sous_dossiers_du_profil() {
     assert!(out.path().join("deep/Users/u/Documents/compta/2019/cache2/entries/ABCD").exists());
     assert!(has("2019/storage/https+++x.onion/1.sqlite"), "{files:?}");
 }
+
+#[test]
+fn fichier_echange_onion_a_cheval_sur_deux_blocs() {
+    let src = tempfile::tempdir().unwrap();
+    let a = nf::onion::v3_from_pubkey(&[9u8; 32]);
+    let mut data = vec![0u8; 5000];
+    let txt = format!("GET http://{a}.onion/page HTTP/1.1");
+    data[990..990 + txt.len()].copy_from_slice(txt.as_bytes()); // franchit la limite de 1000 octets
+    let u16: Vec<u8> = format!("{a}.onion").encode_utf16().flat_map(|c| c.to_le_bytes()).collect();
+    data[3000..3000 + u16.len()].copy_from_slice(&u16);
+    std::fs::write(src.path().join("pagefile.sys"), &data).unwrap();
+
+    let s = nf::deepscan::swap_scan_with(&mut LocalDir(src.path().to_path_buf()), 1000, &|_| {});
+    assert_eq!(s.files, vec![("pagefile.sys".to_string(), 5000)]);
+    let hit = s.onions.iter().find(|(_, h)| h.address == format!("{a}.onion")).expect("onion");
+    assert!(hit.0.starts_with("pagefile.sys @ "), "{}", hit.0);
+    assert_eq!(s.onions.len(), 1, "même adresse (UTF-8 et UTF-16) comptée une fois");
+
+    let art = nf::deepscan::swap_artifact(&s, "S1", "img");
+    assert!(nf::build_darkweb(&[art]).iter().any(|r| r.get("Adresse").map(|c| c.as_search()) == Some(format!("{a}.onion"))));
+}

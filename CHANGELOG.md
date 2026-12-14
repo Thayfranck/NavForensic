@@ -30,6 +30,10 @@ le versionnement suit [SemVer](https://semver.org/lang/fr/) à partir de 2.x.
   cliché instantané et absentes de la même base aujourd'hui (visites et téléchargements comparés
   sur URL et date, autres catégories sur l'URL). Indice d'effacement, postérieur à la date du
   cliché.
+- **Fichier d'échange** (option à cocher pour une image, à part de l'analyse approfondie) :
+  `pagefile.sys` et `swapfile.sys` lus par blocs de 32 Mio (UTF-8 et UTF-16), adresses .onion
+  reprises dans la vue Dark web avec leur position dans le fichier, et tableau de couverture.
+  `hiberfil.sys` (compressé) n'est pas traité.
 
 ## [2.31.3]
 

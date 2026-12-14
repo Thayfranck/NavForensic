@@ -2426,6 +2426,12 @@ export function App() {
                 Analyse approfondie : Tor dissimulé et liens .onion dans tous les documents (plus long)
               </label>
             )}
+            {srcForm.kind === "e01" && (
+              <label className="lbl">
+                <input type="checkbox" checked={!!srcForm.swap} onChange={(e) => setSrcForm({ ...srcForm, swap: e.target.checked })} />{" "}
+                Rechercher les liens .onion dans le fichier d'échange (pagefile.sys, swapfile.sys : plusieurs Go, plus long)
+              </label>
+            )}
             <div className="row">
               <button className="btn" disabled={!srcForm.paths.length || !srcForm.scelle.trim()} onClick={submitSource}>Ajouter</button>
               <button className="btn" onClick={() => setSrcForm(null)}>Annuler</button>

@@ -985,6 +985,38 @@ impl VolumeFs for NtfsVol {
         let d = ntfs_read(&self.0, rel, None, cap.saturating_add(1) as usize)?;
         (d.len() as u64 <= cap).then_some(d)
     }
+    /// Lecture par plage via la runlist ($DATA non nommé) : fichiers trop gros pour `read`.
+    fn read_range(&mut self, rel: &str, off: u64, len: usize) -> Option<Vec<u8>> {
+        let runs = self.0.runs_by_record(ntfs_resolve(&self.0, rel)?, None).ok()?;
+        let cs = self.0.boot().cluster_size();
+        let end = off.saturating_add(len as u64);
+        let mut out = Vec::with_capacity(len);
+        let mut reader = self.0.side.lock().ok()?;
+        let mut pos = 0u64;
+        for run in &runs {
+            let (rs, re) = (pos, pos + run.length * cs);
+            pos = re;
+            if rs >= end {
+                break;
+            }
+            let a = rs.max(off + out.len() as u64);
+            let b = re.min(end);
+            if a >= b {
+                continue;
+            }
+            let n = (b - a) as usize;
+            match run.lcn {
+                Some(lcn) => {
+                    reader.seek(SeekFrom::Start(lcn * cs + (a - rs))).ok()?;
+                    let mut buf = vec![0u8; n];
+                    reader.read_exact(&mut buf).ok()?;
+                    out.extend_from_slice(&buf);
+                }
+                None => out.resize(out.len() + n, 0), // fragment creux
+            }
+        }
+        Some(out)
+    }
 }
 
 struct Ext4Vol(Ext4);
