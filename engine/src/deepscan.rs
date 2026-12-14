@@ -181,7 +181,7 @@ fn extract_dir(fs: &mut dyn VolumeFs, dir: &str, out: &Path, extracted: &mut Vec
         }
     }
     let sub = |s: &str| if dir.is_empty() { s.to_string() } else { format!("{dir}/{s}") };
-    // Comme e01::grab_firefox_profile : cache2, sauvegardes de session, IndexedDB.
+    // Comme e01::grab_firefox_profile : cache2, sauvegardes de session et de favoris, IndexedDB.
     // shortcut: 20 000 entrées cache2 au plus, comme pour l'E01.
     let entries: Vec<FsEntry> = fs.list(&sub("cache2/entries")).into_iter().filter(|e| !e.is_dir).take(20_000).collect();
     if !entries.is_empty() && copy_file(fs, &sub("cache2/index"), &dest.join("cache2/index")) {
@@ -192,11 +192,13 @@ fn extract_dir(fs: &mut dyn VolumeFs, dir: &str, out: &Path, extracted: &mut Vec
         }
         extracted.push(dest.join("cache2/index"));
     }
-    for e in fs.list(&sub("sessionstore-backups")).into_iter().filter(|e| !e.is_dir) {
-        let Some(n) = crate::e01::safe_name(&e.name) else { continue };
-        let d = dest.join("sessionstore-backups").join(n);
-        if copy_file(fs, &sub(&format!("sessionstore-backups/{}", e.name)), &d) {
-            extracted.push(d);
+    for dir_name in ["sessionstore-backups", "bookmarkbackups"] {
+        for e in fs.list(&sub(dir_name)).into_iter().filter(|e| !e.is_dir) {
+            let Some(n) = crate::e01::safe_name(&e.name) else { continue };
+            let d = dest.join(dir_name).join(n);
+            if copy_file(fs, &sub(&format!("{dir_name}/{}", e.name)), &d) {
+                extracted.push(d);
+            }
         }
     }
     for o in fs.list(&sub("storage/default")).into_iter().filter(|e| e.is_dir) {

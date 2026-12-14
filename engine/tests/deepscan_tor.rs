@@ -101,12 +101,14 @@ fn tor_dissimule_copie_sous_dossiers_du_profil() {
     let p = "Users/u/Documents/compta/2019";
     write(src.path(), &format!("{p}/sessionstore-backups/recovery.jsonlz4"), b"mozLz40\0x");
     write(src.path(), &format!("{p}/cache2/index"), b"idx");
+    write(src.path(), &format!("{p}/bookmarkbackups/bookmarks-2025-01-02.jsonlz4"), b"mozLz40\0y");
     write(src.path(), &format!("{p}/cache2/entries/ABCD"), b"entree");
     write(src.path(), &format!("{p}/storage/default/https+++x.onion/idb/1.sqlite"), b"db");
     let (_, files) = scan_tor(&mut LocalDir(src.path().to_path_buf()), out.path(), &|_| {});
     let has = |end: &str| files.iter().any(|f| f.to_string_lossy().replace('\\', "/").ends_with(end));
     assert!(has("2019/sessionstore-backups/recovery.jsonlz4"), "{files:?}");
     assert!(has("2019/cache2/index"), "{files:?}");
+    assert!(has("2019/bookmarkbackups/bookmarks-2025-01-02.jsonlz4"), "{files:?}");
     assert!(out.path().join("deep/Users/u/Documents/compta/2019/cache2/entries/ABCD").exists());
     assert!(has("2019/storage/https+++x.onion/1.sqlite"), "{files:?}");
 }

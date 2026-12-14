@@ -94,14 +94,28 @@ fn open_window(img: &Image, base: u64, len: u64) -> R<OffsetReaderAny> {
     })
 }
 
-fn open_ntfs(img: &Image, base: u64, len: u64) -> R<NtfsFs<OffsetReaderAny>> {
-    let reader = open_window(img, base, len)?;
-    NtfsFs::open(reader).map_err(|e| e.to_string())
+/// Volume NTFS, plus un second lecteur pour ce que `ntfs-core` lit sans l'exposer
+/// (liste d'attributs non résidente d'un dossier).
+struct Ntfs {
+    fs: NtfsFs<OffsetReaderAny>,
+    side: std::sync::Mutex<OffsetReaderAny>,
+}
+
+impl std::ops::Deref for Ntfs {
+    type Target = NtfsFs<OffsetReaderAny>;
+    fn deref(&self) -> &Self::Target {
+        &self.fs
+    }
+}
+
+fn open_ntfs(img: &Image, base: u64, len: u64) -> R<Ntfs> {
+    let fs = NtfsFs::open(open_window(img, base, len)?).map_err(|e| e.to_string())?;
+    Ok(Ntfs { fs, side: std::sync::Mutex::new(open_window(img, base, len)?) })
 }
 
 /// Clichés instantanés (VSS) d'un volume NTFS, du plus ancien au plus récent :
 /// (nom de dossier, libellé, système de fichiers du volume à la date du cliché).
-fn ntfs_snapshots(img: &Image, base: u64, len: u64) -> Vec<(String, String, NtfsFs<OffsetReaderAny>)> {
+fn ntfs_snapshots(img: &Image, base: u64, len: u64) -> Vec<(String, String, Ntfs)> {
     let Ok(mut r) = open_window(img, base, len) else { return vec![] };
     let snaps = crate::vss::list(&mut r);
     let mut out = Vec::new();
@@ -109,10 +123,10 @@ fn ntfs_snapshots(img: &Image, base: u64, len: u64) -> Vec<(String, String, Ntfs
         let when = s.created.and_then(chrono::DateTime::from_timestamp_millis);
         let dir = format!("VSS{}_{}", i + 1, when.map_or("date-inconnue".into(), |d| d.format("%Y-%m-%d_%Hh%M").to_string()));
         let label = format!("cliché VSS {} du {}", i + 1, when.map_or("?".into(), |d| d.format("%d/%m/%Y %H:%M UTC").to_string()));
-        let Ok(w) = open_window(img, base, len) else { continue };
-        let Some(snap) = crate::vss::SnapshotReader::open(w, i) else { continue };
-        if let Ok(fs) = NtfsFs::open(OffsetReaderAny::Vss(Box::new(snap))) {
-            out.push((dir, label, fs));
+        let snap = || open_window(img, base, len).ok().and_then(|w| crate::vss::SnapshotReader::open(w, i));
+        let (Some(a), Some(b)) = (snap(), snap()) else { continue };
+        if let Ok(fs) = NtfsFs::open(OffsetReaderAny::Vss(Box::new(a))) {
+            out.push((dir, label, Ntfs { fs, side: std::sync::Mutex::new(OffsetReaderAny::Vss(Box::new(b))) }));
         }
     }
     out
@@ -291,7 +305,7 @@ pub(crate) fn safe_name(name: &str) -> Option<String> {
 }
 
 /// Enfants d'un répertoire : (nom, est_répertoire). Noms Win32 dédoublonnés.
-fn list_dir(fs: &NtfsFs<OffsetReaderAny>, path: &str) -> Vec<(String, bool)> {
+fn list_dir(fs: &Ntfs, path: &str) -> Vec<(String, bool)> {
     list_dir_sized(fs, path, |_, n| !n.starts_with('$')).into_iter().map(|(n, d, _, _)| (n, d)).collect()
 }
 
@@ -301,7 +315,7 @@ fn keep_ntfs_name(dir: &str, name: &str) -> bool {
 }
 
 /// Comme `list_dir`, avec la taille (attribut $FILE_NAME, indicative) ; `keep(dossier, nom)` filtre.
-fn list_dir_sized(fs: &NtfsFs<OffsetReaderAny>, path: &str, keep: fn(&str, &str) -> bool) -> Vec<(String, bool, u64, Option<i64>)> {
+fn list_dir_sized(fs: &Ntfs, path: &str, keep: fn(&str, &str) -> bool) -> Vec<(String, bool, u64, Option<i64>)> {
     let Some(entries) = ntfs_resolve(fs, path).and_then(|r| dir_entries(fs, r)) else { return vec![] };
     let mut map: std::collections::BTreeMap<String, (String, bool, u64, Option<i64>)> =
         std::collections::BTreeMap::new();
@@ -336,22 +350,28 @@ fn list_dir_sized(fs: &NtfsFs<OffsetReaderAny>, path: &str, keep: fn(&str, &str)
 /// Entrées d'un dossier NTFS, y compris quand son index est rangé dans un
 /// enregistrement d'extension ($ATTRIBUTE_LIST : gros dossiers comme Windows,
 /// Program Files), cas que `directory_entries` ne suit pas.
-fn dir_entries(fs: &NtfsFs<OffsetReaderAny>, rec: u64) -> Option<Vec<ntfs_core::IndexEntry>> {
+fn dir_entries(fs: &Ntfs, rec: u64) -> Option<Vec<ntfs_core::IndexEntry>> {
     let data = fs.read_record(rec).ok()?;
     if let Ok(e) = fs.directory_entries(&data) {
         return Some(e);
     }
     let h = ntfs_core::MftRecordHeader::parse(&data).ok()?;
     let attrs = ntfs_core::parse_attributes(&data, h.first_attribute_offset as usize).ok()?;
-    // shortcut: liste d'attributs résidente, $INDEX_ROOT et $INDEX_ALLOCATION dans le même
-    // enregistrement d'extension (cas observé) ; sinon dossier illisible ou partiel.
-    let list = attrs.iter().find(|a| a.type_code == 0x20)?.resident_content(&data)?;
-    let ext = ntfs_core::parse_attribute_list(list).ok()?.into_iter().find(|e| e.type_code == 0x90)?;
+    // Liste d'attributs résidente, ou non résidente quand le dossier porte beaucoup
+    // d'attributs ($EA, $TXF_DATA… : cas d'un profil Tor Browser observé).
+    // shortcut: $INDEX_ROOT et $INDEX_ALLOCATION dans le même enregistrement d'extension
+    // (cas observé) ; sinon dossier partiel.
+    let al = attrs.iter().find(|a| a.type_code == 0x20)?;
+    let list = match al.resident_content(&data) {
+        Some(c) => c.to_vec(),
+        None => ntfs_core::read_attribute_value(&mut *fs.side.lock().ok()?, &data, al, fs.boot().cluster_size()).ok()?,
+    };
+    let ext = ntfs_core::parse_attribute_list(&list).ok()?.into_iter().find(|e| e.type_code == 0x90)?;
     fs.directory_entries(&fs.read_record(ext.base_reference.record_number).ok()?).ok()
 }
 
 /// Numéro d'enregistrement MFT d'un chemin (casse ignorée), via `dir_entries`.
-fn ntfs_resolve(fs: &NtfsFs<OffsetReaderAny>, path: &str) -> Option<u64> {
+fn ntfs_resolve(fs: &Ntfs, path: &str) -> Option<u64> {
     let mut cur = 5u64; // dossier racine
     for c in path.split(['/', '\\']).filter(|c| !c.is_empty()) {
         cur = dir_entries(fs, cur)?.iter().find_map(|e| {
@@ -361,19 +381,19 @@ fn ntfs_resolve(fs: &NtfsFs<OffsetReaderAny>, path: &str) -> Option<u64> {
     Some(cur)
 }
 
-fn ntfs_read(fs: &NtfsFs<OffsetReaderAny>, path: &str, stream: Option<&str>, cap: usize) -> Option<Vec<u8>> {
+fn ntfs_read(fs: &Ntfs, path: &str, stream: Option<&str>, cap: usize) -> Option<Vec<u8>> {
     fs.read_data_by_record(ntfs_resolve(fs, path)?, stream, cap as u64).ok()
 }
 
 /// Date de modification ($FILE_NAME de l'index du dossier parent) d'un chemin NTFS.
-fn ntfs_mtime(fs: &NtfsFs<OffsetReaderAny>, path: &str) -> Option<i64> {
+fn ntfs_mtime(fs: &Ntfs, path: &str) -> Option<i64> {
     let (dir, name) = path.rsplit_once(['/', '\\']).unwrap_or(("", path));
     list_dir_sized(fs, dir, keep_ntfs_name).into_iter().find(|e| e.0.eq_ignore_ascii_case(name))?.3
 }
 
 /// Copie un fichier NTFS vers `dest` s'il existe, avec sa date de modification d'origine.
 /// Renvoie true si copié.
-fn grab(fs: &NtfsFs<OffsetReaderAny>, path: &str, dest: &Path) -> bool {
+fn grab(fs: &Ntfs, path: &str, dest: &Path) -> bool {
     let data = match ntfs_read(fs, path, None, MAX_FILE) {
         Some(d) if !d.is_empty() => d,
         _ => return false,
@@ -419,7 +439,7 @@ pub(crate) const FIREFOX_FILES: &[&str] = &[
 
 /// Copie les fichiers d'un sous-dossier de session (Chromium `Sessions`, Firefox
 /// `sessionstore-backups`) : ce sont les derniers onglets ouverts.
-fn grab_session_dir(fs: &NtfsFs<OffsetReaderAny>, src: &str, dest: &Path, extracted: &mut Vec<PathBuf>) {
+fn grab_session_dir(fs: &Ntfs, src: &str, dest: &Path, extracted: &mut Vec<PathBuf>) {
     for (name, is_dir) in list_dir(fs, src) {
         let Some(n) = safe_name(&name).filter(|_| !is_dir) else { continue };
         let d = dest.join(n);
@@ -442,7 +462,7 @@ const CHROMIUM_VENDORS: &[(&str, &str)] = &[
 /// (pas de niveau « User Data/<profil> »).
 const OPERA_VARIANTS: &[&str] = &["Opera Stable", "Opera GX Stable", "Opera Next", "Opera Developer"];
 
-fn grab_with_sidecars(fs: &NtfsFs<OffsetReaderAny>, src: &str, dest: &Path) -> bool {
+fn grab_with_sidecars(fs: &Ntfs, src: &str, dest: &Path) -> bool {
     let ok = grab(fs, src, dest);
     if ok {
         for sfx in ["-wal", "-shm"] {
@@ -461,7 +481,7 @@ fn grab_with_sidecars(fs: &NtfsFs<OffsetReaderAny>, src: &str, dest: &Path) -> b
 /// Dossiers LevelDB d'un profil Chromium : appareils synchronisés et
 /// stockage de l'extension Media Router (appareils Cast). Non listés comme
 /// artefacts : lus depuis le dossier de profil reconstitué.
-fn grab_leveldb(fs: &NtfsFs<OffsetReaderAny>, profile: &str, dest: &Path) {
+fn grab_leveldb(fs: &Ntfs, profile: &str, dest: &Path) {
     for sub in PROFILE_DIRS {
         for (name, is_dir) in list_dir(fs, &format!("{profile}/{sub}")) {
             if let Some(n) = safe_name(&name).filter(|_| !is_dir) {
@@ -475,7 +495,7 @@ fn grab_leveldb(fs: &NtfsFs<OffsetReaderAny>, profile: &str, dest: &Path) {
 }
 
 /// IndexedDB Chromium : un dossier LevelDB par origine, désigné par son `CURRENT`.
-fn grab_indexeddb(fs: &NtfsFs<OffsetReaderAny>, idb: &str, dest: &Path, extracted: &mut Vec<PathBuf>) {
+fn grab_indexeddb(fs: &Ntfs, idb: &str, dest: &Path, extracted: &mut Vec<PathBuf>) {
     for (origin, is_dir) in list_dir(fs, idb) {
         let Some(o) = safe_name(&origin).filter(|o| is_dir && o.ends_with(".indexeddb.leveldb")) else { continue };
         for (name, d) in list_dir(fs, &format!("{idb}/{origin}")) {
@@ -506,7 +526,7 @@ const PROFILE_LEGACY: &[&str] = &[
 
 /// Relève les flux `Zone.Identifier` des fichiers des profils utilisateur (hors AppData)
 /// dans `<label>.nfzone.tsv` : origine des fichiers téléchargés.
-fn zone_ntfs(fs: &NtfsFs<OffsetReaderAny>, out: &Path, extracted: &mut Vec<PathBuf>, progress: &dyn Fn(&str), label: &str) {
+fn zone_ntfs(fs: &Ntfs, out: &Path, extracted: &mut Vec<PathBuf>, progress: &dyn Fn(&str), label: &str) {
     progress(&format!("{label} — origine des téléchargements (Zone.Identifier)…"));
     let mut found = Vec::new();
     let mut stack: Vec<(String, usize)> = vec![("Users".into(), 0)];
@@ -544,7 +564,7 @@ fn zone_ntfs(fs: &NtfsFs<OffsetReaderAny>, out: &Path, extracted: &mut Vec<PathB
 
 /// Extrait tous les fichiers de profil de navigateur d'un volume NTFS.
 fn extract_volume(
-    fs: &NtfsFs<OffsetReaderAny>,
+    fs: &Ntfs,
     out: &Path,
     extracted: &mut Vec<PathBuf>,
     progress: &dyn Fn(&str),
@@ -634,8 +654,8 @@ fn extract_volume(
 }
 
 /// Profil Firefox (ou Tor Browser) : fichiers connus, cache disque `cache2`,
-/// `sessionstore-backups` et IndexedDB (storage/default/<origine>/idb).
-fn grab_firefox_profile(fs: &NtfsFs<OffsetReaderAny>, prof: &str, c2: &str, dest: &Path, extracted: &mut Vec<PathBuf>) {
+/// `sessionstore-backups`, `bookmarkbackups` et IndexedDB (storage/default/<origine>/idb).
+fn grab_firefox_profile(fs: &Ntfs, prof: &str, c2: &str, dest: &Path, extracted: &mut Vec<PathBuf>) {
     for f in FIREFOX_FILES {
         let d = dest.join(f);
         if grab_with_sidecars(fs, &format!("{prof}/{f}"), &d) {
@@ -651,7 +671,10 @@ fn grab_firefox_profile(fs: &NtfsFs<OffsetReaderAny>, prof: &str, c2: &str, dest
         }
         extracted.push(c2_out.join("index"));
     }
-    grab_session_dir(fs, &format!("{prof}/sessionstore-backups"), &dest.join("sessionstore-backups"), extracted);
+    // Sauvegardes de session et de favoris (jsonlz4 : derniers onglets, marque-pages).
+    for sub in ["sessionstore-backups", "bookmarkbackups"] {
+        grab_session_dir(fs, &format!("{prof}/{sub}"), &dest.join(sub), extracted);
+    }
     let st = format!("{prof}/storage/default");
     for (origin, odir) in list_dir(fs, &st) {
         let Some(o) = safe_name(&origin).filter(|_| odir) else { continue };
@@ -687,7 +710,7 @@ pub const TOR_FILES: &[&str] = &["state", "torrc", "torrc-defaults"];
 /// Tor Browser aux emplacements habituels : Bureau, Téléchargements, Documents,
 /// OneDrive et AppData/Local de chaque utilisateur ; racine et Program Files.
 /// shortcut: un dossier Tor rangé ailleurs n'est pas trouvé, cf. analyse approfondie (Task 8 du plan).
-fn extract_tor_ntfs(fs: &NtfsFs<OffsetReaderAny>, out: &Path, extracted: &mut Vec<PathBuf>) {
+fn extract_tor_ntfs(fs: &Ntfs, out: &Path, extracted: &mut Vec<PathBuf>) {
     let mut parents: Vec<(String, String)> = Vec::new(); // (chemin parent, dossier de sortie)
     for (user, is_dir) in list_dir(fs, "Users") {
         let Some(user_out) = safe_name(&user).filter(|_| is_dir) else { continue };
@@ -951,7 +974,7 @@ fn extract_android(ext: &Ext4, out: &Path, extracted: &mut Vec<PathBuf>) {
 
 use crate::deepscan::{FsEntry, VolumeFs};
 
-struct NtfsVol(NtfsFs<OffsetReaderAny>);
+struct NtfsVol(Ntfs);
 
 impl VolumeFs for NtfsVol {
     fn list(&mut self, rel: &str) -> Vec<FsEntry> {
@@ -1278,5 +1301,4 @@ mod tests {
                 println!("  volume actuel : {} entrées dans Prefetch, Users = {users:?}", pf.len());
             }
         }
-    }
-}
+    }}
