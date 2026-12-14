@@ -14,6 +14,9 @@ le versionnement suit [SemVer](https://semver.org/lang/fr/) à partir de 2.x.
   redirections `downloads_url_chains`), page référente, fichier ouvert ou non, et avertissement
   de danger (`danger_type`), dont « conservé malgré l'avertissement ». La vue Téléchargements
   commune affiche une colonne « Danger / état ».
+- **`Login Data For Account`** (Chrome 2023+ : mots de passe enregistrés dans le compte Google) :
+  extrait des images et du poste, étiqueté à part, et inclus dans le déchiffrement des
+  identifiants comme `Login Data`.
 
 ## [2.31.3]
 

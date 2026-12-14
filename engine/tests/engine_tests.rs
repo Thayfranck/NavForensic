@@ -124,6 +124,14 @@ fn cookies_encrypted_and_logins_no_password() {
     let cols = art.categories[0].columns.join(",").to_lowercase();
     assert!(!cols.contains("password") && !cols.contains("mot de passe"));
     assert_eq!(cell_text(art.categories[0].rows[0].get("Nom utilisateur")), "administrateur");
+    assert_eq!(art.kind, "Login Data");
+
+    // Mots de passe enregistrés dans le compte Google (Chrome 2023+) : même schéma, autre fichier.
+    let ap = dir.path().join("Login Data For Account");
+    std::fs::copy(&lp, &ap).unwrap();
+    let art = nf::load_artifact(ap.to_str().unwrap(), None).unwrap();
+    assert_eq!(art.kind, "Login Data For Account");
+    assert_eq!(cell_text(art.categories[0].rows[0].get("Nom utilisateur")), "administrateur");
 }
 
 #[test]

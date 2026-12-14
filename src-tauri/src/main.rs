@@ -1241,7 +1241,10 @@ fn chromium_sources(arts: &[nf::Artifact]) -> Vec<(String, std::path::PathBuf)> 
         let p = std::path::Path::new(&art.path);
         let is_login = p
             .file_name()
-            .map(|n| n.to_string_lossy().eq_ignore_ascii_case("Login Data"))
+            .map(|n| {
+                let n = n.to_string_lossy();
+                n.eq_ignore_ascii_case("Login Data") || n.eq_ignore_ascii_case("Login Data For Account")
+            })
             .unwrap_or(false);
         if is_login && !art.browser.to_lowercase().contains("firefox") {
             let label = if art.browser.trim().is_empty() { "Chromium".to_string() } else { art.browser.clone() };
@@ -1550,7 +1553,7 @@ fn exists_push(out: &mut Vec<String>, p: std::path::PathBuf) {
 
 fn chromium_profile_files(out: &mut Vec<String>, profile: &Path) {
     for f in [
-        "History", "Cookies", "Web Data", "Login Data", "Bookmarks", "Shortcuts",
+        "History", "Cookies", "Web Data", "Login Data", "Login Data For Account", "Bookmarks", "Shortcuts",
         "Top Sites", "Favicons", "Preferences", "Network Action Predictor",
     ] {
         exists_push(out, profile.join(f));

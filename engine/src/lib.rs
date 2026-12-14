@@ -555,7 +555,11 @@ fn load_detected(path_str: &str, kind: &'static str, dbh: Option<db::ReadOnlyDb>
         let sha = if path.is_dir() { String::new() } else { sha256_file(path)? };
         return winact::load(kind, path_str, evidence, sha);
     }
-    let (browser, kindlbl) = labels(kind);
+    let (browser, mut kindlbl) = labels(kind);
+    // Mots de passe du compte Google (Chrome 2023+) : même schéma que Login Data.
+    if kind == "chromium_logins" && path.file_name().is_some_and(|n| n.eq_ignore_ascii_case("Login Data For Account")) {
+        kindlbl = "Login Data For Account".into();
+    }
     let mut browser = refine_browser(browser, path_str);
     if browser == "Firefox" {
         let prefs = path.with_file_name("prefs.js");

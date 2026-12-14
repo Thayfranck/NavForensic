@@ -410,7 +410,7 @@ fn grab(fs: &Ntfs, path: &str, dest: &Path) -> bool {
 
 /// Fichiers SQLite d'un profil (avec leurs sidecars -wal/-shm).
 const CHROMIUM_FILES: &[&str] = &[
-    "History", "Cookies", "Web Data", "Login Data", "Bookmarks", "Favicons", "Top Sites", "Visited Links",
+    "History", "Cookies", "Web Data", "Login Data", "Login Data For Account", "Bookmarks", "Favicons", "Top Sites", "Visited Links",
     "Shortcuts", "Preferences", "Secure Preferences", "Network Action Predictor",
     "DIPS", "Media History", "WebAssistDatabase", "TransportSecurity", "Network Persistent State",
 ];
