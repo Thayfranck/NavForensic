@@ -183,3 +183,31 @@ fn timeline_domains_and_search() {
     let res = nf::search_all(&arts, "admin");
     assert!(res.iter().any(|r| cell_text(r.get("Valeur")) == "Fuite admin"));
 }
+
+#[test]
+fn chromium_telechargement_danger_et_url_source() {
+    let dir = tempfile::tempdir().unwrap();
+    let p = dir.path().join("History");
+    let c = Connection::open(&p).unwrap();
+    c.execute_batch(
+        "CREATE TABLE urls(id INTEGER PRIMARY KEY,url TEXT,title TEXT,visit_count INT,typed_count INT,last_visit_time INT,hidden INT);\
+         CREATE TABLE visits(id INTEGER PRIMARY KEY,url INT,visit_time INT,from_visit INT,transition INT,visit_duration INT);\
+         CREATE TABLE downloads(id INTEGER PRIMARY KEY,target_path TEXT,tab_url TEXT,start_time INT,end_time INT,received_bytes INT,total_bytes INT,state INT,danger_type INT,opened INT,mime_type TEXT,referrer TEXT,interrupt_reason INT);\
+         CREATE TABLE downloads_url_chains(id INT,chain_index INT,url TEXT);\
+         INSERT INTO downloads VALUES(1,'C:/x/outil.exe','https://forum.local/t/1',13300000000000000,13300000005000000,10,10,1,6,1,'application/x-msdownload','https://forum.local/',0);\
+         INSERT INTO downloads_url_chains VALUES(1,0,'https://lien.court/a'),(1,1,'https://cdn.local/outil.exe');",
+    )
+    .unwrap();
+    drop(c);
+    let art = nf::load_artifact(p.to_str().unwrap(), None).unwrap();
+    let dl = art.categories.iter().find(|c| c.name == "Telechargements").unwrap();
+    let g = |k: &str| dl.rows[0].get(k).map(|c| c.as_search()).unwrap_or_default();
+    assert_eq!(g("URL source"), "https://cdn.local/outil.exe");
+    assert_eq!(g("Referent"), "https://forum.local/");
+    assert_eq!(g("Danger"), "Conserve malgre l'avertissement (6)");
+    assert_eq!(g("Ouvert"), "Oui");
+    assert!(dl.columns.iter().any(|c| c == "Danger"));
+    let all = nf::build_downloads(&[art.clone()]);
+    assert_eq!(all[0].get("URL").map(|c| c.as_search()).unwrap_or_default(), "https://cdn.local/outil.exe");
+    assert_eq!(all[0].get("Danger / etat").map(|c| c.as_search()).unwrap_or_default(), "Conserve malgre l'avertissement (6)");
+}

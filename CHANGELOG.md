@@ -10,6 +10,10 @@ le versionnement suit [SemVer](https://semver.org/lang/fr/) à partir de 2.x.
 - **Téléchargements Firefox et Tor Browser** (annotations `moz_annos` de places.sqlite) : fichier
   de destination, URL source, début, fin, taille, état, et « fichier supprimé depuis ». Ils
   rejoignent la vue Téléchargements commune.
+- **Téléchargements Chromium** : URL réellement téléchargée (dernier maillon de la chaîne de
+  redirections `downloads_url_chains`), page référente, fichier ouvert ou non, et avertissement
+  de danger (`danger_type`), dont « conservé malgré l'avertissement ». La vue Téléchargements
+  commune affiche une colonne « Danger / état ».
 
 ## [2.31.3]
 

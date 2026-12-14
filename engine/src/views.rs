@@ -22,7 +22,7 @@ pub const ONLINE_COLUMNS: &[&str] =
 pub const SEARCH_KW_COLUMNS: &[&str] =
     &["Mot-cle", "Liste", "Navigateur", "Categorie", "Colonne", "Valeur"];
 pub const IDENTITY_COLUMNS: &[&str] = &["Type", "Valeur", "Champ", "Navigateur", "Source"];
-pub const DOWNLOADS_COLUMNS: &[&str] = &["Navigateur", "Date", "Fichier", "URL", "Taille (o)"];
+pub const DOWNLOADS_COLUMNS: &[&str] = &["Navigateur", "Date", "Fichier", "URL", "Taille (o)", "Danger / etat"];
 pub const GEO_COLUMNS: &[&str] =
     &["Type", "Valeur", "Navigateur", "Latitude", "Longitude", "Carte (OSM)", "URL", "Date"];
 pub const VPN_COLUMNS: &[&str] = &["Service", "Navigateur", "URL", "Date"];
@@ -1147,6 +1147,7 @@ pub fn build_downloads(arts: &[Artifact]) -> Vec<Row> {
                 let date = row_first_time(r, &cat.columns);
                 let url = r
                     .get("URL")
+                    .or_else(|| r.get("URL source"))
                     .or_else(|| r.get("URL onglet"))
                     .map(|c| c.as_search())
                     .unwrap_or_default();
@@ -1167,6 +1168,10 @@ pub fn build_downloads(arts: &[Artifact]) -> Vec<Row> {
                 rr.set("Fichier", Cell::text(file));
                 rr.set("URL", Cell::text(url));
                 rr.set("Taille (o)", size);
+                // Avertissement Chromium, sinon état / suppression Firefox.
+                let warn = r.get("Danger").map(|c| c.as_search()).filter(|d| !d.starts_with("Aucun"));
+                let ff = r.get("Fichier supprime").map(|c| c.as_search()).filter(|d| d == "Oui").map(|_| "Fichier supprime".to_string());
+                rr.set("Danger / etat", Cell::opt_text(warn.or(ff)));
                 out.push(rr);
             }
         }

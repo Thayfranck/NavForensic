@@ -212,12 +212,22 @@ pub fn chromium_history(db: &ReadOnlyDb) -> R<Vec<Category>> {
         let dc = db.columns("downloads");
         let sql = format!(
             "SELECT start_time, {} AS end_time, target_path, {} AS tab_url, \
-             received_bytes, total_bytes, {} AS mime_type, {} AS state \
-             FROM downloads ORDER BY start_time DESC",
+             received_bytes, total_bytes, {} AS mime_type, {} AS state, \
+             {} AS danger, {} AS opened, {} AS referrer, {} AS src \
+             FROM downloads d ORDER BY start_time DESC",
             pick(&dc, "end_time"),
             pick(&dc, "tab_url"),
             pick(&dc, "mime_type"),
             pick(&dc, "state"),
+            pick(&dc, "danger_type"),
+            pick(&dc, "opened"),
+            pick(&dc, "referrer"),
+            // URL réellement téléchargée : dernier maillon de la chaîne de redirections.
+            if tables.contains("downloads_url_chains") && dc.contains("id") {
+                "(SELECT url FROM downloads_url_chains c WHERE c.id=d.id ORDER BY chain_index DESC LIMIT 1)"
+            } else {
+                "NULL"
+            },
         );
         let mut stmt = db.conn.prepare(&sql).map_err(|e| e.to_string())?;
         let rows = stmt
@@ -231,12 +241,16 @@ pub fn chromium_history(db: &ReadOnlyDb) -> R<Vec<Category>> {
                     r.get::<_, Option<i64>>(5)?,
                     r.get::<_, Option<String>>(6)?,
                     r.get::<_, Option<i64>>(7)?,
+                    r.get::<_, Option<i64>>(8)?,
+                    r.get::<_, Option<i64>>(9)?,
+                    r.get::<_, Option<String>>(10)?,
+                    r.get::<_, Option<String>>(11)?,
                 ))
             })
             .map_err(|e| e.to_string())?;
         let mut out = Vec::new();
         for row in rows {
-            let (st, en, path, tab, rb, tb, mime, state) = row.map_err(|e| e.to_string())?;
+            let (st, en, path, tab, rb, tb, mime, state, danger, opened, referrer, src) = row.map_err(|e| e.to_string())?;
             let mut rr = Row::new();
             rr.set("Debut", Cell::opt_time(st.and_then(from_webkit)));
             rr.set("Fin", Cell::opt_time(en.and_then(from_webkit)));
@@ -246,11 +260,15 @@ pub fn chromium_history(db: &ReadOnlyDb) -> R<Vec<Category>> {
             rr.set("Total (o)", Cell::opt_int(tb));
             rr.set("Type MIME", Cell::opt_text(mime));
             rr.set("Etat", Cell::opt_int(state));
+            rr.set("URL source", Cell::opt_text(src));
+            rr.set("Referent", Cell::opt_text(referrer.filter(|r| !r.is_empty())));
+            rr.set("Danger", Cell::opt_text(danger.map(danger_label)));
+            rr.set("Ouvert", Cell::opt_text(opened.map(|o| if o != 0 { "Oui" } else { "Non" }.to_string())));
             out.push(rr);
         }
         cats.push(Category::new(
             "Telechargements",
-            &["Debut", "Fin", "Fichier cible", "URL onglet", "Recu (o)", "Total (o)", "Type MIME", "Etat"],
+            &["Debut", "Fin", "Fichier cible", "URL source", "URL onglet", "Referent", "Recu (o)", "Total (o)", "Type MIME", "Etat", "Danger", "Ouvert"],
             out,
         ));
     }
@@ -532,6 +550,24 @@ pub const DWELL_COLUMNS: &[&str] = &[
 
 /// Interactions par page (`moz_places_metadata`, Firefox 90+) : temps au premier plan, frappe,
 /// défilement. Distingue une page réellement consultée d'une page seulement ouverte.
+/// `danger_type` d'un téléchargement Chromium (download_danger_type.h), libellé + code.
+fn danger_label(d: i64) -> String {
+    let l = match d {
+        0 => "Aucun",
+        1 => "Type de fichier dangereux",
+        2 => "URL dangereuse",
+        3 => "Contenu dangereux",
+        4 => "Contenu peut-etre dangereux",
+        5 => "Contenu peu commun",
+        6 => "Conserve malgre l'avertissement",
+        7 => "Hote dangereux",
+        8 => "Potentiellement indesirable",
+        9 => "Autorise par strategie",
+        _ => "Autre",
+    };
+    format!("{l} ({d})")
+}
+
 /// Téléchargements Firefox / Tor Browser : annotations de `moz_annos` sur la page
 /// source (`downloads/destinationFileURI` = fichier, `downloads/metaData` = JSON
 /// état, fin, taille, fichier supprimé depuis).
