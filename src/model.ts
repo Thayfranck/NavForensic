@@ -28,6 +28,7 @@ export type Selection =
   | { kind: "cast" }
   | { kind: "topdomains" }
   | { kind: "sessions" }
+  | { kind: "vssvanished" }
   | { kind: "darkweb" }
   | { kind: "opentabs" }
   | { kind: "extensions" }

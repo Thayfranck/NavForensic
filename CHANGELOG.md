@@ -26,6 +26,10 @@ le versionnement suit [SemVer](https://semver.org/lang/fr/) à partir de 2.x.
 - **Vue « Sessions de navigation »** : visites de tous les navigateurs regroupées en plages
   d'activité continue (nouvelle session après 30 min sans visite), avec début, fin, durée,
   nombre de visites, navigateurs et cinq domaines principaux. Exportable comme les autres vues.
+- **Vue « Disparu depuis un cliché VSS »** : entrées présentes dans une base au moment d'un
+  cliché instantané et absentes de la même base aujourd'hui (visites et téléchargements comparés
+  sur URL et date, autres catégories sur l'URL). Indice d'effacement, postérieur à la date du
+  cliché.
 
 ## [2.31.3]
 

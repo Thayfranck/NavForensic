@@ -47,3 +47,42 @@ fn sessions_de_navigation_coupees_apres_30_min() {
     assert_eq!(rows[1].get("Debut").and_then(|c| c.time_ms()), Some(1_700_000_000_000));
     assert_eq!(nf::SESSIONS_COLUMNS, ["Debut", "Fin", "Duree (min)", "Visites", "Navigateurs", "Domaines principaux"]);
 }
+
+#[test]
+fn vss_ce_qui_a_disparu_depuis_le_cliche() {
+    let v = |url: &str, t: i64| {
+        let mut r = Row::new();
+        r.set("URL", Cell::text(url));
+        r.set("Date visite", Cell::Time(t));
+        r
+    };
+    let h = |u: &str, n: i64| {
+        let mut r = Row::new();
+        r.set("URL", Cell::text(u));
+        r.set("Visites", Cell::Int(n));
+        r
+    };
+    let mk = |path: &str, visits: Vec<Row>, hist: Vec<Row>| Artifact {
+        evidence: "S".into(),
+        path: path.into(),
+        sha256: String::new(),
+        browser: "Chrome".into(),
+        kind: "History".into(),
+        categories: vec![Category::new("Visites", &["Date visite", "URL"], visits), Category::new("Historique (URLs)", &["URL", "Visites"], hist)],
+        notes: vec![],
+    };
+    let snap = mk(
+        "C:/tmp/src_1/VSS1_2026-09-27_11h27/u/Chrome/Default/History",
+        vec![v("https://garde.fr/", 1), v("https://efface.fr/", 2)],
+        vec![h("https://garde.fr/", 1), h("https://efface.fr/", 1)],
+    );
+    let now = mk("C:/tmp/src_1/u/Chrome/Default/History", vec![v("https://garde.fr/", 1)], vec![h("https://garde.fr/", 5)]);
+    let rows = nf::build_vss_vanished(&[snap, now]);
+    let g = |i: usize, k: &str| rows[i].get(k).map(|c| c.as_search()).unwrap_or_default();
+    assert_eq!(rows.len(), 2, "visite et URL effacées ; le compteur de visites changé n'est pas un effacement");
+    assert!(rows.iter().all(|r| r.get("URL / fichier").unwrap().as_search() == "https://efface.fr/"));
+    assert_eq!(g(0, "Cliche"), "VSS1_2026-09-27_11h27");
+    assert_eq!(g(0, "Navigateur"), "Chrome");
+    assert!(rows.iter().any(|r| r.get("Date").and_then(|c| c.time_ms()) == Some(2)));
+    assert_eq!(nf::VSS_VANISHED_COLUMNS, ["Cliche", "Navigateur", "Categorie", "URL / fichier", "Date", "Base actuelle"]);
+}

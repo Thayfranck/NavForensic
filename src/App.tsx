@@ -344,6 +344,9 @@ export function App() {
       } else if (sel.kind === "syncdevices") {
         const v = await api.syncDevices();
         setView({ title: "Appareils synchronisés (Sync Data)", sha: "—", ...v });
+      } else if (sel.kind === "vssvanished") {
+        const v = await api.vssVanished();
+        setView({ title: "Présent dans un cliché VSS, absent aujourd'hui", sha: "—", ...v });
       } else if (sel.kind === "sessions") {
         const v = await api.browsingSessions();
         setView({ title: "Sessions de navigation (tous navigateurs)", sha: "—", ...v });
@@ -1459,6 +1462,7 @@ export function App() {
         go("timeline", "⏱ Timeline unifiée", { kind: "timeline" }),
         go("domains", "🌐 Regroupement par domaine", { kind: "domains" }),
         go("topdomains", "🏆 Top des domaines", { kind: "topdomains" }, resCounts.topdomains ?? 0, "Domaines classés par nombre de visites, cumulées sur tous les navigateurs"),
+        go("vssvanished", "🗑️ Disparu depuis un cliché VSS", { kind: "vssvanished" }, resCounts.vssvanished ?? 0, "Entrées présentes dans une base au moment d'un cliché instantané et absentes de la base actuelle : indice d'effacement, borné par la date du cliché"),
         go("sessions", "🕒 Sessions de navigation", { kind: "sessions" }, resCounts.sessions ?? 0, "Visites regroupées en plages d'activité continue (nouvelle session après 30 min sans visite), tous navigateurs"),
         go("search_terms", "🔎 Termes recherchés", { kind: "search_terms" }),
         merged("urls", "🧩 URL décodées", "Liens magnet / ed2k, vidéos YouTube (position de lecture) et Google Maps (itinéraires, lieux, recherches) lus dans les URL"),

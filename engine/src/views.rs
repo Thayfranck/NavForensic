@@ -862,6 +862,65 @@ pub fn build_sessions(arts: &[Artifact]) -> Vec<Row> {
     out
 }
 
+pub const VSS_VANISHED_COLUMNS: &[&str] = &["Cliche", "Navigateur", "Categorie", "URL / fichier", "Date", "Base actuelle"];
+
+/// (chemin sans le dossier de cliché, nom du dossier de cliché) : `…/VSS1_<date>/u/…` → (`…/u/…`, `VSS1_<date>`).
+fn split_vss(path: &str) -> Option<(String, String)> {
+    let p = path.replace('\\', "/");
+    let parts: Vec<&str> = p.split('/').collect();
+    let i = parts.iter().position(|c| c.len() > 4 && c.starts_with("VSS") && c[3..].starts_with(|ch: char| ch.is_ascii_digit()) && c.contains('_'))?;
+    let mut rest = parts.clone();
+    let snap = rest.remove(i).to_string();
+    Some((rest.join("/"), snap))
+}
+
+/// Ce qui figurait dans une base au moment d'un cliché VSS et n'existe plus dans la base
+/// actuelle de même chemin : indice d'effacement, borné par la date du cliché.
+/// Visites et téléchargements comparés sur (URL, date) ; autres catégories sur l'URL seule
+/// (un compteur de visites qui change n'est pas un effacement).
+pub fn build_vss_vanished(arts: &[Artifact]) -> Vec<Row> {
+    use std::collections::{HashMap, HashSet};
+    let current: HashMap<String, &Artifact> = arts
+        .iter()
+        .filter(|a| split_vss(&a.path).is_none())
+        .map(|a| (a.path.replace('\\', "/"), a))
+        .collect();
+    let key = |cat: &Category, r: &Row| -> Option<(String, String)> {
+        let item = r.get("URL").or_else(|| r.get("Fichier")).or_else(|| r.get("Fichier cible")).map(|c| c.as_search()).filter(|s| !s.is_empty())?;
+        let dated = matches!(cat.name.as_str(), "Visites" | "Telechargements");
+        let t = if dated { row_first_time(r, &cat.columns).map(|t| t.to_string()).unwrap_or_default() } else { String::new() };
+        Some((item, t))
+    };
+    let mut out = Vec::new();
+    for snap in arts {
+        let Some((base, label)) = split_vss(&snap.path) else { continue };
+        let Some(now) = current.get(&base) else { continue };
+        for cat in &snap.categories {
+            let have: HashSet<(String, String)> = now
+                .categories
+                .iter()
+                .filter(|c| c.name == cat.name)
+                .flat_map(|c| c.rows.iter().filter_map(|r| key(c, r)))
+                .collect();
+            for r in &cat.rows {
+                let Some(k) = key(cat, r) else { continue };
+                if have.contains(&k) {
+                    continue;
+                }
+                let mut rr = Row::new();
+                rr.set("Cliche", Cell::text(label.clone()));
+                rr.set("Navigateur", Cell::text(browser_label(snap)));
+                rr.set("Categorie", Cell::text(cat.name.clone()));
+                rr.set("URL / fichier", Cell::text(k.0));
+                rr.set("Date", row_first_time(r, &cat.columns).map(Cell::Time).unwrap_or(Cell::Null));
+                rr.set("Base actuelle", Cell::text(now.path.clone()));
+                out.push(rr);
+            }
+        }
+    }
+    out
+}
+
 pub(crate) fn browser_label(art: &Artifact) -> String {
     let p = art.path.to_lowercase().replace(['\\', '/', '_', ' '], "");
     if p.contains("torbrowser") {

@@ -65,7 +65,7 @@ pub use profiles::{
 };
 pub use views::{
     b64_decode, build_darkweb, build_open_tabs, build_still_open_tabs, build_merged, MERGED_VIEWS, OPEN_TABS_COLUMNS, build_domain_summary, build_top_domains, DARKWEB_COLUMNS,
-    TOP_DOMAIN_COLUMNS, build_sessions, SESSIONS_COLUMNS, build_downloads, build_ga_cookies, build_geolocation,
+    TOP_DOMAIN_COLUMNS, build_sessions, SESSIONS_COLUMNS, build_vss_vanished, VSS_VANISHED_COLUMNS, build_downloads, build_ga_cookies, build_geolocation,
     build_geopoints, build_heatmap, build_histogram, build_identity, build_online_services,
     build_recovered, build_search_terms, build_stats, build_timeline, build_vpn, carve_cache_html,
     carve_cache_media, carve_cache_urls, search_all, search_keywords, HtmlItem, HtmlResource,
