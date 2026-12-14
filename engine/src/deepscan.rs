@@ -180,6 +180,43 @@ fn extract_dir(fs: &mut dyn VolumeFs, dir: &str, out: &Path, extracted: &mut Vec
             extracted.push(p);
         }
     }
+    let sub = |s: &str| if dir.is_empty() { s.to_string() } else { format!("{dir}/{s}") };
+    // Comme e01::grab_firefox_profile : cache2, sauvegardes de session, IndexedDB.
+    // shortcut: 20 000 entrées cache2 au plus, comme pour l'E01.
+    let entries: Vec<FsEntry> = fs.list(&sub("cache2/entries")).into_iter().filter(|e| !e.is_dir).take(20_000).collect();
+    if !entries.is_empty() && copy_file(fs, &sub("cache2/index"), &dest.join("cache2/index")) {
+        for e in &entries {
+            if let Some(n) = crate::e01::safe_name(&e.name) {
+                copy_file(fs, &sub(&format!("cache2/entries/{}", e.name)), &dest.join("cache2/entries").join(n));
+            }
+        }
+        extracted.push(dest.join("cache2/index"));
+    }
+    for e in fs.list(&sub("sessionstore-backups")).into_iter().filter(|e| !e.is_dir) {
+        let Some(n) = crate::e01::safe_name(&e.name) else { continue };
+        let d = dest.join("sessionstore-backups").join(n);
+        if copy_file(fs, &sub(&format!("sessionstore-backups/{}", e.name)), &d) {
+            extracted.push(d);
+        }
+    }
+    for o in fs.list(&sub("storage/default")).into_iter().filter(|e| e.is_dir) {
+        let Some(on) = crate::e01::safe_name(&o.name) else { continue };
+        let idb = sub(&format!("storage/default/{}/idb", o.name));
+        for f in fs.list(&idb).into_iter().filter(|f| !f.is_dir) {
+            let Some(n) = crate::e01::safe_name(&f.name) else { continue };
+            let d = dest.join("storage").join(&on).join(&n);
+            if copy_file(fs, &format!("{idb}/{}", f.name), &d) && n.ends_with(".sqlite") {
+                extracted.push(d);
+            }
+        }
+    }
+}
+
+/// Copie `rel` vers `dest` (dossiers créés) ; false si absent, vide ou trop gros.
+fn copy_file(fs: &mut dyn VolumeFs, rel: &str, dest: &Path) -> bool {
+    let Some(data) = fs.read(rel, EXTRACT_MAX).filter(|d| !d.is_empty()) else { return false };
+    let _ = std::fs::create_dir_all(dest.parent().unwrap());
+    std::fs::write(dest, data).is_ok()
 }
 
 /// Un seul parcours : signatures Tor, et liens .onion si `onions`.

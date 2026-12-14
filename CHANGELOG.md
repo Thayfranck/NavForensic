@@ -18,6 +18,9 @@ le versionnement suit [SemVer](https://semver.org/lang/fr/) à partir de 2.x.
   Le cache disque (`cache2`), les sauvegardes de session (`sessionstore-backups`) et les bases
   IndexedDB (`storage/default/*/idb`) le sont maintenant, comme pour Firefox. Une image trouve
   désormais autant de liens .onion que le dossier Tor extrait et ajouté à la main.
+- **Tor dissimulé ou renommé** (repéré par l'analyse approfondie) : même copie complète du
+  profil (cache2, sauvegardes de session, IndexedDB) ; seuls les fichiers de premier niveau
+  étaient copiés.
 
 ## [2.31.2]
 
