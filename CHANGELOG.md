@@ -17,6 +17,9 @@ le versionnement suit [SemVer](https://semver.org/lang/fr/) à partir de 2.x.
 - **`Login Data For Account`** (Chrome 2023+ : mots de passe enregistrés dans le compte Google) :
   extrait des images et du poste, étiqueté à part, et inclus dans le déchiffrement des
   identifiants comme `Login Data`.
+- **Visites Chromium › « Premier plan (s) »** : temps où la page était réellement affichée
+  (`context_annotations`), à côté de la durée d'ouverture déjà présente (onglet en arrière-plan
+  compris).
 
 ## [2.31.3]
 

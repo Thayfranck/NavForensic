@@ -219,3 +219,25 @@ fn chromium_telechargement_danger_et_url_source() {
     assert_eq!(all[0].get("URL").map(|c| c.as_search()).unwrap_or_default(), "https://cdn.local/outil.exe");
     assert_eq!(all[0].get("Danger / etat").map(|c| c.as_search()).unwrap_or_default(), "Conserve malgre l'avertissement (6)");
 }
+
+#[test]
+fn chromium_duree_premier_plan() {
+    let dir = tempfile::tempdir().unwrap();
+    let p = dir.path().join("History");
+    let c = Connection::open(&p).unwrap();
+    c.execute_batch(
+        "CREATE TABLE urls(id INTEGER PRIMARY KEY,url TEXT,title TEXT,visit_count INT,typed_count INT,last_visit_time INT,hidden INT);\
+         CREATE TABLE visits(id INTEGER PRIMARY KEY,url INT,visit_time INT,from_visit INT,transition INT,visit_duration INT);\
+         CREATE TABLE context_annotations(visit_id INTEGER PRIMARY KEY,context_annotation_flags INT,duration_since_last_visit INT,page_end_reason INT,total_foreground_duration INT);\
+         INSERT INTO urls VALUES(1,'https://a.local/','A',1,0,13300000000000000,0);\
+         INSERT INTO visits VALUES(1,1,13300000000000000,0,0,600000000);\
+         INSERT INTO context_annotations VALUES(1,0,0,0,42000000);",
+    )
+    .unwrap();
+    drop(c);
+    let art = nf::load_artifact(p.to_str().unwrap(), None).unwrap();
+    let v = art.categories.iter().find(|c| c.name == "Visites").unwrap();
+    assert!(v.columns.iter().any(|c| c == "Premier plan (s)"));
+    assert_eq!(v.rows[0].get("Duree (s)").map(|c| c.as_search()).unwrap_or_default(), "600");
+    assert_eq!(v.rows[0].get("Premier plan (s)").map(|c| c.as_search()).unwrap_or_default(), "42");
+}

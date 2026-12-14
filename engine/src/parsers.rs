@@ -153,9 +153,15 @@ pub fn chromium_history(db: &ReadOnlyDb) -> R<Vec<Category>> {
     let has_src = tables.contains("visit_source");
     let (src, src_join) = if has_src { ("vs.source", "LEFT JOIN visit_source vs ON vs.id=v.id") } else { ("NULL", "") };
     let guid = if vcols.contains("originator_cache_guid") { "v.originator_cache_guid" } else { "NULL" };
+    // Temps d'affichage au premier plan (Chrome récent), à distinguer de la durée d'ouverture.
+    let (fg, fg_join) = if tables.contains("context_annotations") && db.columns("context_annotations").contains("total_foreground_duration") {
+        ("ca.total_foreground_duration", "LEFT JOIN context_annotations ca ON ca.visit_id=v.id")
+    } else {
+        ("NULL", "")
+    };
     let sql = format!(
-        "SELECT v.visit_time, u.url, u.title, v.transition, {dur} AS dur, v.from_visit, {src}, {guid}, v.id \
-         FROM visits v LEFT JOIN urls u ON u.id=v.url {src_join} ORDER BY v.visit_time DESC"
+        "SELECT v.visit_time, u.url, u.title, v.transition, {dur} AS dur, v.from_visit, {src}, {guid}, v.id, {fg} \
+         FROM visits v LEFT JOIN urls u ON u.id=v.url {src_join} {fg_join} ORDER BY v.visit_time DESC"
     );
     let mut stmt = db.conn.prepare(&sql).map_err(|e| e.to_string())?;
     let rows = stmt
@@ -170,13 +176,14 @@ pub fn chromium_history(db: &ReadOnlyDb) -> R<Vec<Category>> {
                 r.get::<_, Option<i64>>(6)?,
                 r.get::<_, Option<String>>(7)?,
                 r.get::<_, i64>(8)?,
+                r.get::<_, Option<i64>>(9)?,
             ))
         })
         .map_err(|e| e.to_string())?;
     let mut out = Vec::new();
     let mut nav = Vec::new();
     for row in rows {
-        let (vt, url, title, trans, dur, from, source, guid, id) = row.map_err(|e| e.to_string())?;
+        let (vt, url, title, trans, dur, from, source, guid, id, fg) = row.map_err(|e| e.to_string())?;
         nav.push((id, from.unwrap_or(0), vt.and_then(from_webkit), url.clone().unwrap_or_default()));
         let guid = guid.filter(|g| !g.is_empty());
         // Un GUID d'appareil d'origine signale une visite synchronisée, même sans visit_source.
@@ -193,6 +200,7 @@ pub fn chromium_history(db: &ReadOnlyDb) -> R<Vec<Category>> {
                 _ => Cell::Null,
             },
         );
+        rr.set("Premier plan (s)", Cell::opt_int(fg.filter(|d| *d > 0).map(|d| d / 1_000_000)));
         rr.set("Depuis visite #", Cell::opt_int(from.filter(|v| *v != 0)));
         rr.set("Origine", chrome_visit_source(source, has_src || guid.is_some()));
         rr.set("Appareil d'origine (GUID)", Cell::opt_text(guid));
@@ -200,7 +208,7 @@ pub fn chromium_history(db: &ReadOnlyDb) -> R<Vec<Category>> {
     }
     cats.push(Category::new(
         "Visites",
-        &["Date visite", "URL", "Titre", "Transition", "Duree (s)", "Depuis visite #", "Venant de", "Origine", "Appareil d'origine (GUID)"],
+        &["Date visite", "URL", "Titre", "Transition", "Duree (s)", "Premier plan (s)", "Depuis visite #", "Venant de", "Origine", "Appareil d'origine (GUID)"],
         out,
     ));
     let last = cats.len() - 1;
