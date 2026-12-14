@@ -532,6 +532,61 @@ pub const DWELL_COLUMNS: &[&str] = &[
 
 /// Interactions par page (`moz_places_metadata`, Firefox 90+) : temps au premier plan, frappe,
 /// défilement. Distingue une page réellement consultée d'une page seulement ouverte.
+/// Téléchargements Firefox / Tor Browser : annotations de `moz_annos` sur la page
+/// source (`downloads/destinationFileURI` = fichier, `downloads/metaData` = JSON
+/// état, fin, taille, fichier supprimé depuis).
+fn firefox_downloads(db: &ReadOnlyDb) -> Option<Category> {
+    let t = db.table_names();
+    if !t.contains("moz_annos") || !t.contains("moz_anno_attributes") {
+        return None;
+    }
+    let mut stmt = db
+        .conn
+        .prepare(
+            "SELECT p.url, d.content, d.dateAdded, \
+             (SELECT m.content FROM moz_annos m JOIN moz_anno_attributes ma ON ma.id=m.anno_attribute_id \
+              WHERE m.place_id=d.place_id AND ma.name='downloads/metaData') \
+             FROM moz_annos d JOIN moz_anno_attributes a ON a.id=d.anno_attribute_id \
+             LEFT JOIN moz_places p ON p.id=d.place_id \
+             WHERE a.name='downloads/destinationFileURI' ORDER BY d.dateAdded DESC",
+        )
+        .ok()?;
+    let rows = stmt
+        .query_map([], |r| {
+            Ok((
+                r.get::<_, Option<String>>(0)?,
+                r.get::<_, Option<String>>(1)?,
+                r.get::<_, Option<i64>>(2)?,
+                r.get::<_, Option<String>>(3)?,
+            ))
+        })
+        .ok()?;
+    let mut out = Vec::new();
+    for (url, dest, added, meta) in rows.flatten() {
+        let meta: serde_json::Value = meta.and_then(|m| serde_json::from_str(&m).ok()).unwrap_or_default();
+        // Chemin lisible : sans « file:/// », %XX décodés (« + » est un caractère de chemin).
+        let file = dest.map(|d| crate::views::url_decode(&d.trim_start_matches("file:///").replace('+', "%2B")));
+        let state = meta["state"].as_i64().map(|s| match s {
+            0 => "En cours".to_string(),
+            1 => "Termine".into(),
+            2 => "Echec".into(),
+            3 => "Annule".into(),
+            4 => "En pause".into(),
+            n => n.to_string(),
+        });
+        let mut rr = Row::new();
+        rr.set("Debut", Cell::opt_time(added.and_then(from_prtime)));
+        rr.set("Fin", Cell::opt_time(meta["endTime"].as_i64().and_then(crate::time::from_unix_ms)));
+        rr.set("Fichier", Cell::opt_text(file));
+        rr.set("URL", Cell::opt_text(url));
+        rr.set("Total (o)", Cell::opt_int(meta["fileSize"].as_i64()));
+        rr.set("Etat", Cell::opt_text(state));
+        rr.set("Fichier supprime", Cell::opt_text(meta["deleted"].as_bool().map(|d| if d { "Oui" } else { "Non" }.to_string())));
+        out.push(rr);
+    }
+    Some(Category::new("Telechargements", &["Debut", "Fin", "Fichier", "URL", "Total (o)", "Etat", "Fichier supprime"], out))
+}
+
 fn firefox_page_metadata(db: &ReadOnlyDb) -> Option<Category> {
     let t = db.table_names();
     if !t.contains("moz_places_metadata") {
@@ -650,6 +705,7 @@ pub fn firefox_places(db: &ReadOnlyDb) -> R<Vec<Category>> {
     let paths = nav_paths(&nav, &mut cats[last]);
     cats.extend(paths);
     cats.extend(firefox_page_metadata(db));
+    cats.extend(firefox_downloads(db));
 
     if db.table_names().contains("moz_bookmarks") {
         let mut stmt = db
