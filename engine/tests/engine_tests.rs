@@ -190,6 +190,13 @@ fn timeline_domains_and_search() {
 
     let res = nf::search_all(&arts, "admin");
     assert!(res.iter().any(|r| cell_text(r.get("Valeur")) == "Fuite admin"));
+    // Chaque résultat mène à sa ligne d'origine (« Aller à l'emplacement »).
+    let at = |r: &nf::model::Row, k: &str| r.get(k).and_then(|c| c.int_val()).unwrap() as usize;
+    for r in &res {
+        let cat = &arts[at(r, "_ai")].categories[at(r, "_ci")];
+        let src = &cat.rows[at(r, "_ri")];
+        assert_eq!(src.get(&cell_text(r.get("Colonne"))).unwrap().as_search(), cell_text(r.get("Valeur")));
+    }
 }
 
 #[test]

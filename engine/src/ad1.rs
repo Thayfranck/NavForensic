@@ -91,7 +91,7 @@ impl VolumeFs for Ad1Vol {
             .map(|&i| {
                 let e = &self.r.entries()[i];
                 let name = self.paths[i].rsplit('/').next().unwrap_or_default().to_string();
-                FsEntry { name, is_dir: e.is_dir, size: e.size, modified: e.modified.as_deref().and_then(ad1_time) }
+                FsEntry { name, is_dir: e.is_dir, size: e.size }
             })
             .collect()
     }
@@ -99,6 +99,10 @@ impl VolumeFs for Ad1Vol {
     fn read(&mut self, rel: &str, cap: u64) -> Option<Vec<u8>> {
         let e = &self.r.entries()[*self.by_path.get(&norm(rel))?];
         self.read_entry(e, cap)
+    }
+
+    fn modified(&mut self, rel: &str) -> Option<i64> {
+        ad1_time(self.r.entries()[*self.by_path.get(&norm(rel))?].modified.as_deref()?)
     }
 }
 

@@ -4,6 +4,19 @@ Toutes les modifications notables de NavForensics sont consignées ici.
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) ;
 le versionnement suit [SemVer](https://semver.org/lang/fr/) à partir de 2.x.
 
+## [2.33.0]
+
+### Ajouté
+- **Clic droit › « Aller à l'emplacement »** sur un résultat de recherche (globale ou par
+  mots-clés) : ouvre la catégorie d'origine dans la colonne de gauche et sélectionne la ligne.
+
+### Corrigé
+- **« Dernière modif. » du détail** : date du fichier d'origine, et non plus celle de
+  l'extraction, pour les extractions téléphone et l'analyse approfondie. Date absente de la
+  source : « — ».
+- **Images NTFS** : date lue dans `$STANDARD_INFORMATION` (celle de l'Explorateur) au lieu de
+  l'index du dossier, parfois périmé.
+
 ## [2.32.0]
 
 ### Ajouté

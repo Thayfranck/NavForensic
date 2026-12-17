@@ -225,7 +225,7 @@ impl<T: Read + Seek> FatFs<T> {
 }
 
 /// Date + heure DOS (FAT, exFAT) → ms Unix, décalage UTC en minutes.
-fn dos_ms(date: u64, time: u64, offset_min: i64) -> Option<i64> {
+pub(crate) fn dos_ms(date: u64, time: u64, offset_min: i64) -> Option<i64> {
     let d = chrono::NaiveDate::from_ymd_opt(1980 + (date >> 9) as i32, ((date >> 5) & 0xF) as u32, (date & 0x1F) as u32)?;
     let t = d.and_hms_opt((time >> 11) as u32, ((time >> 5) & 0x3F) as u32, ((time & 0x1F) * 2) as u32)?;
     Some(t.and_utc().timestamp_millis() - offset_min * 60_000)

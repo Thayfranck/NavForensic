@@ -215,19 +215,27 @@ pub fn build_domain_summary(arts: &[Artifact], include: &BTreeSet<String>) -> Ve
     rows
 }
 
+/// Position de la ligne d'origine (colonnes cachées) : « Aller à l'emplacement » de l'interface.
+fn set_origin(rr: &mut Row, ai: usize, ci: usize, ri: usize) {
+    for (k, v) in [("_ai", ai), ("_ci", ci), ("_ri", ri)] {
+        rr.set(k, Cell::Int(v as i64));
+    }
+}
+
 pub fn search_all(arts: &[Artifact], term: &str) -> Vec<Row> {
     let tl = term.trim().to_lowercase();
     let mut out = Vec::new();
     if tl.is_empty() {
         return out;
     }
-    for art in arts {
-        for cat in &art.categories {
-            for r in &cat.rows {
+    for (ai, art) in arts.iter().enumerate() {
+        for (ci, cat) in art.categories.iter().enumerate() {
+            for (ri, r) in cat.rows.iter().enumerate() {
                 for c in &cat.columns {
                     let s = r.get(c).map(|c| c.as_search()).unwrap_or_default();
                     if s.to_lowercase().contains(&tl) {
                         let mut rr = Row::new();
+                        set_origin(&mut rr, ai, ci, ri);
                         rr.set("Scelle", Cell::text(art.evidence.clone()));
                         rr.set("Navigateur", Cell::text(art.browser.clone()));
                         rr.set("_chemin", Cell::text(art.path.clone()));
@@ -1065,9 +1073,9 @@ pub fn search_keywords(arts: &[Artifact], keywords: &[(String, String)]) -> Vec<
         .map(|(k, list)| (k.clone(), k.to_lowercase(), list.clone()))
         .collect();
     let mut out: Vec<Row> = Vec::new();
-    for art in arts {
-        for cat in &art.categories {
-            for r in &cat.rows {
+    for (ai, art) in arts.iter().enumerate() {
+        for (ci, cat) in art.categories.iter().enumerate() {
+            for (ri, r) in cat.rows.iter().enumerate() {
                 for c in &cat.columns {
                     let s = r.get(c).map(|x| x.as_search()).unwrap_or_default();
                     if s.is_empty() {
@@ -1077,6 +1085,7 @@ pub fn search_keywords(arts: &[Artifact], keywords: &[(String, String)]) -> Vec<
                     for (kw, kwl, list) in &kws {
                         if low.contains(kwl) {
                             let mut rr = Row::new();
+                            set_origin(&mut rr, ai, ci, ri);
                             rr.set("Mot-cle", Cell::text(kw.clone()));
                             rr.set("Liste", Cell::text(list.clone()));
                             rr.set("Navigateur", Cell::text(art.browser.clone()));

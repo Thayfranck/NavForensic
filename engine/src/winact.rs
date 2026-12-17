@@ -448,14 +448,6 @@ fn lnk_row(l: Lnk, name: &str, mtime: Cell, user: &str, sha: &str) -> Row {
     ])
 }
 
-fn mtime_cell(p: &Path) -> Cell {
-    std::fs::metadata(p)
-        .and_then(|m| m.modified())
-        .ok()
-        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-        .map_or(Cell::Null, |d| Cell::Time(d.as_millis() as i64))
-}
-
 /// Dossier Recent : un raccourci par fichier ou dossier ouvert.
 fn lnk_dir(dir: &Path) -> Vec<Category> {
     let user = user_of(dir);
@@ -463,7 +455,7 @@ fn lnk_dir(dir: &Path) -> Vec<Category> {
         .into_iter()
         .filter_map(|p| {
             let d = std::fs::read(&p).ok()?;
-            Some(lnk_row(parse_lnk(&d)?, &file_name(&p), mtime_cell(&p), &user, &sha256_hex(&d)))
+            Some(lnk_row(parse_lnk(&d)?, &file_name(&p), Cell::opt_time(crate::p2p::mtime_ms(&p)), &user, &sha256_hex(&d)))
         })
         .collect();
     vec![Category::new(CAT_LNK, LNK_COLUMNS, rows)]
@@ -805,11 +797,11 @@ fn find_dir(vol: &mut dyn VolumeFs, dir: &str, name: &str) -> Option<String> {
 }
 
 /// Copie `rel` sous `out` (chemin conservé) ; `push` : à charger ensuite.
-fn copy(vol: &mut dyn VolumeFs, rel: &str, modified: Option<i64>, out: &Path, extracted: &mut Vec<PathBuf>, push: bool) {
+fn copy(vol: &mut dyn VolumeFs, rel: &str, out: &Path, extracted: &mut Vec<PathBuf>, push: bool) {
     let Some(data) = vol.read(rel, crate::e01::MAX_FILE as u64) else { return };
     let dest = rel.split('/').filter_map(crate::e01::safe_name).fold(out.to_path_buf(), |p, s| p.join(s));
     if dest.parent().is_some_and(|d| std::fs::create_dir_all(d).is_ok()) && std::fs::write(&dest, data).is_ok() {
-        crate::p2p::set_mtime(&dest, modified);
+        crate::p2p::set_mtime(&dest, vol.modified(rel));
         if push {
             extracted.push(dest);
         }
@@ -821,7 +813,7 @@ fn copy_dir(vol: &mut dyn VolumeFs, rel: &str, kind: &str, out: &Path, extracted
     let Some(ext) = member_ext(kind) else { return };
     let mut any = Vec::new();
     for f in vol.list(rel).into_iter().filter(|e| !e.is_dir && e.name.to_lowercase().ends_with(ext)) {
-        copy(vol, &format!("{rel}/{}", f.name), f.modified, out, &mut any, true);
+        copy(vol, &format!("{rel}/{}", f.name), out, &mut any, true);
     }
     if let Some(dir) = any.first().and_then(|p| p.parent()) {
         extracted.push(dir.to_path_buf());
@@ -839,7 +831,7 @@ pub fn collect(vol: &mut dyn VolumeFs, out: &Path, extracted: &mut Vec<PathBuf>)
         for (dir, file) in [(amc, "amcache.hve"), (sru, "srudb.dat")] {
             let Some(dir) = dir else { continue };
             for f in vol.list(&dir).into_iter().filter(|e| !e.is_dir && e.name.eq_ignore_ascii_case(file)) {
-                copy(vol, &format!("{dir}/{}", f.name), f.modified, out, extracted, true);
+                copy(vol, &format!("{dir}/{}", f.name), out, extracted, true);
             }
         }
     }
@@ -873,7 +865,7 @@ pub fn collect(vol: &mut dyn VolumeFs, out: &Path, extracted: &mut Vec<PathBuf>)
             for f in vol.list(&dir).into_iter().filter(|e| !e.is_dir) {
                 let n = f.name.to_lowercase();
                 if n == "wpndatabase.db" || n == "wpndatabase.db-wal" {
-                    copy(vol, &format!("{dir}/{}", f.name), f.modified, out, extracted, n.ends_with(".db"));
+                    copy(vol, &format!("{dir}/{}", f.name), out, extracted, n.ends_with(".db"));
                 }
             }
         }
@@ -885,7 +877,7 @@ pub fn collect(vol: &mut dyn VolumeFs, out: &Path, extracted: &mut Vec<PathBuf>)
                 for f in vol.list(&dir).into_iter().filter(|e| !e.is_dir) {
                     let n = f.name.to_lowercase();
                     if n == "activitiescache.db" || n == "activitiescache.db-wal" {
-                        copy(vol, &format!("{dir}/{}", f.name), f.modified, out, extracted, n.ends_with(".db"));
+                        copy(vol, &format!("{dir}/{}", f.name), out, extracted, n.ends_with(".db"));
                     }
                 }
             }

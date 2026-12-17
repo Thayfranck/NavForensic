@@ -11,13 +11,14 @@ use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 
 type R<T> = Result<T, String>;
 
-/// Entrée du répertoire central : (début de l'en-tête local, taille compressée, taille, méthode).
+/// Entrée du répertoire central : début de l'en-tête local, tailles, méthode, date (ms Unix).
 #[derive(Clone, Copy)]
 struct Entry {
     local: u64,
     csize: u64,
     size: u64,
     method: u16,
+    modified: Option<i64>,
 }
 
 fn u16_at(b: &[u8], i: usize) -> u16 {
@@ -28,6 +29,15 @@ fn u32_at(b: &[u8], i: usize) -> u32 {
 }
 fn u64_at(b: &[u8], i: usize) -> u64 {
     u64::from_le_bytes(b[i..i + 8].try_into().unwrap())
+}
+
+/// Date DOS d'une entrée zip, en heure locale de la machine d'extraction (la norme n'indique
+/// pas le fuseau : supposé identique à celui de ce poste). 1er janvier 1980 = non renseignée.
+fn dos_local(date: u16, time: u16) -> Option<i64> {
+    use chrono::TimeZone;
+    let ms = crate::fat::dos_ms(date as u64, time as u64, 0).filter(|_| (date, time) != (0x21, 0))?;
+    let naive = chrono::DateTime::from_timestamp_millis(ms)?.naive_utc();
+    Some(chrono::Local.from_local_datetime(&naive).earliest()?.timestamp_millis())
 }
 
 /// Répertoire central d'une archive zip (zip64 compris). Lecteur volontairement minimal :
@@ -66,7 +76,7 @@ fn central_directory(f: &mut File) -> R<Vec<(String, Entry)>> {
             break;
         }
         let name = String::from_utf8_lossy(&cd[i + 46..i + 46 + nlen]).into_owned();
-        let mut e = Entry { local: u32_at(&cd, i + 42) as u64, csize: u32_at(&cd, i + 20) as u64, size: u32_at(&cd, i + 24) as u64, method: u16_at(&cd, i + 10) };
+        let mut e = Entry { local: u32_at(&cd, i + 42) as u64, csize: u32_at(&cd, i + 20) as u64, size: u32_at(&cd, i + 24) as u64, method: u16_at(&cd, i + 10), modified: dos_local(u16_at(&cd, i + 14), u16_at(&cd, i + 12)) };
         // Champ zip64 : les seules valeurs saturées, dans l'ordre taille, taille compressée, en-tête.
         let x = &cd[i + 46 + nlen..i + 46 + nlen + xlen];
         let mut j = 0;
@@ -81,6 +91,9 @@ fn central_directory(f: &mut File) -> R<Vec<(String, Entry)>> {
                         k += 8;
                     }
                 }
+            } else if id == 0x5455 && d.len() >= 5 && d[0] & 1 != 0 {
+                // « UT » : date de modification Unix, en UTC, plus sûre que la date DOS.
+                e.modified = Some(u32_at(d, 1) as i32 as i64 * 1000);
             }
             j += 4 + l;
         }
@@ -139,7 +152,7 @@ impl ZipVol {
 impl VolumeFs for ZipVol {
     fn list(&mut self, rel: &str) -> Vec<FsEntry> {
         let Some(d) = self.dirs.get(rel.trim_matches('/')) else { return vec![] };
-        d.iter().map(|(n, (is_dir, size))| FsEntry { name: n.clone(), is_dir: *is_dir, size: *size, modified: None }).collect()
+        d.iter().map(|(n, (is_dir, size))| FsEntry { name: n.clone(), is_dir: *is_dir, size: *size }).collect()
     }
     fn read(&mut self, rel: &str, cap: u64) -> Option<Vec<u8>> {
         let e = *self.files.get(rel.trim_matches('/'))?;
@@ -159,6 +172,9 @@ impl VolumeFs for ZipVol {
         r.take(len as u64).read_to_end(&mut buf).ok()?;
         Some(buf)
     }
+    fn modified(&mut self, rel: &str) -> Option<i64> {
+        self.files.get(rel.trim_matches('/'))?.modified
+    }
 }
 
 /// Racines d'un téléphone. Un dossier de premier niveau qui n'en fait pas partie mais en
@@ -170,11 +186,12 @@ fn xml_unescape(s: &str) -> String {
     s.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&apos;", "'").replace("&amp;", "&")
 }
 
-/// Correspondances (chemin d'origine, entrée de l'archive) d'un `report.xml` UFDR, lu ligne
+/// Correspondances (chemin d'origine, entrée de l'archive, date `ModifyTime`) d'un `report.xml` UFDR, lu ligne
 /// à ligne : `<file … path="…">` puis, dans le même élément, l'item `Local Path`.
-pub fn ufdr_paths<B: BufRead>(mut r: B, progress: &dyn Fn(&str)) -> Vec<(String, String)> {
+pub fn ufdr_paths<B: BufRead>(mut r: B, progress: &dyn Fn(&str)) -> Vec<(String, String, Option<i64>)> {
     let mut out = Vec::new();
     let mut cur: Option<String> = None;
+    let mut modified = None;
     let mut line = Vec::new();
     let mut n = 0u64;
     loop {
@@ -194,11 +211,14 @@ pub fn ufdr_paths<B: BufRead>(mut r: B, progress: &dyn Fn(&str)) -> Vec<(String,
         let t = l.trim_start();
         if t.starts_with("<file ") {
             cur = t.split(" path=\"").nth(1).and_then(|s| s.split('"').next()).map(xml_unescape);
+            modified = None;
         } else if t.starts_with("</file>") {
             cur = None;
+        } else if cur.is_some() && t.starts_with("<timestamp ") && t.contains("name=\"ModifyTime\"") {
+            modified = t.split('>').nth(1).and_then(|s| s.split('<').next()).and_then(|s| chrono::DateTime::parse_from_rfc3339(s.trim()).ok()).map(|d| d.timestamp_millis());
         } else if let Some(p) = cur.as_ref().filter(|_| t.contains("name=\"Local Path\"")) {
             if let Some(local) = t.split("<![CDATA[").nth(1).and_then(|s| s.split("]]>").next()) {
-                out.push((p.clone(), local.replace('\\', "/")));
+                out.push((p.clone(), local.replace('\\', "/"), modified));
             }
             cur = None;
         }
@@ -217,9 +237,10 @@ pub fn open_zip(path: &str, progress: &dyn Fn(&str)) -> R<Box<dyn VolumeFs>> {
     if ufdr {
         progress("Lecture de report.xml (correspondance des chemins d'origine, plusieurs minutes)…");
         let rep = open_entry(&mut file, index["report.xml"]).ok_or("report.xml illisible")?;
-        for (orig, local) in ufdr_paths(BufReader::with_capacity(1 << 20, rep), progress) {
+        for (orig, local, modified) in ufdr_paths(BufReader::with_capacity(1 << 20, rep), progress) {
             if let Some(&e) = index.get(local.as_str()) {
-                pairs.push((orig, e));
+                // La date de l'entrée zip est celle du rapport, pas celle du fichier d'origine.
+                pairs.push((orig, Entry { modified, ..e }));
             }
         }
     } else {
@@ -264,7 +285,11 @@ const MAX: u64 = 2 << 30;
 fn copy(fs: &mut dyn VolumeFs, src: &str, dest: &Path) -> bool {
     let Some(d) = fs.read(src, MAX).filter(|d| !d.is_empty()) else { return false };
     let _ = std::fs::create_dir_all(dest.parent().unwrap_or(Path::new(".")));
-    std::fs::write(dest, d).is_ok()
+    let ok = std::fs::write(dest, d).is_ok();
+    if ok {
+        crate::p2p::set_mtime(dest, fs.modified(src));
+    }
+    ok
 }
 
 /// Base SQLite et ses journaux (-wal, -shm, -journal, copiés à côté) ; seule la base est

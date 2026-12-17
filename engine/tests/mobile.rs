@@ -146,3 +146,56 @@ fn entree_compressee_deflate() {
     assert_eq!(fs.read("data/data/x/History", 1 << 20), Some(data.clone()));
     assert_eq!(fs.read_range("data/data/x/History", 16, 4), Some(b"SQLi".to_vec()));
 }
+
+/// Archive minimale (stockée) dont chaque entrée porte une date DOS et, au choix, le champ
+/// étendu « UT » (0x5455, date de modification Unix en UTC) du répertoire central.
+fn zip_date(path: &Path, files: &[(&str, &[u8], Option<u32>)]) {
+    let (mut z, mut cd) = (Vec::new(), Vec::new());
+    for (n, d, ut) in files {
+        let crc = { let mut c = flate2::Crc::new(); c.update(d); c.sum() };
+        let off = z.len() as u32;
+        // version, drapeaux, méthode, heure DOS 12:34:56, date DOS 2021-03-04
+        let mut h: Vec<u8> = [20u16, 0, 0, (12 << 11) | (34 << 5) | 28, (41 << 9) | (3 << 5) | 4].iter().flat_map(|v| v.to_le_bytes()).collect();
+        for v in [crc, d.len() as u32, d.len() as u32] { h.extend(v.to_le_bytes()); }
+        h.extend((n.len() as u16).to_le_bytes());
+        z.extend(b"PK\x03\x04"); z.extend(&h); z.extend([0, 0]); z.extend(n.as_bytes()); z.extend(*d);
+        let x: Vec<u8> = ut.map(|t| [&[0x55u8, 0x54, 5, 0, 1][..], &t.to_le_bytes()[..]].concat()).unwrap_or_default();
+        cd.extend(b"PK\x01\x02"); cd.extend([20, 0]); cd.extend(&h); cd.extend((x.len() as u16).to_le_bytes());
+        cd.extend([0; 10]); cd.extend(off.to_le_bytes()); cd.extend(n.as_bytes()); cd.extend(x);
+    }
+    let (off, n) = (z.len() as u32, files.len() as u16);
+    let len = cd.len() as u32;
+    z.extend(cd); z.extend(b"PK\x05\x06\0\0\0\0"); z.extend(n.to_le_bytes()); z.extend(n.to_le_bytes());
+    z.extend(len.to_le_bytes()); z.extend(off.to_le_bytes()); z.extend([0, 0]);
+    std::fs::write(path, z).unwrap();
+}
+
+/// « Dernière modif. » affichée = date du fichier dans le téléphone, jamais celle de l'extraction.
+#[test]
+fn date_de_modification_d_origine() {
+    let d = tempfile::tempdir().unwrap();
+    let chrome = "data/data/com.android.chrome/app_chrome/Default";
+    let extract = |p: &Path, out: &str| {
+        let out = d.path().join(out);
+        let mut fs = nf::mobile::open_zip(p.to_str().unwrap(), &|_| {}).unwrap();
+        nf::mobile::extract_mobile(fs.as_mut(), &out, &|_| {});
+        out.join("android/com.android.chrome")
+    };
+    let p = d.path().join("ffs.zip");
+    zip_date(&p, &[(&format!("Dump/{chrome}/History"), b"h", Some(1_600_000_000)), (&format!("Dump/{chrome}/Cookies"), b"c", None)]);
+    let o = extract(&p, "o1");
+    assert_eq!(nf::p2p::mtime_ms(&o.join("History")), Some(1_600_000_000_000), "champ UT (UTC)");
+    use chrono::TimeZone;
+    let dos = chrono::Local.with_ymd_and_hms(2021, 3, 4, 12, 34, 56).unwrap().timestamp_millis();
+    assert_eq!(nf::p2p::mtime_ms(&o.join("Cookies")), Some(dos), "date DOS, heure locale");
+
+    // UFDR : la date de l'entrée zip est celle du rapport ; seule ModifyTime de report.xml compte.
+    let p = d.path().join("S.ufdr");
+    let file = |n: &str, t: &str| format!("<file fs=\"x\" path=\"/{chrome}/{n}\" size=\"1\">\n<accessInfo>\n<timestamp name=\"CreationTime\">2019-01-01T00:00:00.000+00:00</timestamp>\n{t}</accessInfo>\n<item name=\"Local Path\"><![CDATA[files\\Database\\{n}]]></item>\n</file>\n");
+    let xml = file("History", "<timestamp name=\"ModifyTime\" format=\"TimeZone\">2020-09-13T14:26:40.000+02:00</timestamp>\n") + &file("Cookies", "");
+    zip_date(&p, &[("report.xml", xml.as_bytes(), None), ("files/Database/History", b"h", Some(1_700_000_000)), ("files/Database/Cookies", b"c", Some(1_700_000_000))]);
+    let o = extract(&p, "o2");
+    assert_eq!(nf::p2p::mtime_ms(&o.join("History")), Some(1_600_000_000_000));
+    assert!(o.join("Cookies").exists());
+    assert_eq!(nf::p2p::mtime_ms(&o.join("Cookies")), None, "date inconnue : rien plutôt que la date d'extraction");
+}

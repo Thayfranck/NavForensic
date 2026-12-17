@@ -336,9 +336,10 @@ pub fn pe_version(data: &[u8]) -> Option<String> {
     Some(format!("{}.{}.{}.{}", ms >> 16, ms & 0xffff, ls >> 16, ls & 0xffff))
 }
 
-fn mtime_ms(p: &Path) -> Option<i64> {
+/// Date de modification (ms Unix) ; None si inconnue (cf. `set_mtime`).
+pub fn mtime_ms(p: &Path) -> Option<i64> {
     let t = std::fs::metadata(p).ok()?.modified().ok()?;
-    Some(t.duration_since(std::time::UNIX_EPOCH).ok()?.as_millis() as i64)
+    Some(t.duration_since(std::time::UNIX_EPOCH).ok()?.as_millis() as i64).filter(|&ms| ms > 0)
 }
 
 pub(crate) fn exe_install(path: &Path, data: &[u8], soft: &str) -> Vec<Category> {
@@ -2077,7 +2078,7 @@ pub fn collect(vol: &mut dyn VolumeFs, out: &Path, extracted: &mut Vec<PathBuf>)
             let Some(cfg) = find(vol, &s32, "config") else { continue };
             for e in vol.list(&cfg) {
                 if !e.is_dir && ["software", "system"].contains(&e.name.to_lowercase().as_str()) {
-                    copy(vol, &format!("{cfg}/{}", e.name), e.modified, out, extracted);
+                    copy(vol, &format!("{cfg}/{}", e.name), out, extracted);
                 }
             }
         }
@@ -2099,27 +2100,26 @@ fn walk(vol: &mut dyn VolumeFs, rel: &str, out: &Path, extracted: &mut Vec<PathB
                 walk(vol, &child, out, extracted, depth + 1, inside || soft);
             }
         } else if wanted(&child) || crate::comms::wanted(&child) {
-            copy(vol, &child, e.modified, out, extracted);
+            copy(vol, &child, out, extracted);
         }
     }
 }
 
-fn copy(vol: &mut dyn VolumeFs, rel: &str, modified: Option<i64>, out: &Path, extracted: &mut Vec<PathBuf>) {
+fn copy(vol: &mut dyn VolumeFs, rel: &str, out: &Path, extracted: &mut Vec<PathBuf>) {
     // shortcut: fichier lu en entier en mémoire et ignoré sans note au-delà de MAX_FILE (2 Go) ; à lever par une copie par morceaux si une base de messagerie dépasse cette taille.
     let Some(data) = vol.read(rel, crate::e01::MAX_FILE as u64) else { return };
     let dest = rel.split('/').filter_map(crate::e01::safe_name).fold(out.to_path_buf(), |p, s| p.join(s));
     if dest.parent().is_some_and(|d| std::fs::create_dir_all(d).is_ok()) && std::fs::write(&dest, data).is_ok() {
-        set_mtime(&dest, modified);
+        set_mtime(&dest, vol.modified(rel));
         extracted.push(dest);
     }
 }
 
-/// Reporte une date de modification (ms Unix) sur un fichier extrait.
+/// Reporte la date de modification d'origine (ms Unix) sur un fichier extrait. Date inconnue :
+/// 1970, que `mtime_ms` rend par None, pour ne jamais présenter la date d'extraction.
 pub fn set_mtime(p: &Path, ms: Option<i64>) {
-    if let Some(ms) = ms.filter(|&m| m > 0) {
-        let t = std::time::UNIX_EPOCH + std::time::Duration::from_millis(ms as u64);
-        let _ = std::fs::File::options().write(true).open(p).and_then(|f| f.set_modified(t));
-    }
+    let t = std::time::UNIX_EPOCH + std::time::Duration::from_millis(ms.unwrap_or(0).max(0) as u64);
+    let _ = std::fs::File::options().write(true).open(p).and_then(|f| f.set_modified(t));
 }
 
 /// Artefacts P2P de tous les volumes d'une image E01 / brute / VHD.

@@ -18,8 +18,6 @@ pub struct FsEntry {
     pub name: String,
     pub is_dir: bool,
     pub size: u64,
-    /// Date de modification (ms Unix) quand le système de fichiers la fournit.
-    pub modified: Option<i64>,
 }
 
 /// Système de fichiers parcouru. `rel` : "" = racine, séparateur "/".
@@ -27,6 +25,8 @@ pub trait VolumeFs {
     fn list(&mut self, rel: &str) -> Vec<FsEntry>;
     /// None si absent ou plus grand que `cap` (rien n'est lu dans ce cas).
     fn read(&mut self, rel: &str, cap: u64) -> Option<Vec<u8>>;
+    /// Date de modification d'origine (ms Unix) d'un fichier, si la source la donne.
+    fn modified(&mut self, rel: &str) -> Option<i64>;
     /// `len` octets au plus à partir de `off` (gros fichiers lus par blocs) ; None si non géré.
     fn read_range(&mut self, _rel: &str, _off: u64, _len: usize) -> Option<Vec<u8>> {
         None
@@ -42,8 +42,7 @@ impl VolumeFs for LocalDir {
         rd.flatten()
             .filter_map(|e| {
                 let m = e.metadata().ok()?;
-                let modified = m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_millis() as i64);
-                Some(FsEntry { name: e.file_name().to_string_lossy().into_owned(), is_dir: m.is_dir(), size: m.len(), modified })
+                Some(FsEntry { name: e.file_name().to_string_lossy().into_owned(), is_dir: m.is_dir(), size: m.len() })
             })
             .collect()
     }
@@ -53,6 +52,9 @@ impl VolumeFs for LocalDir {
             return None;
         }
         std::fs::read(p).ok()
+    }
+    fn modified(&mut self, rel: &str) -> Option<i64> {
+        crate::p2p::mtime_ms(&self.0.join(rel))
     }
     fn read_range(&mut self, rel: &str, off: u64, len: usize) -> Option<Vec<u8>> {
         use std::io::{Read, Seek, SeekFrom};
@@ -188,8 +190,11 @@ fn extract_dir(fs: &mut dyn VolumeFs, dir: &str, out: &Path, extracted: &mut Vec
         let Some(data) = fs.read(&rel, EXTRACT_MAX) else { continue };
         let p = dest.join(crate::e01::safe_name(&e.name).unwrap_or_else(|| "_".into()));
         let _ = std::fs::create_dir_all(&dest);
-        if std::fs::write(&p, data).is_ok() && base == e.name {
-            extracted.push(p);
+        if std::fs::write(&p, data).is_ok() {
+            crate::p2p::set_mtime(&p, fs.modified(&rel));
+            if base == e.name {
+                extracted.push(p);
+            }
         }
     }
     let sub = |s: &str| if dir.is_empty() { s.to_string() } else { format!("{dir}/{s}") };
@@ -230,7 +235,11 @@ fn extract_dir(fs: &mut dyn VolumeFs, dir: &str, out: &Path, extracted: &mut Vec
 fn copy_file(fs: &mut dyn VolumeFs, rel: &str, dest: &Path) -> bool {
     let Some(data) = fs.read(rel, EXTRACT_MAX).filter(|d| !d.is_empty()) else { return false };
     let _ = std::fs::create_dir_all(dest.parent().unwrap());
-    std::fs::write(dest, data).is_ok()
+    let ok = std::fs::write(dest, data).is_ok();
+    if ok {
+        crate::p2p::set_mtime(dest, fs.modified(rel));
+    }
+    ok
 }
 
 /// Un seul parcours : signatures Tor, et liens .onion si `onions`.

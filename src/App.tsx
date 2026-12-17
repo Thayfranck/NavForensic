@@ -75,6 +75,9 @@ export function App() {
   // Ligne courante (clavier) et ancre de sélection Maj+clic, en index de `displayed`.
   const [cursor, setCursor] = useState<number | null>(null);
   const [anchor, setAnchor] = useState<number | null>(null);
+  // « Aller à l'emplacement » : index demandé, puis ligne à montrer une fois la vue chargée.
+  const gotoIdx = useRef<number | null>(null);
+  const gotoRow = useRef<Row | null>(null);
   const filterRef = useRef<HTMLInputElement>(null);
   const navRef = useRef<HTMLDivElement>(null);
   const [filter, setFilter] = useState<string>("");
@@ -222,8 +225,11 @@ export function App() {
     setColFilters({});
     try {
       if (sel.kind === "cat") {
+        const ri = gotoIdx.current;
+        gotoIdx.current = null;
         const c = await api.category(sel.ai, sel.ci);
         if (c) {
+          if (ri !== null) gotoRow.current = c.rows[ri] ?? null;
           setView({
             title: `${over[sel.ai]?.evidence ?? ""} — ${c.name}`,
             sha: over[sel.ai]?.sha256 ?? "",
@@ -1271,6 +1277,30 @@ export function App() {
       await reportError(e);
     }
   };
+  // Résultat de recherche : catégorie et ligne d'origine, si les sources n'ont pas changé depuis.
+  const originOf = (r: Row) => {
+    const [ai, ci, ri] = ["_ai", "_ci", "_ri"].map((k) => {
+      const c = r.values[k];
+      return c?.t === "int" ? c.v : -1;
+    });
+    const o = over[ai];
+    return o && o.path === cellText(r.values["_chemin"]) && o.categories[ci] ? { ai, ci, ri } : null;
+  };
+  // Ouvre la catégorie d'origine : volet de gauche déplié dessus, ligne sélectionnée.
+  const goToOrigin = ({ ai, ci, ri }: { ai: number; ci: number; ri: number }) => {
+    const g = groups.find((x) => x.browser === over[ai].browser);
+    const s = g?.subs.find((x) => x.items.some((it) => it.ai === ai && it.ci === ci));
+    if (g && s) {
+      const userKey = g.browser + "\u0000user\u0000" + s.user;
+      const closed = [userKey, (s.user ? userKey : g.browser) + "\u0000" + s.name];
+      const openKey = "open:" + g.browser;
+      setCollapsedArr((prev) => [...prev.filter((k) => k !== openKey && !closed.includes(k)), openKey]);
+    }
+    clearFilters(); // un filtre actif masquerait la ligne
+    gotoIdx.current = ri;
+    setSel({ kind: "cat", ai, ci });
+    setCtxMenu(null);
+  };
   // ouvre le menu contextuel ; si la ligne n'est pas dans la sélection, elle la remplace
   const openCtx = (e: React.MouseEvent, r: Row) => {
     e.preventDefault();
@@ -1668,7 +1698,19 @@ export function App() {
   useEffect(() => {
     setCursor(null);
     setAnchor(null);
-  }, [displayed]);
+    const i = gotoRow.current ? displayed.indexOf(gotoRow.current) : -1;
+    if (i < 0 || !view) return;
+    const row = displayed[i];
+    gotoRow.current = null;
+    setSelected(new Set([sigOf(row, view.columns)]));
+    setCursor(i);
+    setAnchor(i);
+    // Image suivante : le tableau doit d'abord avoir la hauteur de la nouvelle vue.
+    requestAnimationFrame(() => {
+      rowVirt.scrollToIndex(i, { align: "center" });
+      navRef.current?.querySelector(".node.sel")?.scrollIntoView({ block: "nearest" });
+    });
+  }, [displayed]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // --- Filtres actifs (bandeau au-dessus du tableau) ---
   const frDate = (d: string) => d.split("-").reverse().join("/");
@@ -2617,6 +2659,18 @@ export function App() {
             >
               🔍 Détails
             </div>
+            {(() => {
+              const o = originOf(ctxMenu.row);
+              return o && (
+                <div
+                  className="ctxitem"
+                  onClick={() => goToOrigin(o)}
+                  title="Ouvre la catégorie d'origine dans la colonne de gauche et sélectionne la ligne, avec toutes ses colonnes"
+                >
+                  📂 Aller à l'emplacement
+                </div>
+              );
+            })()}
           </div>
         </div>
       )}

@@ -312,14 +312,13 @@ pub fn firefox_clear_settings(prefs_js: &Path) -> Option<Category> {
     if rows.is_empty() {
         return None;
     }
-    let mtime = std::fs::metadata(prefs_js).and_then(|m| m.modified()).ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok());
     let mut f = clear_row(
         "prefs.js",
         String::new(),
         "Dernier enregistrement des preferences, souvent la fermeture de Firefox. Reglage absent = valeur par defaut.".into(),
         None,
     );
-    f.set("Date fichier", Cell::opt_time(mtime.and_then(|d| crate::time::from_unix_ms(d.as_millis() as i64))));
+    f.set("Date fichier", Cell::opt_time(crate::p2p::mtime_ms(prefs_js).and_then(crate::time::from_unix_ms)));
     rows.push(f);
     Some(Category::new(CLEAR_CATEGORY, CLEAR_COLUMNS, rows))
 }

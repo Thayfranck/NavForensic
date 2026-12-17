@@ -150,11 +150,9 @@ fn file_meta(path: &str) -> (i64, Option<i64>) {
     match std::fs::metadata(path) {
         Ok(m) => {
             let size = m.len() as i64;
-            let modified = m
-                .modified()
-                .ok()
-                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-                .map(|d| d.as_millis() as i64);
+            // Dossier copié par l'application (Prefetch, Recent…) : sa date est celle de l'extraction.
+            let copied_dir = m.is_dir() && Path::new(path).starts_with(std::env::temp_dir());
+            let modified = if copied_dir { None } else { nf::p2p::mtime_ms(Path::new(path)) };
             (size, modified)
         }
         Err(_) => (0, None),

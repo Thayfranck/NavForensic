@@ -306,7 +306,7 @@ pub(crate) fn safe_name(name: &str) -> Option<String> {
 
 /// Enfants d'un répertoire : (nom, est_répertoire). Noms Win32 dédoublonnés.
 fn list_dir(fs: &Ntfs, path: &str) -> Vec<(String, bool)> {
-    list_dir_sized(fs, path, |_, n| !n.starts_with('$')).into_iter().map(|(n, d, _, _)| (n, d)).collect()
+    list_dir_sized(fs, path, |_, n| !n.starts_with('$')).into_iter().map(|(n, d, _)| (n, d)).collect()
 }
 
 /// Les métafichiers `$MFT`, `$Extend`… n'existent qu'à la racine ; `$Recycle.Bin` y reste visible.
@@ -315,9 +315,9 @@ fn keep_ntfs_name(dir: &str, name: &str) -> bool {
 }
 
 /// Comme `list_dir`, avec la taille (attribut $FILE_NAME, indicative) ; `keep(dossier, nom)` filtre.
-fn list_dir_sized(fs: &Ntfs, path: &str, keep: fn(&str, &str) -> bool) -> Vec<(String, bool, u64, Option<i64>)> {
+fn list_dir_sized(fs: &Ntfs, path: &str, keep: fn(&str, &str) -> bool) -> Vec<(String, bool, u64)> {
     let Some(entries) = ntfs_resolve(fs, path).and_then(|r| dir_entries(fs, r)) else { return vec![] };
-    let mut map: std::collections::BTreeMap<String, (String, bool, u64, Option<i64>)> =
+    let mut map: std::collections::BTreeMap<String, (String, bool, u64)> =
         std::collections::BTreeMap::new();
     for e in entries {
         if let Some(fnm) = e.file_name {
@@ -333,15 +333,13 @@ fn list_dir_sized(fs: &Ntfs, path: &str, keep: fn(&str, &str) -> bool) -> Vec<(S
             let key = name.to_ascii_lowercase();
             // Garde le nom le plus long (Win32 plutôt que 8.3).
             let size = fnm.real_size;
-            // $FILE_NAME de l'index : date de création / modification à l'écriture du fichier.
-            let mt = (!fnm.modified.is_zero()).then(|| fnm.modified.to_unix_seconds() * 1000);
             map.entry(key)
                 .and_modify(|v| {
                     if name.len() > v.0.len() {
-                        *v = (name.clone(), is_dir, size.max(v.2), mt);
+                        *v = (name.clone(), is_dir, size.max(v.2));
                     }
                 })
-                .or_insert((name.clone(), is_dir, size, mt));
+                .or_insert((name.clone(), is_dir, size));
         }
     }
     map.into_values().collect()
@@ -385,10 +383,19 @@ fn ntfs_read(fs: &Ntfs, path: &str, stream: Option<&str>, cap: usize) -> Option<
     fs.read_data_by_record(ntfs_resolve(fs, path)?, stream, cap as u64).ok()
 }
 
-/// Date de modification ($FILE_NAME de l'index du dossier parent) d'un chemin NTFS.
+/// Date de modification d'un chemin NTFS, celle que montre l'Explorateur.
 fn ntfs_mtime(fs: &Ntfs, path: &str) -> Option<i64> {
-    let (dir, name) = path.rsplit_once(['/', '\\']).unwrap_or(("", path));
-    list_dir_sized(fs, dir, keep_ntfs_name).into_iter().find(|e| e.0.eq_ignore_ascii_case(name))?.3
+    si_modified(&fs.read_record(ntfs_resolve(fs, path)?).ok()?)
+}
+
+/// $STANDARD_INFORMATION de l'enregistrement MFT : la copie $FILE_NAME de l'index du dossier
+/// n'est pas toujours tenue à jour par Windows.
+fn si_modified(rec: &[u8]) -> Option<i64> {
+    let h = ntfs_core::MftRecordHeader::parse(rec).ok()?;
+    let attrs = ntfs_core::parse_attributes(rec, h.first_attribute_offset as usize).ok()?;
+    let si = attrs.iter().find(|a| a.type_code == 0x10)?.resident_content(rec)?;
+    let m = ntfs_core::StandardInformation::parse(si).ok()?.modified;
+    (!m.is_zero()).then(|| (m.to_unix_nanos() / 1_000_000) as i64)
 }
 
 /// Copie un fichier NTFS vers `dest` s'il existe, avec sa date de modification d'origine.
@@ -532,7 +539,7 @@ fn zone_ntfs(fs: &Ntfs, out: &Path, extracted: &mut Vec<PathBuf>, progress: &dyn
     let mut stack: Vec<(String, usize)> = vec![("Users".into(), 0)];
     let mut seen = 0usize;
     while let Some((dir, depth)) = stack.pop() {
-        for (name, is_dir, size, _) in list_dir_sized(fs, &dir, |_, n| !n.starts_with('$')) {
+        for (name, is_dir, size) in list_dir_sized(fs, &dir, |_, n| !n.starts_with('$')) {
             let rel = format!("{dir}/{name}");
             if is_dir {
                 if depth < 16 && !name.eq_ignore_ascii_case("AppData") {
@@ -978,12 +985,15 @@ struct NtfsVol(Ntfs);
 
 impl VolumeFs for NtfsVol {
     fn list(&mut self, rel: &str) -> Vec<FsEntry> {
-        list_dir_sized(&self.0, rel, keep_ntfs_name).into_iter().map(|(name, is_dir, size, modified)| FsEntry { name, is_dir, size, modified }).collect()
+        list_dir_sized(&self.0, rel, keep_ntfs_name).into_iter().map(|(name, is_dir, size)| FsEntry { name, is_dir, size }).collect()
     }
     fn read(&mut self, rel: &str, cap: u64) -> Option<Vec<u8>> {
         // La taille de l'index peut être périmée : on lit au plus cap+1 octets.
         let d = ntfs_read(&self.0, rel, None, cap.saturating_add(1) as usize)?;
         (d.len() as u64 <= cap).then_some(d)
+    }
+    fn modified(&mut self, rel: &str) -> Option<i64> {
+        ntfs_mtime(&self.0, rel)
     }
     /// Lecture par plage via la runlist ($DATA non nommé) : fichiers trop gros pour `read`.
     fn read_range(&mut self, rel: &str, off: u64, len: usize) -> Option<Vec<u8>> {
@@ -1029,7 +1039,7 @@ impl VolumeFs for Ext4Vol {
                 let name = e.file_name().as_str().ok()?.to_string();
                 let is_dir = e.file_type().ok()?.is_dir();
                 let size = if is_dir { 0 } else { e.metadata().map(|m| m.len()).unwrap_or(0) };
-                Some(FsEntry { name, is_dir, size, modified: None })
+                Some(FsEntry { name, is_dir, size })
             })
             .collect()
     }
@@ -1039,6 +1049,9 @@ impl VolumeFs for Ext4Vol {
             return None;
         }
         self.0.read(p.as_str()).ok()
+    }
+    fn modified(&mut self, rel: &str) -> Option<i64> {
+        Some(self.0.metadata(format!("/{rel}").as_str()).ok()?.modified().seconds().saturating_mul(1000))
     }
 }
 
@@ -1062,7 +1075,7 @@ impl VolumeFs for FatVol {
         let mut out = Vec::new();
         for e in entries {
             let child = if rel.is_empty() { e.name.clone() } else { format!("{rel}/{}", e.name) };
-            out.push(FsEntry { name: e.name.clone(), is_dir: e.is_dir, size: e.size, modified: e.modified });
+            out.push(FsEntry { name: e.name.clone(), is_dir: e.is_dir, size: e.size });
             self.known.insert(child, e);
         }
         out
@@ -1073,6 +1086,9 @@ impl VolumeFs for FatVol {
             return None;
         }
         self.fs.read(&e, cap).ok()
+    }
+    fn modified(&mut self, rel: &str) -> Option<i64> {
+        self.known.get(rel)?.modified
     }
 }
 
@@ -1244,7 +1260,24 @@ pub fn load_e01(image_path: &str) -> R<Vec<Artifact>> {
 
 #[cfg(test)]
 mod tests {
-    use super::{extract_browser_files_with, is_tor_dir, safe_name};
+    use super::{extract_browser_files_with, is_tor_dir, safe_name, si_modified};
+
+    #[test]
+    fn date_ntfs_lue_dans_standard_information() {
+        let mut rec = vec![0u8; 1024];
+        rec[..4].copy_from_slice(b"FILE");
+        rec[0x14] = 0x38; // premier attribut
+        let a = &mut rec[0x38..];
+        a[0] = 0x10; // $STANDARD_INFORMATION, résident
+        a[4] = 0x60; // longueur
+        a[0x10] = 0x48; // longueur du contenu
+        a[0x14] = 0x18; // début du contenu
+        let ft = |s: u64| ((s + 11_644_473_600) * 10_000_000 + 5_000_000).to_le_bytes();
+        a[0x18..0x20].copy_from_slice(&ft(1_500_000_000)); // création
+        a[0x20..0x28].copy_from_slice(&ft(1_600_000_000)); // modification
+        a[0x60..0x64].copy_from_slice(&[0xFF; 4]); // fin des attributs
+        assert_eq!(si_modified(&rec), Some(1_600_000_000_500));
+    }
 
     #[test]
     fn progression_signale_ouverture_meme_en_erreur() {
