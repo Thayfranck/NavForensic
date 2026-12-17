@@ -191,6 +191,9 @@ export const api = {
   timeline: (noisy: boolean) => invoke<ViewData>("timeline", { noisy }),
   domains: (noisy: boolean) => invoke<ViewData>("domains", { noisy }),
   search: (term: string) => invoke<ViewData>("search", { term }),
+  /** Dernière visite : [date, true = cette page / false = autre page du domaine]. */
+  lastVisit: (origin: [number, number, number] | null, path: string, url: string) =>
+    invoke<[number, boolean] | null>("last_visit", { origin, path, url }),
   browserGroups: () => invoke<BrowserGroup[]>("browser_groups"),
   flagged: (browser: string | null) =>
     invoke<ViewData>("flagged", { browser }),

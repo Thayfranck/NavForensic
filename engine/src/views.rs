@@ -215,6 +215,45 @@ pub fn build_domain_summary(arts: &[Artifact], include: &BTreeSet<String>) -> Ve
     rows
 }
 
+/// Page ou site (URL, sinon hôte) dont parle une ligne d'artefact.
+pub fn row_site(r: &Row) -> String {
+    ["URL", "URL source", "URL onglet", "Hote", "Origine", "Site"]
+        .iter()
+        .find_map(|c| r.get(c).map(|c| c.as_search()).filter(|s| !s.is_empty()))
+        .unwrap_or_default()
+}
+
+/// Dernière visite (ms Unix) de `site` dans l'historique du profil auquel appartient le fichier
+/// `path`. `true` : cette page précise ; `false` : une autre page du même domaine.
+pub fn last_visit(arts: &[Artifact], path: &str, site: &str) -> Option<(i64, bool)> {
+    let browser = &arts.iter().find(|a| a.path == path)?.browser;
+    let host = host_of(site).trim_start_matches('.').to_string();
+    if host.is_empty() {
+        return None;
+    }
+    let sub = format!(".{host}");
+    let (mut page, mut domain) = (None, None);
+    for art in arts.iter().filter(|a| &a.browser == browser) {
+        // Même profil : le dossier de l'historique contient le fichier (Cookies, Network/…).
+        let dir = std::path::Path::new(&art.path).parent().filter(|d| !d.as_os_str().is_empty());
+        if art.path != path && !dir.is_some_and(|d| std::path::Path::new(path).starts_with(d)) {
+            continue;
+        }
+        for r in art.categories.iter().flat_map(|c| &c.rows) {
+            let Some(ms) = r.get("Derniere visite").or_else(|| r.get("Date visite")).and_then(|c| c.time_ms()) else { continue };
+            let url = r.get("URL").map(|c| c.as_search()).unwrap_or_default();
+            if url == site {
+                page = page.max(Some(ms));
+            }
+            let h = host_of(&url);
+            if h == host || h.ends_with(&sub) {
+                domain = domain.max(Some(ms));
+            }
+        }
+    }
+    page.map(|ms| (ms, true)).or(domain.map(|ms| (ms, false)))
+}
+
 /// Position de la ligne d'origine (colonnes cachées) : « Aller à l'emplacement » de l'interface.
 fn set_origin(rr: &mut Row, ai: usize, ci: usize, ri: usize) {
     for (k, v) in [("_ai", ai), ("_ci", ci), ("_ri", ri)] {
@@ -1028,6 +1067,34 @@ mod darkweb_tests {
         let top = build_top_domains(&[art]);
         assert_eq!(top[0].get("Visites").unwrap().as_search(), "2");
         assert_eq!(top[0].get("Rang").unwrap().as_search(), "1");
+    }
+
+    #[test]
+    fn derniere_visite_page_puis_domaine_du_meme_profil() {
+        let art = |path: &str, col: &str, rows: &[(&str, i64)]| Artifact {
+            evidence: String::new(),
+            path: path.into(),
+            sha256: String::new(),
+            browser: "Chrome".into(),
+            kind: String::new(),
+            categories: vec![Category::new("c", &["URL", col], rows.iter().map(|(u, t)| {
+                let mut r = Row::new();
+                r.set("URL", Cell::text(*u));
+                r.set(col, Cell::Time(*t));
+                r
+            }).collect())],
+            notes: vec![],
+        };
+        let arts = [
+            art("u/bob/History", "Date visite", &[("https://www.a.fr/x", 10), ("https://www.a.fr/x", 30), ("https://www.a.fr/y", 50)]),
+            art("u/bob/Network/Cookies", "Creation", &[("https://www.a.fr/x", 99)]),
+            art("u/eve/History", "Derniere visite", &[("https://www.a.fr/x", 70)]),
+        ];
+        assert_eq!(last_visit(&arts, "u/bob/History", "https://www.a.fr/x"), Some((30, true)));
+        assert_eq!(last_visit(&arts, "u/bob/Network/Cookies", ".a.fr"), Some((50, false)), "cookie de domaine");
+        assert_eq!(last_visit(&arts, "u/eve/History", "https://www.a.fr/x"), Some((70, true)), "autre utilisateur");
+        assert_eq!(last_visit(&arts, "u/bob/History", "https://b.fr/"), None);
+        assert_eq!(last_visit(&arts, "u/bob/History", ""), None);
     }
 
     #[test]

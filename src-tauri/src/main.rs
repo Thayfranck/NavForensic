@@ -753,6 +753,19 @@ fn search(state: tauri::State<AppState>, term: String) -> Result<ViewData, Strin
     })
 }
 
+/// Dernière visite du site d'une ligne : (date, page exacte ?). `origin` (artefact, catégorie,
+/// ligne) désigne la ligne d'origine quand elle est connue, sinon `path` et `url` suffisent.
+#[tauri::command]
+fn last_visit(state: tauri::State<AppState>, origin: Option<(usize, usize, usize)>, path: String, url: String) -> Result<Option<(i64, bool)>, String> {
+    let arts = &state.arts;
+    run(move || {
+        let a = lock(arts);
+        let row = origin.and_then(|(ai, ci, ri)| a.get(ai)?.categories.get(ci)?.rows.get(ri));
+        let site = row.map(nf::row_site).unwrap_or(url);
+        nf::last_visit(&a, &path, &site)
+    })
+}
+
 /// Arborescence Navigateur -> sous-categorie (dont la sous-categorie calculee
 /// "Liens signales") pour le volet de navigation.
 #[tauri::command]
@@ -2216,6 +2229,7 @@ fn main() {
             histogram,
             online_services,
             keyword_search,
+            last_visit,
             identity,
             downloads,
             geolocation,

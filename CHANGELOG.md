@@ -4,6 +4,13 @@ Toutes les modifications notables de NavForensics sont consignées ici.
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) ;
 le versionnement suit [SemVer](https://semver.org/lang/fr/) à partir de 2.x.
 
+## [2.34.0]
+
+### Modifié
+- **Détail d'une ligne : « Dernière visite »** remplace « Dernière modif. ». Date de la dernière
+  visite de la page dans l'historique du même profil de navigateur ; à défaut (cookie,
+  identifiant…), dernière visite du domaine, signalée « (domaine) ».
+
 ## [2.33.0]
 
 ### Ajouté

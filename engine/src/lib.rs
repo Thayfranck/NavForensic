@@ -69,7 +69,7 @@ pub use views::{
     TOP_DOMAIN_COLUMNS, build_sessions, SESSIONS_COLUMNS, build_vss_vanished, VSS_VANISHED_COLUMNS, build_downloads, build_ga_cookies, build_geolocation,
     build_geopoints, build_heatmap, build_histogram, build_identity, build_online_services,
     build_recovered, build_search_terms, build_stats, build_timeline, build_vpn, carve_cache_html,
-    carve_cache_media, carve_cache_urls, search_all, search_keywords, HtmlItem, HtmlResource,
+    carve_cache_media, carve_cache_urls, last_visit, row_site, search_all, search_keywords, HtmlItem, HtmlResource,
     MediaItem, DOMAIN_COLUMNS, DOWNLOADS_COLUMNS, GA_COLUMNS, GEOPOINT_COLUMNS, GEO_COLUMNS,
     build_viewed_media, carve_cache_thumbs, media_kind, MEDIA_VIEW_COLUMNS, ThumbItem,
     HEATMAP_COLUMNS, HISTO_COLUMNS, HTML_MAX_ITEMS, IDENTITY_COLUMNS, MEDIA_MAX_BYTES,

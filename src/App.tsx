@@ -1301,6 +1301,21 @@ export function App() {
     setSel({ kind: "cat", ai, ci });
     setCtxMenu(null);
   };
+  // Dernière visite du site, demandée à l'ouverture du détail.
+  const [detailVisit, setDetailVisit] = useState<[number, boolean] | null>(null);
+  useEffect(() => {
+    setDetailVisit(null);
+    if (!detail || !view) return;
+    let stale = false;
+    const o = sel?.kind === "cat" ? { ai: sel.ai, ci: sel.ci, ri: view.rows.indexOf(detail) } : originOf(detail);
+    api
+      .lastVisit(o && o.ri >= 0 ? [o.ai, o.ci, o.ri] : null, sourceForRow(detail).path, rowUrl(detail))
+      .then((v) => !stale && setDetailVisit(v))
+      .catch(reportError);
+    return () => {
+      stale = true;
+    };
+  }, [detail]); // eslint-disable-line react-hooks/exhaustive-deps
   // ouvre le menu contextuel ; si la ligne n'est pas dans la sélection, elle la remplace
   const openCtx = (e: React.MouseEvent, r: Row) => {
     e.preventDefault();
@@ -2359,9 +2374,9 @@ export function App() {
                     <div className="v mono">{s.path || "— (vue agrégée, chemin indisponible)"}</div>
                   </div>
                   <div className="field">
-                    <div className="k">Dernière modif.</div>
+                    <div className="k">{detailVisit && !detailVisit[1] ? "Dernière visite (domaine)" : "Dernière visite"}</div>
                     <div className="v">
-                      {s.modified != null ? fmtCell({ t: "time", v: s.modified }, tz) : "—"}
+                      {detailVisit ? fmtCell({ t: "time", v: detailVisit[0] }, tz) : "— (aucune visite dans l'historique)"}
                     </div>
                   </div>
                   <div className="field">
