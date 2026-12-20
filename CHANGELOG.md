@@ -24,6 +24,7 @@ le versionnement suit [SemVer](https://semver.org/lang/fr/) à partir de 2.x.
 - **Deux fenêtres ouvertes** : la seconde effaçait les fichiers extraits par la première. Chaque
   fenêtre a désormais son dossier temporaire verrouillé. Ne pas ouvrir une version antérieure en même
   temps : elle efface encore toutes les extractions à son démarrage.
+- Carte : l'icône des repères ne s'affichait pas.
 - Le relevé Zone.Identifier de « Ce poste » restait dans le dossier temporaire.
 
 ### Connu

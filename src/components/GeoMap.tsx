@@ -5,7 +5,8 @@ import markerIcon2x from "leaflet/dist/images/marker-icon-2x.png";
 import markerIcon from "leaflet/dist/images/marker-icon.png";
 import markerShadow from "leaflet/dist/images/marker-shadow.png";
 
-// Corrige les icônes de marqueur avec Vite (chemins d'assets bundlés).
+// Corrige les icônes de marqueur avec Vite : sans cette suppression, Leaflet préfixe l'adresse déjà complète.
+delete (L.Icon.Default.prototype as { _getIconUrl?: unknown })._getIconUrl;
 L.Icon.Default.mergeOptions({
   iconRetinaUrl: markerIcon2x,
   iconUrl: markerIcon,
