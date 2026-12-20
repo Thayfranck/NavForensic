@@ -38,7 +38,7 @@ import { Modal, modalOpen } from "./components/Modal";
 import { KeywordModal } from "./components/KeywordModal";
 import { HtmlViewModal } from "./components/HtmlViewModal";
 import {
-  BROWSER_PRESETS, DEFAULT_REPORT_OPTS, IDENT_GROUPS, IDENT_OTHER, KW_ORIGINS, REPORT_SECTIONS,
+  BROWSER_PRESETS, DEFAULT_REPORT_OPTS, IDENT_GROUPS, IDENT_OTHER, KW_ORIGINS, ONLINE_SECTION, REPORT_SECTIONS,
   TAG_PRESETS, THEMES, browserBadge, cellText, countHits, identGroupOf, loadKwLists, readColOrder, rowSummary,
   rowTimeMs, sigOf, tagOrigin, tagRows, viewOrigin, writeColOrder,
   type KwList, type Selection, type View,
@@ -121,6 +121,8 @@ export function App() {
   const [kwFound, setKwFound] = useState<number>(0);
   const [searchFound, setSearchFound] = useState<Record<string, number>>({});
   // Nombre d'éléments de chaque entrée de la colonne Résultats (moteur).
+  // Accord pour charger le fond de carte en ligne (valable pour la session).
+  const [mapOnline, setMapOnline] = useState(false);
   const [resCounts, setResCounts] = useState<Record<string, number>>({});
   // Nombre d'éléments d'identité par type (sous-catégories de la colonne Résultats).
   const [identCounts, setIdentCounts] = useState<Record<string, number>>({});
@@ -1125,13 +1127,13 @@ export function App() {
   };
 
   const allChecked =
-    REPORT_SECTIONS.every(([k]) => reportOpts[k]) && viewChoices.every(([k]) => reportOpts.include_views.includes(k));
+    REPORT_SECTIONS.every(([k]) => k === ONLINE_SECTION || reportOpts[k]) && viewChoices.every(([k]) => reportOpts.include_views.includes(k));
   const noneChecked =
     REPORT_SECTIONS.every(([k]) => !reportOpts[k]) && reportOpts.include_views.length === 0;
   const setAllExport = (on: boolean) =>
     setReportOpts((o) => {
       const n: ReportOptions = { ...o, include_views: on ? viewChoices.map(([k]) => k) : [] };
-      for (const [k] of REPORT_SECTIONS) n[k] = on;
+      for (const [k] of REPORT_SECTIONS) if (!on || k !== ONLINE_SECTION) n[k] = on;
       return n;
     });
   const exportResultsXlsx = async () => {
@@ -2101,7 +2103,7 @@ export function App() {
           )}
           <div className="tablewrap" ref={scrollRef} hidden={showWelcome}>
             {sel?.kind === "geolocation" && geoPoints.length > 0 && (
-              <GeoMap points={geoPoints} onOpen={(u) => api.openUrl(u).catch(() => {})} />
+              <GeoMap points={geoPoints} online={mapOnline} onOnline={() => setMapOnline(true)} onOpen={(u) => api.openUrl(u).catch(() => {})} />
             )}
             {showTimeline && timeExtent && (
               <TimelineBrush

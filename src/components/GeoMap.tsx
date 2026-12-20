@@ -14,8 +14,16 @@ L.Icon.Default.mergeOptions({
 
 export type GeoPoint = { lat: number; lon: number; label: string; url: string };
 
-/** Carte Leaflet (tuiles OpenStreetMap, en ligne) situant tous les points. */
-export function GeoMap({ points, onOpen }: { points: GeoPoint[]; onOpen: (u: string) => void }) {
+/**
+ * Carte Leaflet situant tous les points. Le fond OpenStreetMap n'est demandé qu'après accord
+ * (`online`) : les tuiles chargées révèlent la zone consultée.
+ */
+export function GeoMap({ points, online, onOnline, onOpen }: {
+  points: GeoPoint[];
+  online: boolean;
+  onOnline: () => void;
+  onOpen: (u: string) => void;
+}) {
   const ref = useRef<HTMLDivElement>(null);
   const mapRef = useRef<L.Map | null>(null);
   const layerRef = useRef<L.LayerGroup | null>(null);
@@ -23,10 +31,7 @@ export function GeoMap({ points, onOpen }: { points: GeoPoint[]; onOpen: (u: str
     if (!ref.current) return;
     if (!mapRef.current) {
       mapRef.current = L.map(ref.current);
-      L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
-        maxZoom: 19,
-        attribution: "© OpenStreetMap",
-      }).addTo(mapRef.current);
+      mapRef.current.setMaxZoom(19);
       layerRef.current = L.layerGroup().addTo(mapRef.current);
     }
     const map = mapRef.current;
@@ -51,11 +56,26 @@ export function GeoMap({ points, onOpen }: { points: GeoPoint[]; onOpen: (u: str
     else map.setView([20, 0], 2);
     setTimeout(() => map.invalidateSize(), 60);
   }, [points, onOpen]);
+  useEffect(() => {
+    if (!online || !mapRef.current) return;
+    const tiles = L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+      maxZoom: 19,
+      attribution: "© OpenStreetMap",
+    }).addTo(mapRef.current);
+    return () => { tiles.remove(); };
+  }, [online]);
   return (
     <div className="geomapwrap">
       <div ref={ref} className="geomap" />
       <div className="geomaphint">
-        {points.length} point(s) · tuiles OpenStreetMap (connexion requise) · clic sur un repère pour le détail
+        {points.length} point(s) · clic sur un repère pour le détail ·{" "}
+        {online ? (
+          "fond de carte OpenStreetMap chargé en ligne"
+        ) : (
+          <button className="btn small" onClick={onOnline}>
+            Charger le fond de carte (envoie la zone affichée à OpenStreetMap)
+          </button>
+        )}
       </div>
     </div>
   );

@@ -103,7 +103,8 @@ impl Default for ReportOptions {
             extra_limits: Vec::new(),
             include_extensions: true,
             include_heatmap: true,
-            include_map: true,
+            // Charge Leaflet et les tuiles en ligne à l'ouverture du rapport : sur accord seulement.
+            include_map: false,
             include_views: view_choices().into_iter().map(|(k, _)| k).collect(),
         }
     }

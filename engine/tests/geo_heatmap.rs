@@ -83,3 +83,22 @@ fn heatmap_grid() {
     };
     assert_eq!(n22, 2, "deux événements mardi 22h");
 }
+
+#[test]
+fn rapport_sans_acces_reseau_par_defaut() {
+    let mut r = Row::new();
+    r.set("URL", Cell::text("https://www.openstreetmap.org/#map=12/45.7640/4.8357"));
+    r.set("Titre", Cell::text("Lyon"));
+    let a = [art(vec![Category::new("Historique (URLs)", &["URL", "Titre"], vec![r])])];
+    let t = tempfile::tempdir().unwrap();
+    let p = t.path().join("r.html");
+    let html = |o: &nf::ReportOptions| {
+        nf::report::build_html_report(p.to_str().unwrap(), &Default::default(), &a, "UTC", None, None, None, None, None, o).unwrap();
+        std::fs::read_to_string(&p).unwrap()
+    };
+    let loads = |h: &str| h.contains("unpkg.com") || h.contains("tile.openstreetmap.org") || h.contains("<script src") || h.contains("<link rel='stylesheet'");
+    let h = html(&Default::default());
+    assert!(!loads(&h));
+    assert!(h.contains("45.764"), "le tableau des coordonnées reste présent");
+    assert!(loads(&html(&nf::ReportOptions { include_map: true, ..Default::default() })), "carte en ligne sur demande");
+}

@@ -63,6 +63,9 @@ export const BROWSER_PRESETS = [
   "Internet Explorer / Edge Legacy",
 ];
 
+/** Seule section qui accède à Internet : « Tout cocher » ne l'active pas. */
+export const ONLINE_SECTION = "include_map";
+
 // Sections du rapport et des exports (cases à cocher), hors résultats supplémentaires.
 export const REPORT_SECTIONS: [Exclude<keyof ReportOptions, "only_tagged" | "include_views">, string][] = [
   ["include_tags", "Éléments marqués"],
@@ -92,7 +95,7 @@ export const REPORT_SECTIONS: [Exclude<keyof ReportOptions, "only_tagged" | "inc
   ["include_passwords", "Mots de passe (Firefox déchiffrés, Chromium)"],
   ["include_kwresults", "Recherches par mots-clés"],
   ["include_extensions", "Extensions"],
-  ["include_map", "Carte des géolocalisations"],
+  [ONLINE_SECTION, "Carte des géolocalisations (rapport HTML, chargée en ligne : envoie la zone à OpenStreetMap)"],
   ["include_heatmap", "Pattern of life (heatmap)"],
   ["include_details", "Détail par navigateur"],
 ];
@@ -128,7 +131,7 @@ export const DEFAULT_REPORT_OPTS: ReportOptions = {
   include_kwresults: true,
   include_extensions: true,
   include_heatmap: true,
-  include_map: true,
+  include_map: false,
   include_views: [],
 };
 
