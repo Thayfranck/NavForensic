@@ -471,7 +471,7 @@ pub fn swap_artifact(s: &SwapScan, evidence: &str, source_path: &str) -> Artifac
             Category::new("Liens .onion (fichier d'echange)", &["Adresse", "Forme", "v3 valide", "Position", "Contexte"], onions),
             Category::new("Couverture (fichier d'echange)", &["Fichier", "Taille (octets)", "Etat"], cov),
         ],
-        notes: vec![],
+        notes: s.unreadable.iter().map(|f| format!("{f} non lu : système de fichiers non géré.")).collect(),
     }
 }
 
@@ -547,7 +547,11 @@ pub fn deep_scan_artifact(scan: &DeepScan, evidence: &str, source_path: &str) ->
             Category::new("Couverture de l'analyse", &["Motif", "Fichiers", "Detail"], coverage(scan)),
             Category::new("Fichiers non examinés (taille)", &["Chemin", "Taille (octets)"], large),
         ],
-        notes: vec![format!("{} fichiers parcourus, {} ignorés (> 32 Mio).", scan.files_seen, scan.large.len())],
+        notes: if scan.large.is_empty() {
+            vec![]
+        } else {
+            vec![format!("{} fichier(s) de plus de 32 Mio non examinés, sur {} parcourus.", scan.large.len(), scan.files_seen)]
+        },
     }
 }
 

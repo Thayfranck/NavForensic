@@ -188,7 +188,7 @@ pub fn load(kind: &str, path_str: &str, evidence: String, sha256: String) -> R<A
         _ => vec![],
     };
     let categories: Vec<Category> = cats.into_iter().filter(|c| !c.rows.is_empty()).collect();
-    let notes = if categories.is_empty() { vec!["Aucune donnee exploitable trouvee.".to_string()] } else { vec![] };
+    let notes = if categories.is_empty() { vec![crate::limits::NOTE_EMPTY.to_string()] } else { vec![] };
     Ok(Artifact {
         evidence,
         path: path_str.to_string(),

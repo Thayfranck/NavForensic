@@ -19,6 +19,7 @@ pub mod cancel;
 pub mod fat;
 pub mod firefox_login;
 pub mod ioc;
+pub mod limits;
 pub mod leveldb;
 pub mod parsers;
 pub mod profiles;
@@ -56,9 +57,10 @@ pub use taxonomy::{
     build_flagged, classify_url, sub_category, FLAGGED_COLUMNS, FLAGGED_SUB, SUBCATEGORY_ORDER,
 };
 pub use crypto::{build_crypto, CRYPTO_COLUMNS};
-pub use firefox_login::{decrypt_profile, FxLogin};
+pub use firefox_login::{decrypt_profile, decrypt_profiles, FxLogin};
 pub use chromium_login::{read_logins as read_chromium_logins, ChrLogin};
 pub use chromium_crypt::{app_bound_active, decrypt_value as chromium_decrypt_value, is_app_bound, master_key as chromium_master_key};
+pub use limits::{build_limits, Limit, LIMITS_COLUMNS};
 pub use ioc::{build_ioc_matches, build_ioc_matches_capped, MAX_MATCHES as IOC_MAX_MATCHES, parse_iocs, Ioc, IOC_COLUMNS};
 pub use profiles::{
     build_cast_devices, build_extensions, build_sync_accounts, build_sync_devices, CAST_COLUMNS,
@@ -666,7 +668,7 @@ fn load_detected(path_str: &str, kind: &'static str, dbh: Option<db::ReadOnlyDb>
     }
 
     if categories.is_empty() {
-        notes.push("Aucune donnee exploitable trouvee.".to_string());
+        notes.push(limits::NOTE_EMPTY.to_string());
     }
 
     Ok(Artifact {

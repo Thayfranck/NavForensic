@@ -42,6 +42,9 @@ export interface Category {
   rows: Row[];
 }
 
+/** Vue dont le résultat peut être partiel : `note` s'affiche en bandeau. */
+export type NotedView = ViewData & { note: string | null };
+
 export interface LoadSummary {
   loaded: number;
   errors: string[];
@@ -211,10 +214,10 @@ export const api = {
   recovered: () => invoke<ViewData>("recovered"),
   crypto: () => invoke<ViewData>("crypto"),
   kwResults: () => invoke<ViewData>("kw_results_view"),
-  iocLoad: (path: string) => invoke<ViewData>("ioc_load", { path }),
-  iocResults: () => invoke<ViewData>("ioc_results_view"),
+  iocLoad: (path: string) => invoke<NotedView>("ioc_load", { path }),
+  iocResults: () => invoke<NotedView>("ioc_results_view"),
   resultsCounts: () => invoke<Record<string, number>>("results_counts"),
-  chromiumPasswords: () => invoke<ViewData>("chromium_passwords"),
+  chromiumPasswords: () => invoke<NotedView>("chromium_passwords"),
   exportSqlite: (path: string, tz: string, noisy: boolean, options?: ReportOptions) =>
     invoke<{ artefacts: number; categories: number; lignes: number; bibliotheque: number }>(
       "export_sqlite",
@@ -225,13 +228,14 @@ export const api = {
   mediaThumbnails: (folder: string, urls: string[]) =>
     invoke<{ url: string; mime: string; data: string }[]>("media_thumbnails", { folder, urls }),
   firefoxPasswords: (masterPassword: string, dir?: string | null) =>
-    invoke<ViewData>("firefox_passwords", { masterPassword, dir: dir ?? null }),
+    invoke<NotedView>("firefox_passwords", { masterPassword, dir: dir ?? null }),
   syncAccounts: () => invoke<ViewData>("sync_accounts"),
   syncDevices: () => invoke<ViewData>("sync_devices"),
   castDevices: () => invoke<ViewData>("cast_devices"),
   topDomains: () => invoke<ViewData>("top_domains"),
   browsingSessions: () => invoke<ViewData>("browsing_sessions"),
   vssVanished: () => invoke<ViewData>("vss_vanished"),
+  limitsView: () => invoke<ViewData>("limits_view"),
   darkweb: () => invoke<ViewData>("darkweb"),
   openTabs: () => invoke<ViewData>("open_tabs"),
   extensions: () => invoke<ViewData>("extensions"),

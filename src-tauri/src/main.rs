@@ -2,9 +2,10 @@
 
 use navforensics_engine as nf;
 use nf::model::{Artifact, Category, Cell, Row};
+use nf::limits::Limit;
 use nf::CaseInfo;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::Path;
 use std::sync::{Mutex, MutexGuard};
@@ -36,6 +37,7 @@ struct TagEntry {
 /// ce qui fait deborder la pile du moteur SQLite sur certaines bases).
 const WORKER_STACK: usize = 64 * 1024 * 1024;
 
+#[derive(Default)]
 struct AppState {
     arts: Mutex<Vec<Artifact>>,
     tags: Mutex<Vec<TagEntry>>,
@@ -51,6 +53,46 @@ struct AppState {
     fx_results: Mutex<Vec<nf::model::Row>>,
     // Sources du cas (scellés), rejouées à l'ouverture d'un fichier .nfcase.
     sources: Mutex<Vec<SourceSpec>>,
+    // Erreurs de chargement et écarts constatés à l'ouverture d'un cas.
+    limits: Mutex<Vec<Limit>>,
+    // Derniers résultats partiels, par vue : "ioc", "fx", "chr".
+    partial: Mutex<BTreeMap<&'static str, Vec<Limit>>>,
+}
+
+fn lock_any<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|p| p.into_inner())
+}
+
+/// Nom d'une source dans la liste des limites : scellé, sinon fichier, sinon type.
+fn source_label(scelle: &str, paths: &[String]) -> String {
+    match paths {
+        _ if !scelle.is_empty() => scelle.into(),
+        [p] => label_of(p),
+        [] => "Ce poste".into(),
+        _ => "Fichiers".into(),
+    }
+}
+
+fn label_of(p: &str) -> String {
+    Path::new(p).file_name().map_or_else(|| p.to_string(), |n| n.to_string_lossy().into_owned())
+}
+
+/// Limites relevées par l'application (celles des artefacts sont dans leurs notes).
+fn app_limits(state: &AppState) -> Vec<Limit> {
+    let mut v = lock_any(&state.limits).clone();
+    v.extend(lock_any(&state.partial).values().flatten().cloned());
+    v
+}
+
+/// Bandeau d'une vue dont le résultat est partiel.
+fn partial_note(state: &AppState, key: &str) -> Option<String> {
+    let p = lock_any(&state.partial);
+    let l = p.get(key).filter(|l| !l.is_empty())?;
+    let mut s: Vec<String> = l.iter().take(5).map(|x| format!("{} — {} : {}", x.source, x.element, x.text)).collect();
+    if l.len() > 5 {
+        s.push(format!("et {} autre(s), voir « Limites rencontrées »", l.len() - 5));
+    }
+    Some(format!("Résultat partiel. {}", s.join(" ; ")))
 }
 
 use nf::case::SourceSpec;
@@ -65,9 +107,13 @@ fn now_ms() -> i64 {
 
 /// Inscrit une source chargée par les boutons simples, si elle a chargé quelque chose.
 /// Scellé vide : à la réouverture du cas, elle est rejouée par le même code, libellés inchangés.
-fn register(sources: &Mutex<Vec<SourceSpec>>, kind: &str, paths: Vec<String>, sum: Result<LoadSummary, String>) -> Result<LoadSummary, String> {
+/// Ses erreurs rejoignent les limites rencontrées, même si rien n'a été chargé.
+fn register(state: &AppState, kind: &str, paths: Vec<String>, sum: Result<LoadSummary, String>) -> Result<LoadSummary, String> {
+    let label = source_label("", &paths);
+    let errors = sum.as_ref().map_or_else(std::slice::from_ref, |s| s.errors.as_slice());
+    lock_any(&state.limits).extend(errors.iter().map(|e| Limit::from_error(&label, e)));
     if sum.as_ref().is_ok_and(|s| s.loaded > 0) {
-        lock_src(sources).push(SourceSpec { scelle: String::new(), kind: kind.into(), paths, deep: false, added_ms: now_ms(), swap: false });
+        lock_src(&state.sources).push(SourceSpec { scelle: String::new(), kind: kind.into(), paths, deep: false, added_ms: now_ms(), swap: false });
     }
     sum
 }
@@ -301,11 +347,12 @@ where
 /// chargement a ajouté (artefacts, sources) est retiré, rien n'est à moitié chargé.
 fn guarded<T>(state: &AppState, job: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
     nf::cancel::reset();
-    let (a0, s0) = (lock(&state.arts).len(), lock_src(&state.sources).len());
+    let (a0, s0, l0) = (lock(&state.arts).len(), lock_src(&state.sources).len(), lock_any(&state.limits).len());
     let r = job();
     if nf::cancel::requested() {
         lock(&state.arts).truncate(a0);
         lock_src(&state.sources).truncate(s0);
+        lock_any(&state.limits).truncate(l0);
         nf::cancel::reset();
         return Err(nf::cancel::MSG.into());
     }
@@ -333,7 +380,7 @@ fn load_with_progress(arts: &Arts, paths: Vec<String>, emit: Emit) -> Result<Loa
 async fn add_paths(app: tauri::AppHandle, paths: Vec<String>) -> Result<LoadSummary, String> {
     in_background(app, move |state, emit| {
         let sum = load_with_progress(&state.arts, paths.clone(), emit);
-        register(&state.sources, "fichiers", paths, sum)
+        register(&state, "fichiers", paths, sum)
     })
     .await
 }
@@ -344,7 +391,7 @@ async fn load_e01(app: tauri::AppHandle, path: String) -> Result<LoadSummary, St
     tauri::async_runtime::spawn_blocking(move || {
         let state = tauri::Manager::state::<AppState>(&app);
         let emit = emitter(&app);
-        guarded(&state, || register(&state.sources, "e01", vec![path.clone()], load_e01_job(&state.arts, &path, &emit)))
+        guarded(&state, || register(&state, "e01", vec![path.clone()], load_e01_job(&state.arts, &path, &emit)))
     })
     .await
     .map_err(|e| e.to_string())?
@@ -375,7 +422,9 @@ fn load_e01_job(
             .collect();
         let mut a = lock(arts);
         let on = |i: usize, n: usize, f: &str| emit(&format!("Analyse {}/{n} : {f}", i + 1), i as u32, n as u32);
-        Ok(load_into_with(&mut a, paths, None, &on))
+        let mut sum = load_into_with(&mut a, paths, None, &on);
+        sum.errors.extend(nf::e01::image_limits(path).into_iter().map(|t| format!("{} : {t}", label_of(path))));
+        Ok(sum)
     })?
 }
 
@@ -459,7 +508,10 @@ fn load_source(arts: &Mutex<Vec<Artifact>>, spec: &SourceSpec, emit: &(dyn Fn(&s
             "e01" => {
                 emit(&format!("Image {}/{n} : {name}", i + 1), 0, 0);
                 match nf::e01::extract_browser_files_with(p, &tmp, &|m| emit(&format!("Image {}/{n} : {m}", i + 1), 0, 0)) {
-                    Ok(f) => f.into_iter().map(|f| f.to_string_lossy().to_string()).collect(),
+                    Ok(f) => {
+                        sum.errors.extend(nf::e01::image_limits(p).into_iter().map(|t| format!("{name} : {t}")));
+                        f.into_iter().map(|f| f.to_string_lossy().to_string()).collect()
+                    }
                     Err(e) => {
                         sum.errors.push(format!("{name} : {e}"));
                         vec![]
@@ -533,6 +585,8 @@ async fn add_source(app: tauri::AppHandle, spec: SourceSpec) -> Result<LoadSumma
         spec.added_ms = now_ms();
         guarded(&state, || {
             let sum = run(|| load_source(&state.arts, &spec, &emit))?;
+            let label = source_label(&spec.scelle, &spec.paths);
+            lock_any(&state.limits).extend(sum.errors.iter().map(|e| Limit::from_error(&label, e)));
             lock_src(&state.sources).push(spec);
             Ok(sum)
         })
@@ -579,6 +633,8 @@ async fn open_case(app: tauri::AppHandle, path: String) -> Result<OpenedCase, St
         lock_terms(&state.kw_terms).clear();
         lock_kw(&state.ioc_results).clear();
         lock_kw(&state.fx_results).clear();
+        lock_any(&state.limits).clear();
+        lock_any(&state.partial).clear();
         let mut summary = LoadSummary { loaded: 0, errors: vec![] };
         let mut missing = Vec::new();
         for (i, src) in file.sources.iter().enumerate() {
@@ -586,12 +642,16 @@ async fn open_case(app: tauri::AppHandle, path: String) -> Result<OpenedCase, St
             missing.extend(src.paths.iter().filter(|p| !Path::new(p).exists()).cloned());
             let s = run(|| load_source(&state.arts, src, &emit))?;
             summary.loaded += s.loaded;
-            summary.errors.extend(s.errors.into_iter().filter(|e| !e.starts_with("Source introuvable")));
+            let errors: Vec<String> = s.errors.into_iter().filter(|e| !e.starts_with("Source introuvable")).collect();
+            let label = source_label(&src.scelle, &src.paths);
+            lock_any(&state.limits).extend(errors.iter().map(|e| Limit::from_error(&label, e)));
+            summary.errors.extend(errors);
         }
         if nf::cancel::requested() {
             // Cas à moitié chargé : on repart d'un état vide plutôt que partiel.
             lock(&state.arts).clear();
             lock_src(&state.sources).clear();
+            lock_any(&state.limits).clear();
             nf::cancel::reset();
             return Err(nf::cancel::MSG.into());
         }
@@ -603,6 +663,7 @@ async fn open_case(app: tauri::AppHandle, path: String) -> Result<OpenedCase, St
         *lock_tags(&state.tags) = tags;
         let mut warnings = nf::case::compare_hashes(&file.hashes, &lock(&state.arts), &missing);
         warnings.extend(tag_err);
+        lock_any(&state.limits).extend(warnings.iter().map(|w| Limit::from_error("Réouverture du cas", w)));
         Ok(OpenedCase { case: file.case, summary, warnings })
     })
     .await
@@ -615,7 +676,7 @@ async fn add_folder(app: tauri::AppHandle, folder: String) -> Result<LoadSummary
         emit(&format!("Recherche des bases dans {folder}…"), 0, 0);
         let paths = run(|| nf::scan_folder(&folder))?;
         let sum = load_with_progress(&state.arts, paths, emit);
-        register(&state.sources, "dossier", vec![folder], sum)
+        register(&state, "dossier", vec![folder], sum)
     })
     .await
 }
@@ -625,7 +686,7 @@ async fn add_cache(app: tauri::AppHandle, folder: String) -> Result<LoadSummary,
     in_background(app, move |state, emit| {
         emit(&format!("Lecture du cache {folder}…"), 0, 0);
         let sum = run(|| cache_job(&state.arts, &folder));
-        register(&state.sources, "cache", vec![folder], sum)
+        register(&state, "cache", vec![folder], sum)
     })
     .await
 }
@@ -648,6 +709,8 @@ fn clear(state: tauri::State<AppState>) -> Result<(), String> {
     let iocres = &state.ioc_results;
     let fxres = &state.fx_results;
     lock_src(&state.sources).clear();
+    lock_any(&state.limits).clear();
+    lock_any(&state.partial).clear();
     run(move || {
         lock(arts).clear();
         lock_kw(kwres).clear();
@@ -1113,26 +1176,39 @@ fn kw_results_view(state: tauri::State<AppState>) -> Result<ViewData, String> {
 /// Charge une liste de surveillance (IOC) depuis un fichier texte, recherche
 /// les correspondances dans les sources, les conserve et les renvoie.
 #[tauri::command]
-fn ioc_load(state: tauri::State<AppState>, path: String) -> Result<ViewData, String> {
+fn ioc_load(state: tauri::State<AppState>, path: String) -> Result<NotedView, String> {
     let arts = &state.arts;
     let iocres = &state.ioc_results;
-    run(move || -> Result<ViewData, String> {
+    let st: &AppState = &state;
+    run(move || -> Result<NotedView, String> {
         let text = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
         let iocs = nf::parse_iocs(&text);
         let a = lock(arts);
-        let rows = nf::build_ioc_matches(&a, &iocs);
+        let (rows, cut) = nf::build_ioc_matches_capped(&a, &iocs, nf::IOC_MAX_MATCHES);
+        let text = format!("arrêt à {} correspondances, résultat partiel", nf::IOC_MAX_MATCHES);
+        let limits = if cut { vec![Limit::new("Liste de surveillance (IOC)", &label_of(&path), &text)] } else { vec![] };
+        lock_any(&st.partial).insert("ioc", limits);
         *lock_kw(iocres) = rows.clone();
-        Ok(ViewData { columns: cols_vec(nf::IOC_COLUMNS), rows })
+        Ok(NotedView { view: ViewData { columns: cols_vec(nf::IOC_COLUMNS), rows }, note: partial_note(st, "ioc") })
     })?
+}
+
+/// Vue dont le résultat peut être partiel : `note` s'affiche en bandeau.
+#[derive(Serialize)]
+struct NotedView {
+    #[serde(flatten)]
+    view: ViewData,
+    note: Option<String>,
 }
 
 /// Vue Résultats : correspondances de la liste de surveillance chargée.
 #[tauri::command]
-fn ioc_results_view(state: tauri::State<AppState>) -> Result<ViewData, String> {
+fn ioc_results_view(state: tauri::State<AppState>) -> Result<NotedView, String> {
     let iocres = &state.ioc_results;
-    run(move || ViewData {
-        columns: cols_vec(nf::IOC_COLUMNS),
-        rows: lock_kw(iocres).clone(),
+    let note = partial_note(&state, "ioc");
+    run(move || NotedView {
+        view: ViewData { columns: cols_vec(nf::IOC_COLUMNS), rows: lock_kw(iocres).clone() },
+        note,
     })
 }
 
@@ -1145,6 +1221,7 @@ fn results_counts(
     let arts = &state.arts;
     let iocres = &state.ioc_results;
     let fxres = &state.fx_results;
+    let extra = app_limits(&state);
     run(move || {
         let a = lock(arts);
         let mut m: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
@@ -1191,6 +1268,7 @@ fn results_counts(
             }
         }
         m.insert("heatmap".to_string(), ev);
+        m.insert("limits".to_string(), nf::build_limits(&a, &extra).len());
         m.insert("ioc".to_string(), lock_kw(iocres).len());
         m.insert("fxpasswords".to_string(), lock_kw(fxres).len());
         for (browser, path) in chromium_sources(&a) {
@@ -1212,22 +1290,23 @@ fn firefox_passwords(
     state: tauri::State<AppState>,
     master_password: String,
     dir: Option<String>,
-) -> Result<ViewData, String> {
+) -> Result<NotedView, String> {
     let arts = &state.arts;
     let fxres = &state.fx_results;
-    run(move || -> Result<ViewData, String> {
+    let st: &AppState = &state;
+    run(move || -> Result<NotedView, String> {
         use nf::model::Cell;
-        let mut dirs: Vec<std::path::PathBuf> = Vec::new();
+        let mut dirs: Vec<(String, std::path::PathBuf)> = Vec::new();
         if let Some(d) = dir {
-            dirs.push(std::path::PathBuf::from(d));
+            dirs.push((d.clone(), std::path::PathBuf::from(d)));
         } else {
             let a = lock(arts);
             for art in a.iter() {
                 if nf::is_firefox_family(&art.browser) {
                     if let Some(p) = std::path::Path::new(&art.path).parent() {
                         let pb = p.to_path_buf();
-                        if !dirs.contains(&pb) {
-                            dirs.push(pb);
+                        if !dirs.iter().any(|(_, d)| *d == pb) {
+                            dirs.push((art.evidence.clone(), pb));
                         }
                     }
                 }
@@ -1237,32 +1316,30 @@ fn firefox_passwords(
             return Err("Aucun profil Firefox chargé. Chargez une source Firefox, ou indiquez un dossier de profil contenant key4.db et logins.json.".into());
         }
         let mut rows: Vec<Row> = Vec::new();
-        let mut errors: Vec<String> = Vec::new();
-        for d in &dirs {
-            if !d.join("key4.db").exists() {
-                continue; // profil sans base de clés : ignoré sans erreur
-            }
-            match nf::decrypt_profile(d, &master_password) {
-                Ok(creds) => {
-                    for c in creds {
-                        let mut r = Row::new();
-                        r.set("Navigateur", Cell::text("Firefox".to_string()));
-                        r.set("URL", Cell::text(c.url));
-                        r.set("Identifiant", Cell::text(c.username));
-                        r.set("Mot de passe", Cell::text(c.password));
-                        r.set("Source (chemin)", Cell::text(d.display().to_string()));
-                        r.set("_chemin", Cell::text(d.display().to_string()));
-                        rows.push(r);
-                    }
-                }
-                Err(e) => errors.push(format!("{} : {e}", d.display())),
-            }
+        let (creds, failed) = nf::decrypt_profiles(&dirs, &master_password);
+        for (d, c) in creds {
+            let mut r = Row::new();
+            r.set("Navigateur", Cell::text("Firefox".to_string()));
+            r.set("URL", Cell::text(c.url));
+            r.set("Identifiant", Cell::text(c.username));
+            r.set("Mot de passe", Cell::text(c.password));
+            r.set("Source (chemin)", Cell::text(d.display().to_string()));
+            r.set("_chemin", Cell::text(d.display().to_string()));
+            rows.push(r);
         }
-        if rows.is_empty() && !errors.is_empty() {
-            return Err(errors.join(" ; "));
+        let err = failed.iter().map(|l| format!("{} — {} : {}", l.source, l.element, l.text)).collect::<Vec<_>>().join(" ; ");
+        // Ce nouvel essai remplace le résultat précédent des mêmes profils.
+        {
+            let mut p = lock_any(&st.partial);
+            let old = p.entry("fx").or_default();
+            old.retain(|l| !dirs.iter().any(|(s, _)| *s == l.source));
+            old.extend(failed);
+        }
+        if rows.is_empty() && !err.is_empty() {
+            return Err(err);
         }
         *lock_kw(fxres) = rows.clone();
-        Ok(ViewData { columns: cols_vec(FX_COLUMNS), rows })
+        Ok(NotedView { view: ViewData { columns: cols_vec(FX_COLUMNS), rows }, note: partial_note(st, "fx") })
     })?
 }
 
@@ -1304,18 +1381,21 @@ fn chromium_sources(arts: &[nf::Artifact]) -> Vec<(String, std::path::PathBuf)> 
 /// Windows courant (DPAPI + AES-GCM) quand la base est sur ce poste ; sinon,
 /// la colonne montre l'état du champ (chiffré, app-bound v20…).
 #[tauri::command]
-fn chromium_passwords(state: tauri::State<AppState>) -> Result<ViewData, String> {
+fn chromium_passwords(state: tauri::State<AppState>) -> Result<NotedView, String> {
     let arts = &state.arts;
-    run(move || -> Result<ViewData, String> {
+    let st: &AppState = &state;
+    run(move || -> Result<NotedView, String> {
         let sources = chromium_sources(&lock(arts));
         if sources.is_empty() {
             return Err("Aucune base Login Data Chromium chargée.".into());
         }
-        let (rows, errors, _) = chromium_rows(&sources);
-        if rows.is_empty() && !errors.is_empty() {
-            return Err(errors.join(" ; "));
+        let (rows, failed, _) = chromium_rows(&sources);
+        let err = failed.iter().map(|l| format!("{} : {}", l.element, l.text)).collect::<Vec<_>>().join(" ; ");
+        lock_any(&st.partial).insert("chr", failed);
+        if rows.is_empty() && !err.is_empty() {
+            return Err(err);
         }
-        Ok(ViewData { columns: cols_vec(CHR_COLUMNS), rows })
+        Ok(NotedView { view: ViewData { columns: cols_vec(CHR_COLUMNS), rows }, note: partial_note(st, "chr") })
     })?
 }
 
@@ -1328,15 +1408,19 @@ struct ChrSummary {
     app_bound: usize,
 }
 
-fn chromium_rows(sources: &[(String, std::path::PathBuf)]) -> (Vec<Row>, Vec<String>, ChrSummary) {
+fn chromium_rows(sources: &[(String, std::path::PathBuf)]) -> (Vec<Row>, Vec<Limit>, ChrSummary) {
     use nf::model::Cell;
     {
         let mut rows: Vec<Row> = Vec::new();
-        let mut errors: Vec<String> = Vec::new();
+        let mut failed: Vec<Limit> = Vec::new();
         let mut sum = ChrSummary::default();
         for (browser, path) in sources {
             match nf::read_chromium_logins(path) {
                 Ok(list) => {
+                    let n = list.iter().filter(|c| c.password.is_none() && c.state != "vide").count();
+                    if n > 0 {
+                        failed.push(Limit::new(browser, &path.display().to_string(), &format!("{n} mot(s) de passe non déchiffré(s) sur {}", list.len())));
+                    }
                     for c in list {
                         sum.total += 1;
                         sum.decrypted += c.password.is_some() as usize;
@@ -1362,10 +1446,10 @@ fn chromium_rows(sources: &[(String, std::path::PathBuf)]) -> (Vec<Row>, Vec<Str
                         rows.push(r);
                     }
                 }
-                Err(e) => errors.push(format!("{} : {e}", path.display())),
+                Err(e) => failed.push(Limit::new(browser, &path.display().to_string(), &format!("identifiants non lus : {e}"))),
             }
         }
-        (rows, errors, sum)
+        (rows, failed, sum)
     }
 }
 
@@ -1428,6 +1512,14 @@ fn cast_devices(state: tauri::State<AppState>) -> Result<ViewData, String> {
         let a = lock(arts);
         ViewData { columns: cols_vec(nf::CAST_COLUMNS), rows: nf::build_cast_devices(&a) }
     })
+}
+
+/// Tout ce que l'outil n'a pas pu lire, ou a lu en partie.
+#[tauri::command]
+fn limits_view(state: tauri::State<AppState>) -> Result<ViewData, String> {
+    let arts = &state.arts;
+    let extra = app_limits(&state);
+    run(move || ViewData { columns: cols_vec(nf::LIMITS_COLUMNS), rows: nf::build_limits(&lock(arts), &extra) })
 }
 
 #[tauri::command]
@@ -1767,7 +1859,7 @@ async fn autodetect(app: tauri::AppHandle) -> Result<LoadSummary, String> {
         } else {
             load_with_progress(&state.arts, paths, emit).map(|s| LoadSummary { loaded: s.loaded + n_reg, ..s })
         };
-        register(&state.sources, "auto", vec![], sum)
+        register(&state, "auto", vec![], sum)
     })
     .await
 }
@@ -1942,6 +2034,7 @@ fn export_view(
     let kwterms = &state.kw_terms;
     let iocres = &state.ioc_results;
     let fxres = &state.fx_results;
+    let extra = app_limits(&state);
     run(move || -> Result<(), String> {
         let a = lock(arts);
         let (columns, rows, sheet) = match view.as_str() {
@@ -2013,6 +2106,7 @@ fn export_view(
             "cast" => (cols_vec(nf::CAST_COLUMNS), nf::build_cast_devices(&a), "Appareils Cast"),
             "topdomains" => (cols_vec(nf::TOP_DOMAIN_COLUMNS), nf::build_top_domains(&a), "Top domaines"),
             "sessions" => (cols_vec(nf::SESSIONS_COLUMNS), nf::build_sessions(&a), "Sessions de navigation"),
+            "limits" => (cols_vec(nf::LIMITS_COLUMNS), nf::build_limits(&a, &extra), "Limites rencontrees"),
             "vssvanished" => (cols_vec(nf::VSS_VANISHED_COLUMNS), nf::build_vss_vanished(&a), "Disparu depuis un cliche VSS"),
             "darkweb" => (cols_vec(nf::DARKWEB_COLUMNS), nf::build_darkweb(&a), "Dark web"),
             "opentabs" => (cols_vec(nf::OPEN_TABS_COLUMNS), nf::build_open_tabs(&a), "Derniers onglets ouverts"),
@@ -2199,15 +2293,7 @@ fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
-        .manage(AppState {
-            arts: Mutex::new(Vec::new()),
-            tags: Mutex::new(Vec::new()),
-            kw_results: Mutex::new(Vec::new()),
-            kw_terms: Mutex::new(Vec::new()),
-            ioc_results: Mutex::new(Vec::new()),
-            fx_results: Mutex::new(Vec::new()),
-            sources: Mutex::new(Vec::new()),
-        })
+        .manage(AppState::default())
         .invoke_handler(tauri::generate_handler![
             cancel_load,
             path_is_dir,
@@ -2252,6 +2338,7 @@ fn main() {
             top_domains,
             browsing_sessions,
             vss_vanished,
+            limits_view,
             darkweb,
             open_tabs,
             add_source,
@@ -2290,4 +2377,44 @@ fn main() {
         ])
         .run(tauri::generate_context!())
         .expect("erreur au lancement de NavForensics");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn erreurs_de_chargement_conservees() {
+        let st = AppState::default();
+        let sum = LoadSummary { loaded: 1, errors: vec!["History : base verrouillée".into()] };
+        register(&st, "dossier", vec!["D:/scelle/profil".into()], Ok(sum)).ok().unwrap();
+        assert!(register(&st, "e01", vec!["D:/b.E01".into()], Err("Image E01 illisible : x".into())).is_err());
+        let l = app_limits(&st);
+        assert_eq!(l[0], Limit::new("profil", "History", "base verrouillée"));
+        assert_eq!(l[1].source, "b.E01");
+        assert_eq!(lock_src(&st.sources).len(), 1, "une source illisible n'est pas inscrite au cas");
+    }
+
+    #[test]
+    fn chargement_annule_ne_laisse_pas_de_limite() {
+        let st = AppState::default();
+        lock_any(&st.limits).push(Limit::new("a", "b", "c"));
+        let r = guarded(&st, || {
+            lock_any(&st.limits).push(Limit::new("x", "y", "z"));
+            nf::cancel::request();
+            Ok(())
+        });
+        assert!(r.is_err());
+        assert_eq!(app_limits(&st).len(), 1);
+    }
+
+    #[test]
+    fn bandeau_des_resultats_partiels() {
+        let st = AppState::default();
+        assert_eq!(partial_note(&st, "fx"), None);
+        lock_any(&st.partial).insert("fx", (0..7).map(|i| Limit::new("S1", &format!("p{i}"), "échec")).collect());
+        let n = partial_note(&st, "fx").unwrap();
+        assert!(n.contains("S1 — p0 : échec") && n.contains("et 2 autre(s)") && !n.contains("p5"), "{n}");
+        assert_eq!(app_limits(&st).len(), 7);
+    }
 }

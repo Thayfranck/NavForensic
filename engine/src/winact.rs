@@ -106,7 +106,7 @@ pub fn load(kind: &str, path_str: &str, evidence: String, sha256: String) -> R<A
     let notes = if !failed.is_empty() {
         failed
     } else if categories.is_empty() {
-        vec!["Aucune donnee exploitable trouvee.".to_string()]
+        vec![crate::limits::NOTE_EMPTY.to_string()]
     } else {
         vec![]
     };

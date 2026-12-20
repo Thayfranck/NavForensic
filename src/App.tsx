@@ -333,6 +333,7 @@ export function App() {
           sha: "—",
           columns: v.columns,
           rows,
+          note: v.note,
         });
       } else if (sel.kind === "medias") {
         const v = await api.viewedMedia();
@@ -350,6 +351,13 @@ export function App() {
       } else if (sel.kind === "syncdevices") {
         const v = await api.syncDevices();
         setView({ title: "Appareils synchronisés (Sync Data)", sha: "—", ...v });
+      } else if (sel.kind === "limits") {
+        const v = await api.limitsView();
+        setView({
+          title: v.rows.length ? "Limites rencontrées — ce que l'outil n'a pas pu lire, ou a lu en partie" : "Aucune limite signalée par l'outil",
+          sha: "—",
+          ...v,
+        });
       } else if (sel.kind === "vssvanished") {
         const v = await api.vssVanished();
         setView({ title: "Présent dans un cliché VSS, absent aujourd'hui", sha: "—", ...v });
@@ -409,6 +417,7 @@ export function App() {
       }
     } catch (e) {
       const txt = e instanceof Error ? e.message : String(e);
+      refreshResCounts();
       await message(txt, { title: "NavForensics — erreur", kind: "error" });
     }
   }, [sel, noisy, over, tags, kwQuery, tz, fxPwd, fxDir]);
@@ -430,6 +439,7 @@ export function App() {
   // affiche toute erreur backend au lieu de laisser la promesse echouer en silence
   const reportError = async (e: unknown) => {
     const txt = e instanceof Error ? e.message : String(e);
+    refreshResCounts(); // une source illisible rejoint les limites rencontrées
     await message(txt, { title: "NavForensics — erreur", kind: "error" });
   };
 
@@ -532,7 +542,7 @@ export function App() {
       const v = await api.iocLoad(path);
       refreshResCounts();
       setSel({ kind: "ioc" });
-      await message(`${v.rows.length} correspondance(s) trouvée(s).`, {
+      await message(`${v.rows.length} correspondance(s) trouvée(s).${v.note ? "\n\n" + v.note : ""}`, {
         title: "NavForensics",
       });
     } catch (e) {
@@ -1599,6 +1609,7 @@ export function App() {
       key: "tech",
       label: "Technique",
       nodes: [
+        go("limits", "⚠️ Limites rencontrées", { kind: "limits" }, resCounts.limits ?? 0, "Erreurs de chargement, lectures incomplètes, recherches interrompues et profils non déchiffrés. Reprises dans les rapports."),
         go("extensions", "🧩 Extensions", { kind: "extensions" }, resCounts.extensions ?? 0, "Extensions installées et leurs permissions"),
         merged("ffcache", "🗃️ Cache Firefox (cache2)", "Éléments du cache disque Firefox : URL, dernière récupération, nombre de récupérations, statut HTTP, type, serveur"),
         merged("netstate", "🌐 Serveurs contactés", "Serveurs avec lesquels le navigateur a négocié HTTP/2 ou QUIC, et site d'origine (Chromium Network Persistent State)"),
@@ -2081,6 +2092,11 @@ export function App() {
             <div className="activefilters" role="status">
               <span>⚠ Filtres actifs : {activeFilters.join(" · ")}</span>
               <button className="btn small" onClick={clearFilters}>Tout effacer</button>
+            </div>
+          )}
+          {view?.note && !showWelcome && (
+            <div className="activefilters" role="status">
+              <span>⚠ {view.note}</span>
             </div>
           )}
           <div className="tablewrap" ref={scrollRef} hidden={showWelcome}>

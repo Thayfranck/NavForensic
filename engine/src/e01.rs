@@ -1226,6 +1226,21 @@ pub fn extract_browser_files_with(image_path: &str, out_dir: &Path, progress: &d
     Ok(extracted)
 }
 
+/// Ce qui n'est pas lu dans une image par ailleurs exploitable : volumes non gérés, segments AD1 absents.
+pub fn image_limits(image_path: &str) -> Vec<String> {
+    let path = Path::new(image_path);
+    if crate::ad1::is_ad1(path) {
+        let missing = crate::ad1::Ad1Vol::open(path).map(|v| v.missing_segments()).unwrap_or_default();
+        return if missing.is_empty() { vec![] } else { vec![format!("segments AD1 absents {missing:?}, fichiers concernés illisibles")] };
+    }
+    let Ok(img) = Image::open(path) else { return vec![] };
+    [("APFS", partitions_where(&img, is_apfs).len()), ("F2FS", partitions_where(&img, is_f2fs).len())]
+        .iter()
+        .filter(|(_, n)| *n > 0)
+        .map(|(k, n)| format!("{n} volume(s) {k} non lu(s), système de fichiers non pris en charge"))
+        .collect()
+}
+
 /// Charge une image E01 : extrait les fichiers de profil puis les parse comme
 /// des sources ordinaires.
 pub fn load_e01(image_path: &str) -> R<Vec<Artifact>> {

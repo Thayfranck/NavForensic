@@ -62,7 +62,7 @@ pub fn load(kind: &str, path_str: &str, evidence: String, sha256: String) -> Res
     };
     let categories: Vec<_> = categories.into_iter().filter(|c| !c.rows.is_empty()).collect();
     if categories.is_empty() && notes.is_empty() {
-        notes.push("Aucune donnee exploitable trouvee.".to_string());
+        notes.push(crate::limits::NOTE_EMPTY.to_string());
     }
     Ok(Artifact { evidence, path: path_str.to_string(), sha256, browser: soft.to_string(), kind: label, categories, notes })
 }

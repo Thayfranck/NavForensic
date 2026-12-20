@@ -16,13 +16,14 @@
 //! donnée n'est écrite dans le profil d'origine.
 
 use crate::db::ReadOnlyDb;
+use crate::limits::Limit;
 use base64::Engine;
 use cipher::block_padding::NoPadding;
 use cipher::{BlockDecryptMut, KeyIvInit};
 use hmac::{Hmac, Mac};
 use sha1::{Digest, Sha1};
 use sha2::Sha256;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 type Dec3 = cbc::Decryptor<des::TdesEde3>;
 type DecAes = cbc::Decryptor<aes::Aes256>;
@@ -381,6 +382,33 @@ fn decrypt_login_field(master_key: &[u8], b64: &str) -> Result<String, String> {
 
 // --- API publique -----------------------------------------------------------
 
+/// Déchiffre plusieurs profils, donnés par (source, dossier) : identifiants obtenus et
+/// profils en échec. Un profil protégé n'empêche pas les autres, mais reste signalé.
+pub fn decrypt_profiles(dirs: &[(String, PathBuf)], master_pw: &str) -> (Vec<(PathBuf, FxLogin)>, Vec<Limit>) {
+    collect_profiles(dirs, |d| decrypt_profile(d, master_pw))
+}
+
+fn collect_profiles(
+    dirs: &[(String, PathBuf)],
+    decrypt: impl Fn(&Path) -> Result<Vec<FxLogin>, String>,
+) -> (Vec<(PathBuf, FxLogin)>, Vec<Limit>) {
+    let (mut ok, mut failed) = (Vec::new(), Vec::new());
+    for (source, d) in dirs {
+        // Pas de logins.json : aucun identifiant enregistré, rien à déchiffrer.
+        if !d.join("logins.json").exists() {
+            continue;
+        }
+        match decrypt(d) {
+            Ok(l) => ok.extend(l.into_iter().map(|c| (d.clone(), c))),
+            Err(e) => {
+                let profile = d.file_name().unwrap_or_default().to_string_lossy();
+                failed.push(Limit::new(source, &format!("Mots de passe Firefox ({profile})"), &format!("identifiants non déchiffrés : {e}")))
+            },
+        }
+    }
+    (ok, failed)
+}
+
 /// Déchiffre tous les identifiants d'un profil Firefox (dossier contenant
 /// `key4.db` et `logins.json`). `master_pw` peut être vide.
 pub fn decrypt_profile(profile_dir: &Path, master_pw: &str) -> Result<Vec<FxLogin>, String> {
@@ -559,5 +587,28 @@ mod tests {
         // pas de rembourrage plausible -> inchangé
         let v2 = vec![1u8, 2, 3, 4, 5, 6, 7, 9];
         assert_eq!(strip_pkcs7(v2.clone(), 8), v2);
+    }
+
+    #[test]
+    fn un_profil_protege_reste_signale() {
+        let t = tempfile::tempdir().unwrap();
+        let dirs: Vec<(String, PathBuf)> = ["ouvert", "protege", "vide"].map(|n| (format!("S1 / {n}"), t.path().join(n))).to_vec();
+        for (_, d) in &dirs {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        for (_, d) in &dirs[..2] {
+            std::fs::write(d.join("logins.json"), "{}").unwrap();
+        }
+        let (ok, failed) = collect_profiles(&dirs, |d| match d.ends_with("ouvert") {
+            true => Ok(vec![FxLogin { url: "https://a.fr".into(), username: "u".into(), password: "secret".into() }]),
+            false => Err("Mot de passe maître incorrect (ou base protégée).".into()),
+        });
+        assert_eq!((ok.len(), ok[0].1.url.as_str()), (1, "https://a.fr"));
+        assert_eq!(failed.len(), 1, "le profil sans logins.json n'est pas un échec");
+        assert_eq!(failed[0].source, "S1 / protege");
+        assert!(failed[0].text.contains("maître") && !failed[0].text.contains("secret"));
+        // Voie réelle : key4.db absent alors que des identifiants existent.
+        let (ok, failed) = decrypt_profiles(&dirs[..1], "");
+        assert!(ok.is_empty() && failed[0].text.contains("key4.db introuvable"), "{failed:?}");
     }
 }

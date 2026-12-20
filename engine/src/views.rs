@@ -2083,11 +2083,7 @@ pub fn carve_cache_urls(folder: &Path, label: Option<String>) -> Artifact {
         browser: "Cache (carving)".into(),
         kind: "Cache".into(),
         categories: cats,
-        notes: vec![
-            "Reconstruction par carving : preuve que le contenu a ete charge/mis en cache. \
-             A verifier sur la source."
-                .into(),
-        ],
+        notes: vec![crate::limits::NOTE_CARVED_CACHE.into()],
     }
 }
 

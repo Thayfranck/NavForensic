@@ -29,6 +29,7 @@ export type Selection =
   | { kind: "topdomains" }
   | { kind: "sessions" }
   | { kind: "vssvanished" }
+  | { kind: "limits" }
   | { kind: "darkweb" }
   | { kind: "opentabs" }
   | { kind: "extensions" }
@@ -157,6 +158,8 @@ export interface View {
   sha: string;
   columns: string[];
   rows: Row[];
+  /** Résultat partiel : texte du bandeau affiché au-dessus du tableau. */
+  note?: string | null;
 }
 
 export const THEMES = ["sombre", "clair", "contraste"] as const;
