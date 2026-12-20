@@ -375,7 +375,7 @@ export const HELP_GUIDE: { t: string; items: string[] }[] = [
   {
     t: "5. Carte et fuseaux",
     items: [
-      "Géolocalisations : carte Leaflet, liens OpenStreetMap cliquables.",
+      "Géolocalisations : repères sur une carte sans fond, aucun accès réseau. « Charger le fond de carte » envoie la zone affichée à OpenStreetMap ; l'accord vaut pour la session. Les liens OpenStreetMap s'ouvrent dans le navigateur.",
       "Heatmap : répartition horaire selon le fuseau choisi (24 h).",
     ],
   },
@@ -384,6 +384,8 @@ export const HELP_GUIDE: { t: string; items: string[] }[] = [
     items: [
       "Rapport HTML ou PDF horodaté, avec les éléments marqués et les recherches par mots-clés.",
       "Export › Rapport HTML / PDF, classeur XLSX, base SQLite : une seule fenêtre de choix pour tous ces formats. Chaque section et chaque résultat (onglets, URLs saisies, effacements, traces persistantes, origine des téléchargements, cache, IndexedDB, et chaque réseau social / messagerie) a sa case ; « Tout cocher / tout décocher » en tête. Le rapport HTML / PDF reprend au plus 5 000 lignes par résultat supplémentaire ; le classeur XLSX (une feuille par résultat) et la base SQLite (une table res_… par résultat) contiennent tout.",
+      "Limites rencontrées (groupe Technique) : ce que l'outil n'a pas pu lire, ou a lu en partie. Cette liste figure dans chaque rapport HTML et PDF et dans la base SQLite. À consulter avant de conclure à une absence de trace.",
+      "Carte des géolocalisations du rapport HTML : décochée par défaut, car elle se charge en ligne à l'ouverture du rapport.",
       "Chaque export porte son empreinte SHA-256. Les vues « Éléments marqués » et « Recherches / mots-clés » s'exportent via le rapport.",
     ],
   },

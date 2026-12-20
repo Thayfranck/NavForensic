@@ -4,6 +4,31 @@ Toutes les modifications notables de NavForensics sont consignées ici.
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) ;
 le versionnement suit [SemVer](https://semver.org/lang/fr/) à partir de 2.x.
 
+## [2.35.0]
+
+### Ajouté
+- **« Limites rencontrées »** (groupe Technique) : tout ce que l'outil n'a pas pu lire, ou a lu en
+  partie. Erreurs de chargement, sources introuvables ou modifiées à l'ouverture d'un cas, segments
+  AD1 absents, volumes APFS / F2FS, pages illisibles, plafonds atteints, profils non déchiffrés.
+  Présente dans les rapports HTML et PDF, et dans la table `limites` de la base SQLite, quelles que
+  soient les cases cochées.
+- **Bandeau « Résultat partiel »** sur la liste de surveillance (IOC) et les mots de passe Firefox et
+  Chromium. Un profil Firefox protégé n'empêche plus de voir qu'il a échoué quand d'autres réussissent.
+
+### Modifié
+- **Carte sans accès réseau par défaut** : les repères s'affichent sans fond. Le fond OpenStreetMap se
+  charge sur demande, pour la session. Dans le rapport HTML, la carte en ligne est décochée par
+  défaut et « Tout cocher » ne l'active pas ; le tableau des coordonnées reste présent.
+
+### Corrigé
+- **Deux fenêtres ouvertes** : la seconde effaçait les fichiers extraits par la première. Chaque
+  fenêtre a désormais son dossier temporaire verrouillé. Ne pas ouvrir une version antérieure en même
+  temps : elle efface encore toutes les extractions à son démarrage.
+- Le relevé Zone.Identifier de « Ce poste » restait dans le dossier temporaire.
+
+### Connu
+- Un fichier écarté à l'extraction à cause de sa taille n'est pas encore signalé.
+
 ## [2.34.0]
 
 ### Modifié
