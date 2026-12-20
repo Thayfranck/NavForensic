@@ -12,7 +12,7 @@ pub const IOC_COLUMNS: &[&str] =
     &["Indicateur", "Type", "Navigateur", "Catégorie", "Colonne", "Valeur"];
 
 /// Nombre maximal de correspondances (garde-fou).
-const MAX_MATCHES: usize = 100_000;
+pub const MAX_MATCHES: usize = 100_000;
 
 #[derive(Clone, Debug)]
 pub struct Ioc {
@@ -135,6 +135,11 @@ fn is_mostly_digits(v: &str) -> bool {
 
 /// Recherche toutes les correspondances des indicateurs dans les sources.
 pub fn build_ioc_matches(arts: &[Artifact], iocs: &[Ioc]) -> Vec<Row> {
+    build_ioc_matches_capped(arts, iocs, MAX_MATCHES).0
+}
+
+/// Comme `build_ioc_matches`, limité à `max` lignes ; vrai si des correspondances manquent.
+pub fn build_ioc_matches_capped(arts: &[Artifact], iocs: &[Ioc], max: usize) -> (Vec<Row>, bool) {
     let mut out: Vec<Row> = Vec::new();
     let mut seen: HashSet<(String, String, String, String)> = HashSet::new();
     // Empreintes : recherche exacte (une liste VIC compte des millions d'entrées) ;
@@ -171,6 +176,9 @@ pub fn build_ioc_matches(arts: &[Artifact], iocs: &[Ioc]) -> Vec<Row> {
                                 text.clone(),
                             );
                             if seen.insert(key) {
+                                if out.len() >= max {
+                                    return (out, true);
+                                }
                                 let mut row = Row::new();
                                 row.set("Indicateur", Cell::text(ioc.value.clone()));
                                 row.set("Type", Cell::text(ioc.kind.clone()));
@@ -180,9 +188,6 @@ pub fn build_ioc_matches(arts: &[Artifact], iocs: &[Ioc]) -> Vec<Row> {
                                 row.set("Colonne", Cell::text(col.clone()));
                                 row.set("Valeur", Cell::text(text.clone()));
                                 out.push(row);
-                                if out.len() >= MAX_MATCHES {
-                                    return out;
-                                }
                             }
                         }
                     }
@@ -190,5 +195,5 @@ pub fn build_ioc_matches(arts: &[Artifact], iocs: &[Ioc]) -> Vec<Row> {
             }
         }
     }
-    out
+    (out, false)
 }

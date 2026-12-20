@@ -59,7 +59,7 @@ pub use crypto::{build_crypto, CRYPTO_COLUMNS};
 pub use firefox_login::{decrypt_profile, FxLogin};
 pub use chromium_login::{read_logins as read_chromium_logins, ChrLogin};
 pub use chromium_crypt::{app_bound_active, decrypt_value as chromium_decrypt_value, is_app_bound, master_key as chromium_master_key};
-pub use ioc::{build_ioc_matches, parse_iocs, Ioc, IOC_COLUMNS};
+pub use ioc::{build_ioc_matches, build_ioc_matches_capped, MAX_MATCHES as IOC_MAX_MATCHES, parse_iocs, Ioc, IOC_COLUMNS};
 pub use profiles::{
     build_cast_devices, build_extensions, build_sync_accounts, build_sync_devices, CAST_COLUMNS,
     EXT_COLUMNS, SYNC_COLUMNS, SYNC_DEVICE_COLUMNS,
@@ -582,6 +582,7 @@ fn load_detected(path_str: &str, kind: &'static str, dbh: Option<db::ReadOnlyDb>
         path.file_name().and_then(|n| n.to_str()).unwrap_or("?").to_string()
     });
 
+    let mut notes = Vec::new();
     let categories: Vec<Category> = match kind {
         "chromium_bookmarks" => parsers::chromium_bookmarks(path)?,
         "chromium_preferences" => parsers::chromium_preferences(path)?,
@@ -595,7 +596,7 @@ fn load_detected(path_str: &str, kind: &'static str, dbh: Option<db::ReadOnlyDb>
         "tor_torrc" => tor::tor_torrc(path)?,
         "firefox_hsts" => traces::firefox_hsts(path)?,
         "zone_identifiers" => zone::zone_categories(path)?,
-        "chromium_indexeddb" => indexeddb::chromium_indexeddb(path),
+        "chromium_indexeddb" => indexeddb::chromium_indexeddb(path, &mut notes),
         "chromium_transportsecurity" => profile_extra::chromium_transport_security(path)?,
         "chromium_netstate" => profile_extra::chromium_network_state(path)?,
         "chromium_visitedlinks" => profile_extra::chromium_visited_links(path)?,
@@ -631,7 +632,7 @@ fn load_detected(path_str: &str, kind: &'static str, dbh: Option<db::ReadOnlyDb>
                 "mibrowser" => mibrowser::mi_browser(&dbh)?,
                 "chromium_predictor" => traces::chromium_predictor(&dbh)?,
                 "safari_tabs" => sessions::safari_tabs(&dbh)?,
-                "firefox_indexeddb" => indexeddb::firefox_indexeddb(&dbh)?,
+                "firefox_indexeddb" => indexeddb::firefox_indexeddb(&dbh, &mut notes)?,
                 "firefox_permissions" => traces::firefox_permissions(&dbh)?,
                 "firefox_contentprefs" => uploads::firefox_content_prefs(&dbh)?,
                 "chromium_dips" => profile_extra::chromium_dips(&dbh)?,
@@ -647,7 +648,7 @@ fn load_detected(path_str: &str, kind: &'static str, dbh: Option<db::ReadOnlyDb>
                 cats.extend(traces::firefox_clear_settings(&path.with_file_name("prefs.js")));
             }
             if kind == "chromium_history" || kind == "firefox_places" {
-                cats.extend(gaps::history_gaps(&dbh, kind == "firefox_places"));
+                cats.extend(gaps::history_gaps(&dbh, kind == "firefox_places", &mut notes));
             }
             cats
         }
@@ -659,10 +660,11 @@ fn load_detected(path_str: &str, kind: &'static str, dbh: Option<db::ReadOnlyDb>
     // Carving des enregistrements supprimes (freelist, freeblocks, zone non
     // allouee, versions anciennes du -wal) pour les bases SQLite porteuses d'URL.
     if carve_target(kind) {
-        categories.extend(carve::carve_sqlite(path));
+        let (c, n) = carve::carve_sqlite(path);
+        categories.extend(c);
+        notes.extend(n);
     }
 
-    let mut notes = Vec::new();
     if categories.is_empty() {
         notes.push("Aucune donnee exploitable trouvee.".to_string());
     }

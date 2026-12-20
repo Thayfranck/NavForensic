@@ -40,42 +40,66 @@ enum Field {
     Blob,
 }
 
-/// Point d'entrée : renvoie une catégorie « Enregistrements supprimés
-/// (récupérés) » si des traces exploitables sont retrouvées, sinon rien.
-pub fn carve_sqlite(path: &Path) -> Vec<Category> {
-    let mut out: Vec<Row> = Vec::new();
-    let mut seen: HashSet<(String, String, i64)> = HashSet::new();
+/// Enregistrements récupérés, avec le plafond et le signalement de son atteinte.
+struct Found {
+    rows: Vec<Row>,
+    seen: HashSet<(String, String, i64)>,
+    max: usize,
+    /// Plafond atteint alors qu'il restait des octets à examiner.
+    cut: bool,
+}
 
-    if let Ok(bytes) = read_capped(path) {
+impl Found {
+    fn full(&mut self) -> bool {
+        self.cut |= self.rows.len() >= self.max;
+        self.cut
+    }
+}
+
+/// Point d'entrée : renvoie une catégorie « Enregistrements supprimés
+/// (récupérés) » si des traces exploitables sont retrouvées, sinon rien, et
+/// les limites rencontrées (fichier non traité, plafond atteint).
+pub fn carve_sqlite(path: &Path) -> (Vec<Category>, Vec<String>) {
+    carve_limited(path, MAX_RECOVERED, MAX_FILE)
+}
+
+fn carve_limited(path: &Path, max: usize, max_file: u64) -> (Vec<Category>, Vec<String>) {
+    let mut out = Found { rows: Vec::new(), seen: HashSet::new(), max, cut: false };
+    let mut notes = Vec::new();
+
+    if let Some(bytes) = read_capped(path, max_file, &mut notes) {
         if let Some(ps) = page_size(&bytes) {
-            carve_main(&bytes, ps, &mut out, &mut seen);
+            carve_main(&bytes, ps, &mut out);
         }
     }
 
     // Journal WAL (versions antérieures des pages).
     let wal = with_suffix(path, "-wal");
-    if let Ok(wbytes) = read_capped(&wal) {
-        carve_wal(&wbytes, &mut out, &mut seen);
+    if wal.exists() {
+        if let Some(wbytes) = read_capped(&wal, max_file, &mut notes) {
+            carve_wal(&wbytes, &mut out);
+        }
     }
 
-    if out.is_empty() {
-        return vec![];
+    if out.cut {
+        notes.push(format!("Enregistrements supprimés : arrêt à {max} récupérés, résultat partiel."));
     }
-    vec![Category::new(
-        "Enregistrements supprimés (récupérés)",
-        COLUMNS,
-        out,
-    )]
+    if out.rows.is_empty() {
+        return (vec![], notes);
+    }
+    (vec![Category::new("Enregistrements supprimés (récupérés)", COLUMNS, out.rows)], notes)
 }
 
-fn read_capped(path: &Path) -> std::io::Result<Vec<u8>> {
-    let meta = std::fs::metadata(path)?;
-    if meta.len() > MAX_FILE {
-        return Err(std::io::Error::other(
-            "fichier trop volumineux pour le carving",
-        ));
+/// Contenu du fichier, ou une note s'il n'est pas traité.
+fn read_capped(path: &Path, max_file: u64, notes: &mut Vec<String>) -> Option<Vec<u8>> {
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    let r = std::fs::metadata(path).and_then(|m| if m.len() > max_file { Ok(None) } else { std::fs::read(path).map(Some) });
+    match r {
+        Ok(Some(b)) => return Some(b),
+        Ok(None) => notes.push(format!("Enregistrements supprimés non recherchés dans {name} : fichier de plus de {} Mio.", max_file >> 20)),
+        Err(e) => notes.push(format!("Enregistrements supprimés non recherchés dans {name} : {e}.")),
     }
-    std::fs::read(path)
+    None
 }
 
 fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
@@ -111,12 +135,12 @@ fn be32(b: &[u8], off: usize) -> usize {
 
 // --- Base principale -------------------------------------------------------
 
-fn carve_main(b: &[u8], ps: usize, out: &mut Vec<Row>, seen: &mut HashSet<(String, String, i64)>) {
+fn carve_main(b: &[u8], ps: usize, out: &mut Found) {
     let npages = b.len() / ps;
     let free = freelist_pages(b, ps, npages);
 
     for i in 1..=npages {
-        if out.len() >= MAX_RECOVERED {
+        if out.full() {
             return;
         }
         let base = (i - 1) * ps;
@@ -126,11 +150,11 @@ fn carve_main(b: &[u8], ps: usize, out: &mut Vec<Row>, seen: &mut HashSet<(Strin
         };
         if free.contains(&i) {
             // Page entièrement libre : tout le contenu est carvable.
-            scan_region(page, 4, ps, &format!("Page libre #{i}"), out, seen);
+            scan_region(page, 4, ps, &format!("Page libre #{i}"), out);
             continue;
         }
         let hoff = if i == 1 { 100 } else { 0 };
-        scan_page_free(page, hoff, &format!("p#{i}"), out, seen);
+        scan_page_free(page, hoff, &format!("p#{i}"), out);
     }
 }
 
@@ -169,8 +193,7 @@ fn scan_page_free(
     page: &[u8],
     hoff: usize,
     tag: &str,
-    out: &mut Vec<Row>,
-    seen: &mut HashSet<(String, String, i64)>,
+    out: &mut Found,
 ) {
     if hoff + 8 > page.len() || page.get(hoff) != Some(&0x0D) {
         return; // seules les pages de type « table leaf » portent des lignes
@@ -184,7 +207,7 @@ fn scan_page_free(
 
     // Zone non allouée (entre le tableau de pointeurs et le contenu).
     if content <= page.len() && cellptr_end <= content {
-        scan_region(page, cellptr_end, content, &format!("Non alloué {tag}"), out, seen);
+        scan_region(page, cellptr_end, content, &format!("Non alloué {tag}"), out);
     }
 
     // Chaîne de blocs libres.
@@ -193,7 +216,7 @@ fn scan_page_free(
     while fb != 0 && fb + 4 <= page.len() && guard < 4096 {
         let size = be16(page, fb + 2);
         let end = (fb + size).min(page.len());
-        scan_region(page, fb, end, &format!("Freeblock {tag}"), out, seen);
+        scan_region(page, fb, end, &format!("Freeblock {tag}"), out);
         let next = be16(page, fb);
         if next <= fb {
             break; // chaîne incohérente : on s'arrête
@@ -210,8 +233,7 @@ fn scan_region(
     start: usize,
     end: usize,
     zone: &str,
-    out: &mut Vec<Row>,
-    seen: &mut HashSet<(String, String, i64)>,
+    out: &mut Found,
 ) {
     let end = end.min(buf.len());
     if start >= end {
@@ -219,15 +241,15 @@ fn scan_region(
     }
     let mut pos = start;
     while pos + 3 < end {
-        if out.len() >= MAX_RECOVERED {
+        if out.full() {
             return;
         }
         match parse_record(&buf[pos..end]) {
             Some((total, fields)) => {
                 if let Some(row) = row_from_fields(&fields, zone) {
                     let key = row_key(&row);
-                    if seen.insert(key) {
-                        out.push(row);
+                    if out.seen.insert(key) {
+                        out.rows.push(row);
                     }
                 }
                 pos += total.max(1);
@@ -239,7 +261,7 @@ fn scan_region(
 
 // --- Journal WAL -----------------------------------------------------------
 
-fn carve_wal(b: &[u8], out: &mut Vec<Row>, seen: &mut HashSet<(String, String, i64)>) {
+fn carve_wal(b: &[u8], out: &mut Found) {
     if b.len() < 32 {
         return;
     }
@@ -262,13 +284,13 @@ fn carve_wal(b: &[u8], out: &mut Vec<Row>, seen: &mut HashSet<(String, String, i
     let mut off = 32;
     let mut idx = 0;
     while off + frame <= b.len() {
-        if out.len() >= MAX_RECOVERED {
+        if out.full() {
             return;
         }
         let pageno = be32(b, off); // numéro de page porté par la frame
         let page = &b[off + 24..off + 24 + ps];
         let hoff = if pageno == 1 { 100 } else { 0 };
-        scan_page_free(page, hoff, &format!("WAL frame #{idx}"), out, seen);
+        scan_page_free(page, hoff, &format!("WAL frame #{idx}"), out);
         off += frame;
         idx += 1;
     }
@@ -472,4 +494,42 @@ fn row_key(row: &Row) -> (String, String, i64) {
     let g = |c: &str| row.get(c).map(|x| x.as_search()).unwrap_or_default();
     let ts = row.get("Horodatage").and_then(|c| c.time_ms()).unwrap_or(0);
     (g("URL"), g("Titre"), ts)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Base dont 220 lignes sur 300 ont été effacées : des pages entières passent en freelist.
+    fn erased(dir: &Path) -> PathBuf {
+        let p = dir.join("History");
+        let c = rusqlite::Connection::open(&p).unwrap();
+        c.execute_batch("PRAGMA secure_delete=OFF; CREATE TABLE urls(id INTEGER PRIMARY KEY, url TEXT, title TEXT);").unwrap();
+        for i in 0..300 {
+            c.execute("INSERT INTO urls(url, title) VALUES (?1, 'titre')", [format!("https://exemple{i}.fr/page")]).unwrap();
+        }
+        c.execute("DELETE FROM urls WHERE id <= 220", []).unwrap();
+        p
+    }
+
+    #[test]
+    fn plafond_atteint_signale() {
+        let t = tempfile::tempdir().unwrap();
+        let p = erased(t.path());
+        let (cats, notes) = carve_sqlite(&p);
+        let n = cats[0].rows.len();
+        assert!(n > 5 && notes.is_empty(), "{n} {notes:?}");
+        let (cats, notes) = carve_limited(&p, 5, MAX_FILE);
+        assert_eq!(cats[0].rows.len(), 5);
+        assert_eq!(notes, ["Enregistrements supprimés : arrêt à 5 récupérés, résultat partiel."]);
+    }
+
+    #[test]
+    fn fichier_trop_gros_signale() {
+        let t = tempfile::tempdir().unwrap();
+        let (cats, notes) = carve_limited(&erased(t.path()), 100, 10);
+        assert!(cats.is_empty());
+        assert_eq!(notes.len(), 1);
+        assert!(notes[0].contains("non recherchés dans History"), "{notes:?}");
+    }
 }

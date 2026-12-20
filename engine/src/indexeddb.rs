@@ -108,7 +108,8 @@ fn classify(s: &str, out: &mut Vec<(&'static str, String)>) {
     }
 }
 
-fn category(origin: &str, values: impl Iterator<Item = Vec<u8>>) -> Vec<Category> {
+fn category(origin: &str, values: impl Iterator<Item = Vec<u8>>, max: usize, notes: &mut Vec<String>) -> Vec<Category> {
+    let mut cut = false;
     let mut count: BTreeMap<(&'static str, String), i64> = BTreeMap::new();
     for v in values {
         let mut found = Vec::new();
@@ -116,10 +117,15 @@ fn category(origin: &str, values: impl Iterator<Item = Vec<u8>>) -> Vec<Category
             classify(&s, &mut found);
         }
         for k in found {
-            if count.len() < MAX_ROWS || count.contains_key(&k) {
+            if count.len() < max || count.contains_key(&k) {
                 *count.entry(k).or_default() += 1;
+            } else {
+                cut = true;
             }
         }
+    }
+    if cut {
+        notes.push(format!("Applications web (IndexedDB) : arrêt à {max} valeurs distinctes pour {origin}, résultat partiel."));
     }
     let rows: Vec<Row> = count
         .into_iter()
@@ -140,10 +146,10 @@ fn category(origin: &str, values: impl Iterator<Item = Vec<u8>>) -> Vec<Category
 }
 
 /// IndexedDB Chromium, désigné par le fichier `CURRENT` de son dossier LevelDB.
-pub fn chromium_indexeddb(current: &Path) -> Vec<Category> {
+pub fn chromium_indexeddb(current: &Path, notes: &mut Vec<String>) -> Vec<Category> {
     let Some(dir) = current.parent() else { return vec![] };
     let origin = chromium_origin(&dir.file_name().unwrap_or_default().to_string_lossy());
-    category(&origin, crate::leveldb::read_dir(dir).into_iter().map(|(_, v)| v))
+    category(&origin, crate::leveldb::read_dir(dir).into_iter().map(|(_, v)| v), MAX_ROWS, notes)
 }
 
 pub fn is_firefox_idb(db: &crate::db::ReadOnlyDb) -> bool {
@@ -152,7 +158,7 @@ pub fn is_firefox_idb(db: &crate::db::ReadOnlyDb) -> bool {
 }
 
 /// IndexedDB Firefox (`idb/*.sqlite`) : valeurs Snappy brutes ou non compressées.
-pub fn firefox_indexeddb(db: &crate::db::ReadOnlyDb) -> Result<Vec<Category>, String> {
+pub fn firefox_indexeddb(db: &crate::db::ReadOnlyDb, notes: &mut Vec<String>) -> Result<Vec<Category>, String> {
     let origin: String = db.conn.query_row("SELECT origin FROM database", [], |r| r.get(0)).unwrap_or_default();
     let origin = origin.split('^').next().unwrap_or("").to_string();
     let mut st = db.conn.prepare("SELECT data FROM object_data").map_err(|e| e.to_string())?;
@@ -162,7 +168,7 @@ pub fn firefox_indexeddb(db: &crate::db::ReadOnlyDb) -> Result<Vec<Category>, St
         .flatten()
         .map(|d| crate::leveldb::snappy_raw(&d).unwrap_or(d))
         .collect();
-    Ok(category(&origin, vals.into_iter()))
+    Ok(category(&origin, vals.into_iter(), MAX_ROWS, notes))
 }
 
 #[cfg(test)]
@@ -185,7 +191,13 @@ mod tests {
         v.push((msg.encode_utf16().count() * 2) as u8);
         v.extend(msg.encode_utf16().flat_map(|u| u.to_le_bytes()));
         v.extend(b"\x00\"\x1233612345678@c.us\x00\"\x0aab12cd34ef");
-        let c = category("https://web.whatsapp.com", std::iter::once(v));
+        let mut notes = Vec::new();
+        let c = category("https://web.whatsapp.com", std::iter::once(v.clone()), MAX_ROWS, &mut notes);
+        let n = c[0].rows.len();
+        category("o", std::iter::once(v.clone()), n, &mut notes);
+        assert!(notes.is_empty(), "plafond juste suffisant : rien ne manque");
+        assert_eq!(category("o", std::iter::once(v), n - 1, &mut notes)[0].rows.len(), n - 1);
+        assert_eq!(notes.len(), 1);
         let got: Vec<(String, String)> = c[0]
             .rows
             .iter()

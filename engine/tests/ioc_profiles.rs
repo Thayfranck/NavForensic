@@ -51,6 +51,14 @@ fn ioc_parse_and_match() {
     assert!(vals.iter().any(|v| v == "suspect@mail.com"), "email non trouvé");
     // Pas de correspondance pour l'URL d'actualité.
     assert!(!m.iter().any(|r| matches!(r.get("Valeur"), Some(Cell::Text(s)) if s.contains("politique"))));
+
+    // Plafond : signalé seulement quand des correspondances manquent.
+    let art = |v| [art_with("x", "Chrome", v)];
+    let h = || vec![Category::new("Historique (URLs)", &["URL", "Titre"], vec![hrow("https://evil-domain.ru/a", ""), hrow("https://evil-domain.ru/b", "")])];
+    let (r, cut) = nf::build_ioc_matches_capped(&art(h()), &iocs, 2);
+    assert_eq!((r.len(), cut), (2, false));
+    let (r, cut) = nf::build_ioc_matches_capped(&art(h()), &iocs, 1);
+    assert_eq!((r.len(), cut), (1, true));
 }
 
 #[test]
