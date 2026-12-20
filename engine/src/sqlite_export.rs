@@ -4,6 +4,7 @@
 //! - `artefacts` (1) → `categories` (n) → `lignes` (n) : contenu brut de chaque source ;
 //! - `chronologie`, `telechargements`, `domaines`, `medias_consultes` : vues unifiées
 //!   tous navigateurs, liées aux sources par la colonne `navigateur` ;
+//! - `limites` : ce que l'outil n'a pas pu lire, ou a lu en partie ;
 //! - `bibliotheque` : requêtes prêtes à l'emploi ;
 //! - `meta` : paramètres de l'export.
 
@@ -332,6 +333,7 @@ pub fn export_sqlite(
     tz: &str,
     noisy: &BTreeSet<String>,
     results: &[crate::report::Section],
+    limits: &[Row],
 ) -> Result<SqliteStats, String> {
     let _ = noisy; // l'inclusion des colonnes bruitées suit le réglage de la chronologie
     if dest.exists() {
@@ -380,6 +382,7 @@ pub fn export_sqlite(
     write_rows(&tx, "partage_diffusion", crate::p2p::DIFFUSION_COLUMNS, &diff)?;
     let chain = crate::p2p::build_browser_p2p(arts);
     write_rows(&tx, "navigateur_vers_p2p", crate::p2p::CHAIN_COLUMNS, &chain)?;
+    write_rows(&tx, "limites", crate::LIMITS_COLUMNS, limits)?;
     // Résultats cochés à l'export : une table « res_<id> » chacun.
     for sec in results {
         let cols: Vec<&str> = sec.columns.iter().map(String::as_str).collect();
@@ -439,7 +442,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("nf_sqlite_{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let p = dir.join("export.sqlite");
-        let st = export_sqlite(&sample(), &p, "Europe/Paris", &BTreeSet::new(), &[]).unwrap();
+        let st = export_sqlite(&sample(), &p, "Europe/Paris", &BTreeSet::new(), &[], &[]).unwrap();
         assert_eq!((st.artefacts, st.categories, st.lignes), (1, 1, 1));
         let c = Connection::open(&p).unwrap();
         let jointure: i64 = c
@@ -468,7 +471,7 @@ mod tests {
     fn toutes_les_requetes_de_la_bibliotheque_s_executent() {
         let dir = tempfile::tempdir().unwrap();
         let p = dir.path().join("b.sqlite");
-        export_sqlite(&sample(), &p, "UTC", &BTreeSet::new(), &[]).unwrap();
+        export_sqlite(&sample(), &p, "UTC", &BTreeSet::new(), &[], &[]).unwrap();
         let c = Connection::open(&p).unwrap();
         for (cat, titre, _, req) in BIBLIOTHEQUE {
             let mut st = c.prepare(req).unwrap_or_else(|e| panic!("{cat} / {titre} : {e}"));

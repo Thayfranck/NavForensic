@@ -1,5 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod session;
+
 use navforensics_engine as nf;
 use nf::model::{Artifact, Category, Cell, Row};
 use nf::limits::Limit;
@@ -407,7 +409,7 @@ fn load_e01_job(
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_millis())
             .unwrap_or(0);
-        let tmp = std::env::temp_dir().join(format!("navforensics_e01_{ts}"));
+        let tmp = session::scratch(&format!("navforensics_e01_{ts}"))?;
         std::fs::create_dir_all(&tmp).map_err(|e| e.to_string())?;
         let files = nf::e01::extract_browser_files_with(path, &tmp, &|m| emit(m, 0, 0))?;
         // Les bases SQLite sont chargées ; les sidecars -wal/-shm restent sur
@@ -483,8 +485,13 @@ fn load_source(arts: &Mutex<Vec<Artifact>>, spec: &SourceSpec, emit: &(dyn Fn(&s
         }
         let name = Path::new(p).file_name().map(|x| x.to_string_lossy().to_string()).unwrap_or_default();
         let ts = now_ms();
-        let tmp = std::env::temp_dir().join(format!("navforensics_src_{ts}_{i}"));
-        let _ = std::fs::create_dir_all(&tmp);
+        let tmp = match session::scratch(&format!("navforensics_src_{ts}_{i}")).and_then(|t| std::fs::create_dir_all(&t).map_err(|e| e.to_string()).map(|_| t)) {
+            Ok(t) => t,
+            Err(e) => {
+                sum.errors.push(format!("{name} : {e}"));
+                continue;
+            }
+        };
         let mut mob: Option<Box<dyn nf::deepscan::VolumeFs>> = None;
         let files: Vec<String> = match spec.kind.as_str() {
             "mobile" => {
@@ -628,7 +635,7 @@ async fn open_case(app: tauri::AppHandle, path: String) -> Result<OpenedCase, St
         let file = nf::case::read_case(Path::new(&path))?;
         nf::cancel::reset();
         lock(&state.arts).clear();
-        purge_extractions();
+        session::purge();
         lock_kw(&state.kw_results).clear();
         lock_terms(&state.kw_terms).clear();
         lock_kw(&state.ioc_results).clear();
@@ -717,7 +724,7 @@ fn clear(state: tauri::State<AppState>) -> Result<(), String> {
         lock_terms(kwterms).clear();
         lock_kw(iocres).clear();
         lock_kw(fxres).clear();
-        purge_extractions();
+        session::purge();
     })
 }
 
@@ -1461,13 +1468,15 @@ fn report_extras(
     kw_hits: &[Row],
     kw_terms: &[(String, String)],
     o: &nf::ReportOptions,
-) -> Vec<nf::report::Section> {
+) -> (Vec<nf::report::Section>, Vec<Limit>) {
     use nf::report::Section;
     let mut v = Vec::new();
+    let mut limits = Vec::new();
     if o.include_passwords {
         v.push(Section::new("fxpw", "Mots de passe Firefox (dechiffres)", FX_COLUMNS, fx.to_vec(),
             "Identifiants dechiffres depuis key4.db + logins.json (copie de travail)."));
-        let (chr_rows, _, s) = chromium_rows(&chromium_sources(a));
+        let (chr_rows, failed, s) = chromium_rows(&chromium_sources(a));
+        limits = failed;
         let chr_note = if s.app_bound > 0 {
             format!(
                 "Mots de passe dechiffres avec le compte Windows courant (DPAPI) quand la source est sur ce poste. \
@@ -1484,7 +1493,7 @@ fn report_extras(
         v.push(Section::new("kw", "Recherches par mots-cles", nf::SEARCH_KW_COLUMNS,
             build_kw_view_rows(kw_hits, kw_terms), ""));
     }
-    v
+    (v, limits)
 }
 
 #[tauri::command]
@@ -1819,9 +1828,10 @@ fn autodetect_paths() -> Vec<String> {
         for sub in ["Downloads", "Desktop", "Documents"] {
             found.extend(nf::zone::collect_local(&Path::new(&home).join(sub), 200_000));
         }
-        let p = std::env::temp_dir().join(format!("navforensics_poste_local{}", nf::zone::ZONE_SUFFIX));
-        if !found.is_empty() && nf::zone::write_tsv(&p, &found).is_ok() {
-            out.push(p.to_string_lossy().to_string());
+        if let Ok(p) = session::scratch(&format!("navforensics_poste_local{}", nf::zone::ZONE_SUFFIX)) {
+            if !found.is_empty() && nf::zone::write_tsv(&p, &found).is_ok() {
+                out.push(p.to_string_lossy().to_string());
+            }
         }
     }
     out.sort();
@@ -1837,7 +1847,7 @@ async fn autodetect(app: tauri::AppHandle) -> Result<LoadSummary, String> {
         // Logiciels P2P : fichiers copiés (avec leur date) depuis Users et Program Files,
         // puis registre de la machine (HKCU, HKLM\SOFTWARE, HKLM\SYSTEM) en lecture seule.
         emit("Recherche des logiciels P2P (fichiers et registre)…", 0, 0);
-        let tmp = std::env::temp_dir().join(format!("navforensics_p2p_{}", std::process::id()));
+        let tmp = session::scratch("navforensics_p2p")?;
         let drive = std::env::var("SystemDrive").unwrap_or_else(|_| "C:".into()) + "\\";
         let mut found = Vec::new();
         nf::p2p::collect(&mut nf::deepscan::LocalDir(drive.clone().into()), &tmp, &mut found);
@@ -1937,7 +1947,8 @@ fn export_sqlite(
     let sections = chosen_sections(&state, options);
     run(move || -> Result<nf::SqliteStats, String> {
         let a = lock(arts);
-        nf::export_sqlite(&a, Path::new(&path), &tz, &noisy_set(noisy), &sections(&a))
+        let (secs, limits) = sections(&a);
+        nf::export_sqlite(&a, Path::new(&path), &tz, &noisy_set(noisy), &secs, &limits)
     })?
 }
 
@@ -1946,14 +1957,18 @@ fn export_sqlite(
 fn chosen_sections(
     state: &AppState,
     options: Option<nf::ReportOptions>,
-) -> impl Fn(&[Artifact]) -> Vec<nf::report::Section> + Send + use<> {
+) -> impl Fn(&[Artifact]) -> (Vec<nf::report::Section>, Vec<Row>) + Send + use<> {
     let fx_rows = lock_kw(&state.fx_results).clone();
     let kw_hits = lock_kw(&state.kw_results).clone();
     let kw_terms = lock_terms(&state.kw_terms).clone();
+    let app = app_limits(state);
     move |a: &[Artifact]| {
-        let Some(mut o) = options.clone() else { return vec![] };
-        o.extra_sections = report_extras(a, &fx_rows, &kw_hits, &kw_terms, &o);
-        nf::report::export_sections(a, &o)
+        let mut limits = app.clone();
+        let Some(mut o) = options.clone() else { return (vec![], nf::build_limits(a, &limits)) };
+        let (extra, failed) = report_extras(a, &fx_rows, &kw_hits, &kw_terms, &o);
+        o.extra_sections = extra;
+        limits.extend(failed);
+        (nf::report::export_sections(a, &o), nf::build_limits(a, &limits))
     }
 }
 
@@ -1963,7 +1978,7 @@ fn export_results_xlsx(state: tauri::State<AppState>, path: String, tz: String, 
     let arts = &state.arts;
     let sections = chosen_sections(&state, Some(options));
     run(move || -> Result<usize, String> {
-        let secs = sections(&lock(arts));
+        let (secs, _) = sections(&lock(arts));
         nf::report::export_xlsx_sections(&path, &secs, &tz)?;
         Ok(secs.len())
     })?
@@ -2168,9 +2183,13 @@ fn export_report(
     let fx_rows = lock_kw(&state.fx_results).clone();
     let kw_hits = lock_kw(&state.kw_results).clone();
     let kw_terms = lock_terms(&state.kw_terms).clone();
+    let limits = app_limits(&state);
     run(move || -> Result<(), String> {
         let a = lock(arts);
-        options.extra_sections = report_extras(&a, &fx_rows, &kw_hits, &kw_terms, &options);
+        let (extra, failed) = report_extras(&a, &fx_rows, &kw_hits, &kw_terms, &options);
+        options.extra_sections = extra;
+        options.extra_limits = limits;
+        options.extra_limits.extend(failed);
         let tl = nf::build_timeline(&a, &noisy_set(noisy));
         let dom = nf::build_domain_summary(&a, &noisy_set(noisy));
         let tags = if tag_rows.is_empty() {
@@ -2221,9 +2240,13 @@ fn export_report_pdf(
     let fx_rows = lock_kw(&state.fx_results).clone();
     let kw_hits = lock_kw(&state.kw_results).clone();
     let kw_terms = lock_terms(&state.kw_terms).clone();
+    let limits = app_limits(&state);
     run(move || -> Result<(), String> {
         let a = lock(arts);
-        options.extra_sections = report_extras(&a, &fx_rows, &kw_hits, &kw_terms, &options);
+        let (extra, failed) = report_extras(&a, &fx_rows, &kw_hits, &kw_terms, &options);
+        options.extra_sections = extra;
+        options.extra_limits = limits;
+        options.extra_limits.extend(failed);
         let tl = nf::build_timeline(&a, &noisy_set(noisy));
         let dom = nf::build_domain_summary(&a, &noisy_set(noisy));
         let tags = if tag_rows.is_empty() {
@@ -2275,21 +2298,9 @@ fn init_panic_log() {
     }));
 }
 
-/// Supprime les fichiers extraits des images (`%TEMP%\navforensics_*`) : bases, cookies et
-/// identifiants du scellé ne doivent pas rester sur le poste. Appelé quand plus aucune
-/// source ne les référence (démarrage, « Tout effacer », ouverture d'un cas).
-fn purge_extractions() {
-    let Ok(rd) = std::fs::read_dir(std::env::temp_dir()) else { return };
-    for e in rd.flatten() {
-        if e.file_name().to_string_lossy().starts_with("navforensics_") && e.file_type().is_ok_and(|t| t.is_dir()) {
-            let _ = std::fs::remove_dir_all(e.path());
-        }
-    }
-}
-
 fn main() {
     init_panic_log();
-    purge_extractions();
+    session::purge();
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())

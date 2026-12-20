@@ -116,6 +116,19 @@ fn row_line(columns: &[&str], r: &Row, tz: &str) -> String {
         .join(" | ")
 }
 
+/// Lignes de la section « Limites rencontrées », repliées à la largeur utile : rien n'est coupé.
+fn limits_lines(rows: &[Row]) -> Vec<String> {
+    if rows.is_empty() {
+        return vec![crate::limits::NO_LIMIT.into()];
+    }
+    rows.iter()
+        .flat_map(|r| {
+            let l: Vec<char> = row_line(crate::LIMITS_COLUMNS, r, "UTC").chars().collect();
+            l.chunks(MAX_CHARS).map(|c| c.iter().collect()).collect::<Vec<String>>()
+        })
+        .collect()
+}
+
 /// Rend une section tabulaire : titre + en-tête de colonnes + lignes.
 /// Ne rend rien si la section est vide.
 fn section(pdf: &mut Pdf, title: &str, columns: &[&str], rows: &[Row], tz: &str) {
@@ -205,6 +218,17 @@ pub fn build_pdf_report(
             false,
             0.0,
         );
+    }
+
+    // Toujours présente, quelles que soient les cases cochées.
+    let limits = crate::build_limits(arts, &options.extra_limits);
+    pdf.gap(2.5);
+    pdf.write(&format!("Limites rencontrées ({})", limits.len()), 12.0, true, 0.0);
+    if !limits.is_empty() {
+        pdf.write(&crate::LIMITS_COLUMNS.join(" | "), 7.5, true, 0.0);
+    }
+    for l in limits_lines(&limits) {
+        pdf.write(&l, 7.5, false, 0.0);
     }
 
     if options.only_tagged {
@@ -387,4 +411,19 @@ pub fn build_pdf_report(
     }
 
     pdf.save(path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn limites_jamais_coupees() {
+        assert_eq!(limits_lines(&[]), [crate::limits::NO_LIMIT]);
+        let long = "é".repeat(400);
+        let rows = crate::build_limits(&[], &[crate::Limit::new("S1", "History", &long)]);
+        let l = limits_lines(&rows);
+        assert!(l.len() == 3 && l.iter().all(|x| x.chars().count() <= MAX_CHARS));
+        assert_eq!(l.concat(), format!("S1 | History | {long}"));
+    }
 }

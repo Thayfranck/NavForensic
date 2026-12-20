@@ -30,10 +30,12 @@ fn choix_des_resultats_xlsx_et_sqlite() {
     assert!(std::fs::metadata(&x).unwrap().len() > 1000);
 
     let db = t.path().join("r.sqlite");
-    nf::export_sqlite(&a, &db, "UTC", &Default::default(), &secs).unwrap();
+    nf::export_sqlite(&a, &db, "UTC", &Default::default(), &secs, &nf::build_limits(&a, &[nf::Limit::new("S1", "History", "base verrouillée")])).unwrap();
     let c = rusqlite::Connection::open(&db).unwrap();
     let n: i64 = c.query_row("SELECT COUNT(*) FROM res_social_whatsapp", [], |r| r.get(0)).unwrap();
     assert_eq!(n, 1);
+    let l: (String, String, String) = c.query_row("SELECT source, element, limite FROM limites", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).unwrap();
+    assert_eq!(l, ("S1".into(), "History".into(), "base verrouillée".into()));
 
     // Plafond du rapport HTML / PDF.
     let capped = nf::report::view_sections(&a, &["merged:typed".into()], Some(0));
@@ -57,4 +59,30 @@ fn sous_vues_reseaux_sociaux_apres_la_section_reseaux_sociaux() {
     let p = t.path().join("r.pdf");
     nf::pdf::build_pdf_report(p.to_str().unwrap(), &Default::default(), &a, "UTC", None, None, None, None, None, &o).unwrap();
     assert!(std::fs::metadata(&p).unwrap().len() > 1000);
+}
+
+#[test]
+fn limites_toujours_dans_les_rapports() {
+    let t = tempfile::tempdir().unwrap();
+    let p = t.path().join("r.html");
+    let html = |a: &[Artifact], o: &nf::ReportOptions| {
+        nf::report::build_html_report(p.to_str().unwrap(), &Default::default(), a, "UTC", None, None, None, None, None, o).unwrap();
+        std::fs::read_to_string(&p).unwrap()
+    };
+    let mut o = nf::ReportOptions { only_tagged: true, ..Default::default() };
+    let h = html(&arts(), &o);
+    assert!(h.contains("id='limites'") && h.contains("Aucune limite signalée par l'outil"));
+
+    // Nom de fichier hostile, tiré du scellé.
+    let mut a = arts();
+    a[0].notes = vec!["3 page(s) illisible(s)".into()];
+    o.extra_limits = vec![nf::Limit::new("S1", "<script>alert(1)</script>", "illisible")];
+    for only_tagged in [true, false] {
+        o.only_tagged = only_tagged;
+        let h = html(&a, &o);
+        assert!(h.contains("3 page(s) illisible(s)") && h.contains("&lt;script&gt;alert(1)"), "{only_tagged}");
+        assert!(!h.contains("<script>alert(1)"));
+        let pdf = t.path().join("r.pdf");
+        nf::pdf::build_pdf_report(pdf.to_str().unwrap(), &Default::default(), &a, "UTC", None, None, None, None, None, &o).unwrap();
+    }
 }

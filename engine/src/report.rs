@@ -57,6 +57,9 @@ pub struct ReportOptions {
     /// recherches par mots-clés) : non transmises par l'interface.
     #[serde(skip)]
     pub extra_sections: Vec<Section>,
+    /// Limites relevées par l'application ; celles des artefacts sont dans leurs notes.
+    #[serde(skip)]
+    pub extra_limits: Vec<crate::Limit>,
     pub include_extensions: bool,
     pub include_heatmap: bool,
     pub include_map: bool,
@@ -97,6 +100,7 @@ impl Default for ReportOptions {
             include_passwords: true,
             include_kwresults: true,
             extra_sections: Vec::new(),
+            extra_limits: Vec::new(),
             include_extensions: true,
             include_heatmap: true,
             include_map: true,
@@ -574,6 +578,16 @@ pub fn build_html_report(
         ));
     }
     c.push_str("</table>");
+
+    // Toujours présente, quelles que soient les cases cochées.
+    let limits = crate::build_limits(arts, &options.extra_limits);
+    toc.push((1, "limites".into(), "Limites rencontrées".into()));
+    c.push_str(&format!("<h2 id='limites'>Limites rencontrées <span class='count'>({})</span></h2>", limits.len()));
+    if limits.is_empty() {
+        c.push_str(&format!("<div class='note'>{}</div>", esc(crate::limits::NO_LIMIT)));
+    } else {
+        html_table(&mut c, crate::LIMITS_COLUMNS, &limits, tz);
+    }
 
     // Mode « éléments marqués uniquement » : rapport restreint aux tags,
     // regroupés par contexte (leur catégorie d'origine), + données du dossier.
