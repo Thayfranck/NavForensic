@@ -1205,7 +1205,7 @@ pub fn extract_browser_files_with(image_path: &str, out_dir: &Path, progress: &d
             );
         }
         if ext.is_empty() {
-            return Err("Aucun volume NTFS, ext4, FAT ou exFAT reconnu dans l'image.".into());
+            return Err(with_limits("Aucun volume NTFS, ext4, FAT ou exFAT reconnu dans l'image.".into(), &img));
         }
     }
     if crate::cancel::requested() {
@@ -1217,16 +1217,63 @@ pub fn extract_browser_files_with(image_path: &str, out_dir: &Path, progress: &d
             .filter(|(_, n)| *n > 0)
             .map(|(k, n)| format!("{n} volume(s) {k}"))
             .collect();
-        return Err(format!(
+        return Err(with_limits(format!(
             "Image lue ({}) : aucun profil de navigateur, logiciel P2P, messagerie ni trace Windows trouvé. Disque de données sans dossier Users ? Une image de disque contenue dans celui-ci (.vhd, .vhdx, .E01…) doit être extraite puis ouverte à part.",
             vols.join(", ")
-        ));
+        ), &img));
     }
     progress(&format!("{} fichier(s) de navigateur ou P2P extrait(s).", extracted.len()));
     Ok(extracted)
 }
 
-/// Ce qui n'est pas lu dans une image par ailleurs exploitable : volumes non gérés, segments AD1 absents.
+/// Message d'échec complété par les volumes non lus : « aucun profil » ne vaut que pour le reste.
+fn with_limits(msg: String, img: &Image) -> String {
+    let l = volume_limits(img);
+    if l.is_empty() { msg } else { format!("{msg} Attention : {}.", l.join(" ; ")) }
+}
+
+/// Volume chiffré par BitLocker : signature à la place de « NTFS ».
+fn is_bitlocker(img: &Image, base: u64) -> bool {
+    let mut b = [0u8; 8];
+    img.read_at(base + 3, &mut b).is_ok() && &b == b"-FVE-FS-"
+}
+
+/// Partition occupée dont aucun système de fichiers n'est reconnu. Une partition dont le début est
+/// vide (réservée Microsoft) n'en fait pas partie ; 68 Kio couvrent le superbloc btrfs (64 Kio).
+fn is_unknown(img: &Image, base: u64) -> bool {
+    // Offset 0 : table de partitions, ou volume unique déjà examiné par les autres signatures.
+    if base == 0 || [is_ntfs, is_ext4, is_fat, is_apfs, is_f2fs, is_bitlocker].iter().any(|is| is(img, base)) {
+        return false;
+    }
+    let mut b = vec![0u8; 68 * 1024];
+    img.read_at(base, &mut b).is_err() || b.iter().any(|x| *x != 0)
+}
+
+/// Volumes présents mais non lus : chiffrés, non gérés, non reconnus ou endommagés.
+fn volume_limits(img: &Image) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut add = |want: fn(&Image, u64) -> bool, text: &dyn Fn(u64, u64) -> Option<String>| {
+        for (base, len) in partitions_where(img, want) {
+            if let Some(t) = text(base, if len == 0 { u64::MAX / 2 } else { len }) {
+                out.push(format!("volume à l'octet {base} non lu, {t}"));
+            }
+        }
+    };
+    add(is_bitlocker, &|_, _| Some("chiffré par BitLocker".into()));
+    add(is_apfs, &|_, _| Some("système de fichiers APFS non pris en charge".into()));
+    add(is_f2fs, &|_, _| Some("système de fichiers F2FS non pris en charge".into()));
+    add(is_ntfs, &|b, l| open_ntfs(img, b, l).err().map(|e| format!("NTFS : {e}")));
+    add(is_ext4, &|b, l| open_ext4(img, b, l).err().map(|e| format!("ext4 : {e}")));
+    add(is_fat, &|b, l| open_window(img, b, l).and_then(FatFs::open).err().map(|e| format!("FAT/exFAT : {e}")));
+    // Un volume seul, sans table de partitions, a lui aussi 0x55AA en fin de secteur :
+    // son code d'amorçage serait pris pour des partitions.
+    if ![is_ntfs, is_ext4, is_fat, is_apfs, is_f2fs, is_bitlocker].iter().any(|is| is(img, 0)) {
+        add(is_unknown, &|_, _| Some("système de fichiers non reconnu".into()));
+    }
+    out
+}
+
+/// Ce qui n'est pas lu dans une image par ailleurs exploitable : volumes non lus, segments AD1 absents.
 pub fn image_limits(image_path: &str) -> Vec<String> {
     let path = Path::new(image_path);
     if crate::ad1::is_ad1(path) {
@@ -1234,11 +1281,7 @@ pub fn image_limits(image_path: &str) -> Vec<String> {
         return if missing.is_empty() { vec![] } else { vec![format!("segments AD1 absents {missing:?}, fichiers concernés illisibles")] };
     }
     let Ok(img) = Image::open(path) else { return vec![] };
-    [("APFS", partitions_where(&img, is_apfs).len()), ("F2FS", partitions_where(&img, is_f2fs).len())]
-        .iter()
-        .filter(|(_, n)| *n > 0)
-        .map(|(k, n)| format!("{n} volume(s) {k} non lu(s), système de fichiers non pris en charge"))
-        .collect()
+    volume_limits(&img)
 }
 
 /// Charge une image E01 : extrait les fichiers de profil puis les parse comme
@@ -1330,6 +1373,34 @@ mod tests {
         std::fs::create_dir_all(&out).unwrap();
         let e = extract_browser_files_with(p.to_str().unwrap(), &out, &|_| {}).unwrap_err();
         assert!(e.contains("FAT") && e.contains("aucun profil"), "{e}");
+    }
+
+    /// MBR : BitLocker, système inconnu, NTFS abîmé, partition vide. Aucun ne doit passer sous silence.
+    #[test]
+    fn volumes_non_lus_signales() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut img = vec![0u8; 512 * 1024];
+        img[510] = 0x55;
+        img[511] = 0xAA;
+        for (i, (ty, start)) in [(7u8, 8u32), (0x83, 208), (7, 408), (7, 608)].into_iter().enumerate() {
+            let e = 446 + i * 16;
+            img[e + 4] = ty;
+            img[e + 8..e + 12].copy_from_slice(&start.to_le_bytes());
+            img[e + 12..e + 16].copy_from_slice(&200u32.to_le_bytes());
+        }
+        img[8 * 512 + 3..8 * 512 + 11].copy_from_slice(b"-FVE-FS-");
+        img[208 * 512..208 * 512 + 6].copy_from_slice(b"LUKS\xba\xbe");
+        img[408 * 512 + 3..408 * 512 + 11].copy_from_slice(b"NTFS    ");
+        let p = tmp.path().join("disque.img");
+        std::fs::write(&p, &img).unwrap();
+        let l = super::image_limits(p.to_str().unwrap());
+        assert_eq!(l.len(), 3, "{l:?}");
+        assert!(l.iter().any(|x| x.contains("BitLocker") && x.contains("4096")), "{l:?}");
+        assert!(l.iter().any(|x| x.contains("non reconnu") && x.contains("106496")), "{l:?}");
+        assert!(l.iter().any(|x| x.contains("NTFS") && x.contains("208896")), "{l:?}");
+        // Rien d'extrait : le message d'échec le dit aussi.
+        let e = extract_browser_files_with(p.to_str().unwrap(), tmp.path(), &|_| {}).unwrap_err();
+        assert!(e.contains("BitLocker"), "{e}");
     }
 
     #[test]

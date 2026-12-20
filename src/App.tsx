@@ -331,7 +331,7 @@ export function App() {
         const rows = v.rows.filter((r) => cellText(r.values["Navigateur"]) === sel.browser);
         refreshResCounts();
         setView({
-          title: `Mots de passe ${sel.browser} (${rows.length}) — non déchiffrés`,
+          title: `Mots de passe ${sel.browser} (${rows.length})`,
           sha: "—",
           columns: v.columns,
           rows,

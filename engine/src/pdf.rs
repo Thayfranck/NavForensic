@@ -34,6 +34,9 @@ const MB: f32 = 14.0; // marge basse
 const MAX_LINES: usize = 60_000;
 const MAX_CHARS: usize = 150; // largeur utile en caractères à 7.5pt
 
+// Caractères qui tiennent toujours jusqu'au bord de la page, même les plus larges (1,015 em).
+const SAFE_CHARS: usize = 72;
+
 struct Pdf {
     doc: PdfDocumentReference,
     layer: PdfLayerReference,
@@ -124,7 +127,7 @@ fn limits_lines(rows: &[Row]) -> Vec<String> {
     rows.iter()
         .flat_map(|r| {
             let l: Vec<char> = row_line(crate::LIMITS_COLUMNS, r, "UTC").chars().collect();
-            l.chunks(MAX_CHARS).map(|c| c.iter().collect()).collect::<Vec<String>>()
+            l.chunks(SAFE_CHARS).map(|c| c.iter().collect()).collect::<Vec<String>>()
         })
         .collect()
 }
@@ -423,7 +426,9 @@ mod tests {
         let long = "é".repeat(400);
         let rows = crate::build_limits(&[], &[crate::Limit::new("S1", "History", &long)]);
         let l = limits_lines(&rows);
-        assert!(l.len() == 3 && l.iter().all(|x| x.chars().count() <= MAX_CHARS));
+        // Caractère le plus large d'Helvetica : 1,015 em, à 7,5 pt, de la marge au bord de la page.
+        let room = (PW - ML) * 72.0 / 25.4;
+        assert!(l.iter().all(|x| x.chars().count() as f32 * 1.015 * 7.5 <= room));
         assert_eq!(l.concat(), format!("S1 | History | {long}"));
     }
 }

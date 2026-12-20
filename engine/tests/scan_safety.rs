@@ -32,3 +32,12 @@ fn extracted_copy_has_no_folder_based_install_date() {
     std::fs::write(&f, "x").unwrap();
     assert_eq!(nf::browser_version_install(&f.to_string_lossy()).1, None);
 }
+
+#[test]
+fn dossier_illisible_signale() {
+    let t = tempfile::tempdir().unwrap();
+    assert!(nf::scan_folder_noting(&t.path().to_string_lossy()).1.is_empty());
+    let (found, denied) = nf::scan_folder_noting(&t.path().join("absent").to_string_lossy());
+    assert!(found.is_empty());
+    assert!(denied.len() == 1 && denied[0].contains("absent"), "{denied:?}");
+}

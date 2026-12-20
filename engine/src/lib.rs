@@ -714,17 +714,38 @@ pub fn user_of(path: &str) -> Option<String> {
 }
 
 pub fn scan_folder(folder: &str) -> Vec<String> {
+    scan_folder_noting(folder).0
+}
+
+/// Comme `scan_folder`, avec les dossiers qui n'ont pas pu être parcourus (« chemin : cause »).
+pub fn scan_folder_noting(folder: &str) -> (Vec<String>, Vec<String>) {
     let mut found = Vec::new();
+    let mut denied = Vec::new();
     if winact::detect(Path::new(folder)).is_some() {
         found.push(folder.to_string());
     }
     let mut stack = vec![std::path::PathBuf::from(folder)];
     while let Some(d) = stack.pop() {
-        if let Ok(entries) = std::fs::read_dir(&d) {
-            for entry in entries.flatten() {
+        let mut deny = |e: std::io::Error| denied.push(format!("{} : dossier non parcouru en entier ({e})", d.display()));
+        let entries = match std::fs::read_dir(&d) {
+            Ok(entries) => entries,
+            Err(e) => {
+                deny(e);
+                continue;
+            }
+        };
+        {
+            for entry in entries {
                 if cancel::requested() {
-                    return found;
+                    return (found, denied);
                 }
+                let entry = match entry {
+                    Ok(entry) => entry,
+                    Err(e) => {
+                        deny(e);
+                        continue;
+                    }
+                };
                 let p = entry.path();
                 // Jonctions et liens ignorés : sur une image montée, « Application Data »
                 // pointerait vers le disque du poste d'analyse (file_type() ne les suit pas).
@@ -744,7 +765,7 @@ pub fn scan_folder(folder: &str) -> Vec<String> {
             }
         }
     }
-    found
+    (found, denied)
 }
 
 #[cfg(test)]

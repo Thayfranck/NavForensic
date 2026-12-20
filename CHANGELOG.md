@@ -7,8 +7,8 @@ le versionnement suit [SemVer](https://semver.org/lang/fr/) à partir de 2.x.
 ## [2.35.0]
 
 ### Ajouté
-- **« Limites rencontrées »** (groupe Technique) : tout ce que l'outil n'a pas pu lire, ou a lu en
-  partie. Erreurs de chargement, sources introuvables ou modifiées à l'ouverture d'un cas, segments
+- **« Limites rencontrées »** (groupe Technique) : ce que l'outil sait ne pas avoir lu, ou avoir lu en
+  partie. Erreurs de chargement, dossiers refusés, volumes BitLocker, non reconnus ou endommagés, sources introuvables ou modifiées à l'ouverture d'un cas, segments
   AD1 absents, volumes APFS / F2FS, pages illisibles, plafonds atteints, profils non déchiffrés.
   Présente dans les rapports HTML et PDF, et dans la table `limites` de la base SQLite, quelles que
   soient les cases cochées.
@@ -28,7 +28,10 @@ le versionnement suit [SemVer](https://semver.org/lang/fr/) à partir de 2.x.
 - Le relevé Zone.Identifier de « Ce poste » restait dans le dossier temporaire.
 
 ### Connu
-- Un fichier écarté à l'extraction à cause de sa taille n'est pas encore signalé.
+- Pas encore signalés dans les limites : un fichier d'une image écarté à cause de sa taille ou dont
+  l'extraction échoue, et un journal `-wal` qui n'a pas pu être copié.
+- Un écart d'empreinte constaté à l'ouverture d'un cas n'est plus signalé si ce cas est ensuite
+  réenregistré : les empreintes du moment remplacent les anciennes.
 
 ## [2.34.0]
 

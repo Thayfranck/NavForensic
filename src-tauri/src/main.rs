@@ -86,6 +86,17 @@ fn app_limits(state: &AppState) -> Vec<Limit> {
     v
 }
 
+/// Identifiants Firefox et échecs d'un même essai, remplacés ensemble : les rapports reprennent
+/// les deux. Un essai sans aucun résultat (mot de passe mal saisi) n'efface pas le précédent.
+fn store_fx(state: &AppState, rows: &[Row], failed: Vec<Limit>) {
+    let mut res = lock_kw(&state.fx_results);
+    if rows.is_empty() && !failed.is_empty() && !res.is_empty() {
+        return;
+    }
+    *res = rows.to_vec();
+    lock_any(&state.partial).insert("fx", failed);
+}
+
 /// Bandeau d'une vue dont le résultat est partiel.
 fn partial_note(state: &AppState, key: &str) -> Option<String> {
     let p = lock_any(&state.partial);
@@ -107,15 +118,18 @@ fn now_ms() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
 }
 
-/// Inscrit une source chargée par les boutons simples, si elle a chargé quelque chose.
+/// Inscrit une source chargée par les boutons simples, si elle a chargé quelque chose ou échoué :
+/// un échec absent du cas disparaîtrait des limites à la réouverture.
 /// Scellé vide : à la réouverture du cas, elle est rejouée par le même code, libellés inchangés.
-/// Ses erreurs rejoignent les limites rencontrées, même si rien n'a été chargé.
+/// Ses erreurs rejoignent les limites rencontrées.
 fn register(state: &AppState, kind: &str, paths: Vec<String>, sum: Result<LoadSummary, String>) -> Result<LoadSummary, String> {
     let label = source_label("", &paths);
     let errors = sum.as_ref().map_or_else(std::slice::from_ref, |s| s.errors.as_slice());
     lock_any(&state.limits).extend(errors.iter().map(|e| Limit::from_error(&label, e)));
-    if sum.as_ref().is_ok_and(|s| s.loaded > 0) {
-        lock_src(&state.sources).push(SourceSpec { scelle: String::new(), kind: kind.into(), paths, deep: false, added_ms: now_ms(), swap: false });
+    let mut sources = lock_src(&state.sources);
+    let known = sources.iter().any(|s| s.scelle.is_empty() && s.kind == kind && s.paths == paths);
+    if !known && (!errors.is_empty() || sum.as_ref().is_ok_and(|s| s.loaded > 0)) {
+        sources.push(SourceSpec { scelle: String::new(), kind: kind.into(), paths, deep: false, added_ms: now_ms(), swap: false });
     }
     sum
 }
@@ -446,7 +460,11 @@ fn load_legacy(arts: &Mutex<Vec<Artifact>>, spec: &SourceSpec, emit: &(dyn Fn(&s
             merge(load(autodetect_paths()))
         }
         "fichiers" => merge(load(present)),
-        "dossier" => present.iter().for_each(|p| merge(load(nf::scan_folder(p)))),
+        "dossier" => present.iter().for_each(|p| {
+            let (files, denied) = nf::scan_folder_noting(p);
+            merge(load(files));
+            merge(LoadSummary { loaded: 0, errors: denied });
+        }),
         "cache" => present.iter().for_each(|p| merge(cache_job(arts, p))),
         "e01" => present.iter().for_each(|p| merge(load_e01_job(arts, p, emit).unwrap_or_else(|e| LoadSummary { loaded: 0, errors: vec![e] }))),
         k => merge(LoadSummary { loaded: 0, errors: vec![format!("Type de source inconnu : {k}")] }),
@@ -525,7 +543,11 @@ fn load_source(arts: &Mutex<Vec<Artifact>>, spec: &SourceSpec, emit: &(dyn Fn(&s
                     }
                 }
             }
-            "dossier" => nf::scan_folder(p),
+            "dossier" => {
+                let (files, denied) = nf::scan_folder_noting(p);
+                sum.errors.extend(denied);
+                files
+            }
             "cache" => {
                 let art = nf::carve_cache_urls(Path::new(p), Some(format!("{sc} / {name}")));
                 if art.categories.is_empty() {
@@ -681,8 +703,11 @@ async fn open_case(app: tauri::AppHandle, path: String) -> Result<OpenedCase, St
 async fn add_folder(app: tauri::AppHandle, folder: String) -> Result<LoadSummary, String> {
     in_background(app, move |state, emit| {
         emit(&format!("Recherche des bases dans {folder}…"), 0, 0);
-        let paths = run(|| nf::scan_folder(&folder))?;
-        let sum = load_with_progress(&state.arts, paths, emit);
+        let (paths, denied) = run(|| nf::scan_folder_noting(&folder))?;
+        let sum = load_with_progress(&state.arts, paths, emit).map(|mut s| {
+            s.errors.extend(denied);
+            s
+        });
         register(&state, "dossier", vec![folder], sum)
     })
     .await
@@ -1278,7 +1303,7 @@ fn results_counts(
         m.insert("limits".to_string(), nf::build_limits(&a, &extra).len());
         m.insert("ioc".to_string(), lock_kw(iocres).len());
         m.insert("fxpasswords".to_string(), lock_kw(fxres).len());
-        for (browser, path) in chromium_sources(&a) {
+        for (browser, path, _) in chromium_sources(&a) {
             let n = nf::read_chromium_logins(&path).map(|v| v.len()).unwrap_or(0);
             *m.entry(format!("chr:{browser}")).or_insert(0) += n;
         }
@@ -1299,7 +1324,6 @@ fn firefox_passwords(
     dir: Option<String>,
 ) -> Result<NotedView, String> {
     let arts = &state.arts;
-    let fxres = &state.fx_results;
     let st: &AppState = &state;
     run(move || -> Result<NotedView, String> {
         use nf::model::Cell;
@@ -1335,17 +1359,10 @@ fn firefox_passwords(
             rows.push(r);
         }
         let err = failed.iter().map(|l| format!("{} — {} : {}", l.source, l.element, l.text)).collect::<Vec<_>>().join(" ; ");
-        // Ce nouvel essai remplace le résultat précédent des mêmes profils.
-        {
-            let mut p = lock_any(&st.partial);
-            let old = p.entry("fx").or_default();
-            old.retain(|l| !dirs.iter().any(|(s, _)| *s == l.source));
-            old.extend(failed);
-        }
+        store_fx(st, &rows, failed);
         if rows.is_empty() && !err.is_empty() {
             return Err(err);
         }
-        *lock_kw(fxres) = rows.clone();
         Ok(NotedView { view: ViewData { columns: cols_vec(FX_COLUMNS), rows }, note: partial_note(st, "fx") })
     })?
 }
@@ -1363,8 +1380,9 @@ const CHR_COLUMNS: &[&str] = &[
 ];
 
 /// Bases Login Data Chromium des artefacts chargés : (navigateur, fichier).
-fn chromium_sources(arts: &[nf::Artifact]) -> Vec<(String, std::path::PathBuf)> {
-    let mut out: Vec<(String, std::path::PathBuf)> = Vec::new();
+/// Bases Login Data : (navigateur, chemin, source).
+fn chromium_sources(arts: &[nf::Artifact]) -> Vec<(String, std::path::PathBuf, String)> {
+    let mut out: Vec<(String, std::path::PathBuf, String)> = Vec::new();
     for art in arts {
         let p = std::path::Path::new(&art.path);
         let is_login = p
@@ -1376,8 +1394,8 @@ fn chromium_sources(arts: &[nf::Artifact]) -> Vec<(String, std::path::PathBuf)> 
             .unwrap_or(false);
         if is_login && !art.browser.to_lowercase().contains("firefox") {
             let label = if art.browser.trim().is_empty() { "Chromium".to_string() } else { art.browser.clone() };
-            if !out.iter().any(|(_, q)| q == p) {
-                out.push((label, p.to_path_buf()));
+            if !out.iter().any(|(_, q, _)| q == p) {
+                out.push((label, p.to_path_buf(), art.evidence.clone()));
             }
         }
     }
@@ -1415,18 +1433,19 @@ struct ChrSummary {
     app_bound: usize,
 }
 
-fn chromium_rows(sources: &[(String, std::path::PathBuf)]) -> (Vec<Row>, Vec<Limit>, ChrSummary) {
+fn chromium_rows(sources: &[(String, std::path::PathBuf, String)]) -> (Vec<Row>, Vec<Limit>, ChrSummary) {
     use nf::model::Cell;
     {
         let mut rows: Vec<Row> = Vec::new();
         let mut failed: Vec<Limit> = Vec::new();
         let mut sum = ChrSummary::default();
-        for (browser, path) in sources {
+        for (browser, path, evidence) in sources {
+            let element = format!("Mots de passe {browser}");
             match nf::read_chromium_logins(path) {
                 Ok(list) => {
                     let n = list.iter().filter(|c| c.password.is_none() && c.state != "vide").count();
                     if n > 0 {
-                        failed.push(Limit::new(browser, &path.display().to_string(), &format!("{n} mot(s) de passe non déchiffré(s) sur {}", list.len())));
+                        failed.push(Limit::new(evidence, &element, &format!("{n} mot(s) de passe non déchiffré(s) sur {}", list.len())));
                     }
                     for c in list {
                         sum.total += 1;
@@ -1453,7 +1472,7 @@ fn chromium_rows(sources: &[(String, std::path::PathBuf)]) -> (Vec<Row>, Vec<Lim
                         rows.push(r);
                     }
                 }
-                Err(e) => failed.push(Limit::new(browser, &path.display().to_string(), &format!("identifiants non lus : {e}"))),
+                Err(e) => failed.push(Limit::new(evidence, &element, &format!("identifiants non lus : {e}"))),
             }
         }
         (rows, failed, sum)
@@ -2403,7 +2422,11 @@ mod tests {
         let l = app_limits(&st);
         assert_eq!(l[0], Limit::new("profil", "History", "base verrouillée"));
         assert_eq!(l[1].source, "b.E01");
-        assert_eq!(lock_src(&st.sources).len(), 1, "une source illisible n'est pas inscrite au cas");
+        assert_eq!(lock_src(&st.sources).len(), 2, "une source illisible reste au cas : son échec reparaît à la réouverture");
+        assert!(register(&st, "e01", vec!["D:/b.E01".into()], Err("Image E01 illisible : x".into())).is_err());
+        assert_eq!(lock_src(&st.sources).len(), 2, "un nouvel essai n'inscrit pas la source deux fois");
+        register(&st, "auto", vec![], Ok(LoadSummary { loaded: 0, errors: vec![] })).ok().unwrap();
+        assert_eq!(lock_src(&st.sources).len(), 2, "rien trouvé, rien en échec : rien à rejouer");
     }
 
     #[test]
@@ -2417,6 +2440,21 @@ mod tests {
         });
         assert!(r.is_err());
         assert_eq!(app_limits(&st).len(), 1);
+    }
+
+    #[test]
+    fn essai_firefox_remplace_lignes_et_echecs_ensemble() {
+        let st = AppState::default();
+        let fail = |s: &str| vec![Limit::new(s, "Mots de passe Firefox (p)", "identifiants non déchiffrés")];
+        let state = |st: &AppState| (lock_kw(&st.fx_results).len(), app_limits(st).len());
+        store_fx(&st, &[], fail("S1 / places.sqlite"));
+        assert_eq!(state(&st), (0, 1));
+        // Même profil ouvert ensuite par « choisir un dossier » : l'échec ne vaut plus.
+        store_fx(&st, &[Row::new()], vec![]);
+        assert_eq!(state(&st), (1, 0));
+        // Mot de passe mal saisi : le résultat obtenu reste, sans échec contradictoire.
+        store_fx(&st, &[], fail("S1 / places.sqlite"));
+        assert_eq!(state(&st), (1, 0));
     }
 
     #[test]

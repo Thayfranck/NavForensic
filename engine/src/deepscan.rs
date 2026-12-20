@@ -547,17 +547,24 @@ pub fn deep_scan_artifact(scan: &DeepScan, evidence: &str, source_path: &str) ->
             Category::new("Couverture de l'analyse", &["Motif", "Fichiers", "Detail"], coverage(scan)),
             Category::new("Fichiers non examinés (taille)", &["Chemin", "Taille (octets)"], large),
         ],
-        notes: if scan.large.is_empty() {
-            vec![]
-        } else {
-            vec![format!("{} fichier(s) de plus de 32 Mio non examinés, sur {} parcourus.", scan.large.len(), scan.files_seen)]
-        },
+        notes: (!scan.large.is_empty())
+            .then(|| format!("{} fichier(s) de plus de 32 Mio non examinés, sur {} parcourus.", scan.large.len(), scan.files_seen))
+            .into_iter()
+            .chain(scan.interrupted.map(|why| format!("Parcours interrompu, le reste du volume n'est pas examiné : {why}")))
+            .collect(),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parcours_interrompu_signale() {
+        let scan = DeepScan { interrupted: Some("trop d'entrées"), ..Default::default() };
+        assert!(deep_scan_artifact(&scan, "S1", "x").notes.iter().any(|n| n.contains("trop d'entrées")));
+        assert!(deep_scan_artifact(&DeepScan::default(), "S1", "x").notes.is_empty());
+    }
 
     #[test]
     fn walk_visite_tout_sauf_exclus() {
