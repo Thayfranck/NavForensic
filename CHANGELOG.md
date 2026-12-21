@@ -4,6 +4,13 @@ Toutes les modifications notables de NavForensics sont consignées ici.
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) ;
 le versionnement suit [SemVer](https://semver.org/lang/fr/) à partir de 2.x.
 
+## [2.36.1]
+
+### Corrigé
+- **Marquer un élément ne réinitialise plus le tableau** : après un marquage (lien suspect, fichier…),
+  les largeurs de colonnes réglées, le tri, les filtres de colonnes et la position de défilement
+  sont conservés. Ils ne sont remis à zéro qu'en changeant de vue.
+
 ## [2.36.0]
 
 ### Ajouté

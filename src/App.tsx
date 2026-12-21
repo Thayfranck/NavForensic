@@ -78,6 +78,7 @@ export function App() {
   // « Aller à l'emplacement » : index demandé, puis ligne à montrer une fois la vue chargée.
   const gotoIdx = useRef<number | null>(null);
   const gotoRow = useRef<Row | null>(null);
+  const loadedSel = useRef<Selection | null>(null);
   const filterRef = useRef<HTMLInputElement>(null);
   const navRef = useRef<HTMLDivElement>(null);
   const [filter, setFilter] = useState<string>("");
@@ -223,8 +224,13 @@ export function App() {
       setView(null);
       return;
     }
-    setSortCol(null);
-    setColFilters({});
+    // Tri et filtres remis à zéro seulement en changeant de vue : un rechargement
+    // de la même vue (ex. après un marquage) garde tri, filtres et position.
+    if (sel !== loadedSel.current) {
+      loadedSel.current = sel;
+      setSortCol(null);
+      setColFilters({});
+    }
     try {
       if (sel.kind === "cat") {
         const ri = gotoIdx.current;
@@ -872,10 +878,13 @@ export function App() {
   }, []);
 
   // largeurs « naturelles » (selon le nom de colonne)
+  // Dépend des seuls noms de colonnes : un rechargement de la même vue (ex. après
+  // un marquage) ne doit pas écraser les largeurs réglées par l'utilisateur.
+  const colsKey = view ? view.columns.join("\u0001") : "";
   const defaultWidths = useMemo<number[]>(() => {
-    if (!view) return [];
-    return view.columns.map((c) => Math.min(Math.max(c.length * 9, 110), 420));
-  }, [view]);
+    if (!colsKey) return [];
+    return colsKey.split("\u0001").map((c) => Math.min(Math.max(c.length * 9, 110), 420));
+  }, [colsKey]);
 
   // largeur disponible du tableau (suivie en temps réel pour l'auto-ajustement)
   const [availW, setAvailW] = useState(0);
