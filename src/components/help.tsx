@@ -349,6 +349,7 @@ export const HELP_GUIDE: { t: string; items: string[] }[] = [
     t: "2 ter. Clavier",
     items: HELP_KEYS.map(([k, v]) => `${k} : ${v}.`).concat([
       "Les fenêtres ne se ferment plus par un clic à côté : bouton ou Échap. Si une saisie est en cours (source, annotation), une confirmation est demandée.",
+      "Résultats de recherche par mots-clés : le mot trouvé est surligné en jaune et souligné dans chaque colonne et dans le détail de la ligne.",
       "Résultats de recherche (globale ou par mots-clés) : clic droit › « Aller à l'emplacement » ouvre la catégorie d'origine dans la colonne de gauche et sélectionne la ligne complète. Les filtres actifs sont effacés.",
       "Détail d'une ligne : boutons ◀ ▶ pour passer à la précédente ou la suivante, 📋 pour copier une valeur, liens cliquables.",
     ]),

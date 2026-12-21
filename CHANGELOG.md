@@ -4,6 +4,13 @@ Toutes les modifications notables de NavForensics sont consignées ici.
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) ;
 le versionnement suit [SemVer](https://semver.org/lang/fr/) à partir de 2.x.
 
+## [2.36.0]
+
+### Ajouté
+- **Mot-clé surligné** dans les résultats de recherche par mots-clés : chaque occurrence du mot trouvé
+  est surlignée en jaune et soulignée, dans le tableau et dans le détail de la ligne. La comparaison
+  ignore les majuscules, comme la recherche.
+
 ## [2.35.0]
 
 ### Ajouté

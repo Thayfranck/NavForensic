@@ -1230,7 +1230,13 @@ export function App() {
     return { browser, path: "", modified: null, size: null };
   };
   // Rend une valeur de cellule : lien cliquable (ouverture navigateur) si URL.
-  const cellContent = (val: string) => {
+  // Surligne chaque occurrence du mot-clé (même comparaison insensible à la casse que la recherche).
+  const markKw = (val: string, kw?: string) => {
+    if (!kw || !kw.trim()) return val;
+    const parts = val.split(new RegExp(`(${kw.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")})`, "gi"));
+    return parts.length < 2 ? val : parts.map((p, i) => (i % 2 ? <mark key={i} className="kwhit">{p}</mark> : p));
+  };
+  const cellContent = (val: string, kw?: string) => {
     if (/^https?:\/\//i.test(val.trim())) {
       return (
         <a
@@ -1243,11 +1249,11 @@ export function App() {
             api.openUrl(val.trim()).catch(() => {});
           }}
         >
-          {val}
+          {markKw(val, kw)}
         </a>
       );
     }
-    return val;
+    return markKw(val, kw);
   };
   const applyTagToRows = async (rows: Row[]) => {
     if (!view || rows.length === 0) return;
@@ -2313,7 +2319,7 @@ export function App() {
                                 }}
                               />
                             ) : null}
-                            {cellContent(fmtColCell(c, r.values[c], tz))}
+                            {cellContent(fmtColCell(c, r.values[c], tz), c === "Mot-cle" ? undefined : cellText(r.values["Mot-cle"]))}
                           </td>
                           );
                         })}
@@ -2360,7 +2366,7 @@ export function App() {
                     {txt && <button className="copybtn" onClick={() => copyText(fmtCell(detail.values[c], tz))} title="Copier la valeur">📋</button>}
                   </div>
                   <div className="v">
-                    {cellContent(txt)}
+                    {cellContent(txt, c === "Mot-cle" ? undefined : cellText(detail.values["Mot-cle"]))}
                     {txt !== fmtCell(detail.values[c], tz) ? ` (${fmtCell(detail.values[c], tz)} octets)` : ""}
                   </div>
                 </div>
